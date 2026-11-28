@@ -6,6 +6,15 @@ It supports three deliberate modes: user text, explicit phoneme sequences and ge
 
 This is designed as an instrument rather than a linguistic model: generated utterances carry no asserted semantic meaning. Future SEMANTIC HERALD work is explicitly separate.
 
+## FM-1 target controls
+
+- Note keys or USB/TRS MIDI Note-On: root pitch + phrase retrigger.
+- MIDI CC 120 or 123: panic/mute.
+- K1: vocal morph; K2: whisper; K3: articulation rate.
+- SEL/SCL physical key: next authored phrase; PLAY: retrigger; HOME: panic/mute.
+
+The seeded text/phoneme/generative planners remain outside the audio ISR. The target adapter renders bounded plans only.
+
 ```sh
 gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic ../voxform/voxform.c gloss.c audition.c -o glossolalia
 ./glossolalia --test
