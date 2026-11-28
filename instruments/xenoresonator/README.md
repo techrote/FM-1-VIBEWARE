@@ -129,3 +129,16 @@ with ten explicit strikes, forward/reverse 4 s sweeps and 1 s panic tail are
 byte-identical between compilers. Peaks 6314/6305/6309; all tails zero. Existing
 host controls remain unchanged. Target runtime integration, actual virtual
 execution and independent QA are still pending for this feature. Physical HOLD.
+
+### Native material recall consumer seam
+
+`sample_performance.h` adds a two-slot recall from the currently applied core
+controls (including mid-flight retargeting), using the existing detached sample
+trajectory. Material selection is discrete at position 64; macro controls
+interpolate over 5 ms to 6 s. Valid changed manual controls cancel automation;
+unchanged or rejected controls leave it running. Capture via `xeno_memory_capture`
+reads applied core state. Reset/panic cancel; reset retains the bank. Notes and
+release remain independent. The audio owner must serialize calls and clear
+any downstream cached audio on panic/reset. No shared runtime or wire changes.
+
+`gcc -std=c11 -O2 -Wall -Wextra -Werror xeno.c test_sample_performance.c -o sample-performance` then run it. Local GCC and Clang nonrecovering UBSan: 144 exact PCM/core-state comparisons each, 128/128 contrasts versus fixed controls, trace a3ba490a, 30-byte host adapter including bank. Mid-flight retarget, manual override, no-op/invalid preservation, detached memory, panic silence and fresh strike passed. Actual target adoption and independent QA pending; physical/rights HOLD.
