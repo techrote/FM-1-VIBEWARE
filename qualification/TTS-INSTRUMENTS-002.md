@@ -6,7 +6,7 @@
 
 - TTS-001 qualified checkpoint: `0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6` (PR #37).
 - CYDaux-enabled VIBEWARE integration base: `990ffd8cc8ee819c5477367e3f683f03e2e288db`.
-- Independent CYDaux client code pin: `052274789a3c01b4166b07ef551c3204138d5254` (FM-1-CYDaux PR #22; Linux, Windows and ESP32 firmware qualification PASS before pinning).
+- Independent CYDaux client/controller pin: `42706b09ba4c1f3b45132c22b818270bbc46521a` (FM-1-CYDaux PR #22; acknowledgement-paced speech transaction candidate).
 - Dinghy: `92f17b28f2d05f2f78fd1b160b58475d518902c8`.
 - fm1-emu: `736aded65c8e2e9d652cf595fca248734483a877`.
 - pi32v2 LLVM archive SHA-256: `cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990`.
@@ -55,7 +55,7 @@ Two backwards-compatible speech operations are defined:
 - `TextChunk=10`: mode + 14-bit offset + 1..43 printable ASCII bytes.
 - `TextCommit=11`: mode + 14-bit total length.
 
-A transaction is bounded to 384 bytes. The CYDaux controller admits the complete chunk sequence plus commit as one local queue decision, so partial local admission cannot masquerade as a complete phrase. Endpoint queue pressure is explicit `QueueFull=7`, not silent loss. The eighth GLOSS parameter uses the existing two-byte 7-bit state mask; no SysEx data byte exceeds 127.
+A transaction is bounded to 384 bytes. The CYDaux controller snapshots the editor text, starts replacement with an acknowledged Panic, then permits exactly one speech mutation on the wire at a time: each TextChunk waits for its matching State before the next chunk, and TextCommit waits for the final chunk acknowledgement. This matches the pinned Dinghy platform's single assembled-SysEx application slot and prevents correctness from depending on incidental USB spacing. Timeout, endpoint error, Panic, disconnect or session retirement aborts without replay. Endpoint queue pressure is explicit `QueueFull=7`, not silent loss. The eighth GLOSS parameter uses the existing two-byte 7-bit state mask; no SysEx data byte exceeds 127.
 
 Partial speech staging is session-scoped in practice: panic, USB/session disconnect and lease expiry clear the target staging buffer. A replacement CY1 session cannot commit chunks staged by the retired session; target qualification explicitly exercises this stale-commit refusal.
 

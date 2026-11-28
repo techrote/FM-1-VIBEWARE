@@ -10,7 +10,7 @@ RES="$ROOT/tts-target-results"
 rm -rf "$RES"; mkdir "$RES"
 DINGHY=92f17b28f2d05f2f78fd1b160b58475d518902c8
 EMU=736aded65c8e2e9d652cf595fca248734483a877
-CYDAUX=052274789a3c01b4166b07ef551c3204138d5254
+CYDAUX=42706b09ba4c1f3b45132c22b818270bbc46521a
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 checkout(){ git init -q "$2"; git -C "$2" remote add origin "$1"; git -C "$2" fetch --depth=1 origin "$3"; git -C "$2" checkout --detach FETCH_HEAD; test "$(git -C "$2" rev-parse HEAD)" = "$3"; }
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"

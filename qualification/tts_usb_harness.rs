@@ -82,33 +82,18 @@ fn panic_silence(m:&mut Machine,seq:&mut u16,session:u32){
     assert!(audio.len()>4410&&audio[audio.len()-4410..].iter().all(|v|*v==0),"panic did not reach silence");
 }
 fn panic_restart(m:&mut Machine,seq:&mut u16,session:u32,text:&str){
-    assert!(!text.is_empty()&&text.len()<=43);
+    assert!(!text.is_empty()&&text.len()<=384);
     let begin=m.soc.periph.audio.len();
-    *seq+=1;let panic_seq=*seq;
-    m.soc.usb.midi_send(&frame(8,session,panic_seq,&[]));
-    let mut payload=Vec::with_capacity(4+text.len());
-    payload.push(0);payload.push(0);payload.push(0);payload.push(text.len() as u8);
-    payload.extend_from_slice(text.as_bytes());
-    *seq+=1;let chunk_seq=*seq;
-    m.soc.usb.midi_send(&frame(10,session,chunk_seq,&payload));
-    *seq+=1;let commit_seq=*seq;
-    m.soc.usb.midi_send(&frame(11,session,commit_seq,&[0,(text.len()&127) as u8,((text.len()>>7)&127) as u8]));
-    let deadline=m.soc.periph.ms()+650;let mut committed=false;
-    while m.soc.periph.ms()<deadline&&!committed{
-        m.run(8192).expect("target while processing queued panic/restart");
-        for reply in m.soc.usb.midi_take(){
-            assert!(reply.len()>=15&&reply[0..4]==[0xf0,0x7d,b'C',b'Y']&&reply[reply.len()-1]==0xf7);
-            let sequence=reply[11] as u16|((reply[12] as u16)<<7);
-            if sequence==commit_seq{
-                assert_eq!(reply[6],4,"post-panic commit response: {reply:02x?}");
-                assert_eq!(reply[26]&1,1,"post-panic plan was discarded");
-                committed=true;
-            }
-        }
-    }
-    assert!(committed,"no applied-state reply for immediate post-panic restart");
+    // The pinned FM-1 platform exposes one assembled SysEx frame to app code.
+    // Pace replacement exactly like CYDaux: Panic ACK, each TextChunk ACK, then
+    // TextCommit ACK. The separate raw-MIDI regression below still exercises
+    // same-audio-boundary panic->restart event ownership.
+    *seq+=1;let panic=request(m,8,session,*seq,&[],4);
+    assert_eq!(panic[26]&1,0,"acknowledged panic did not clear gate");
+    let applied=text_submit(m,seq,session,0,text);
+    assert_eq!(applied[26]&1,1,"post-panic plan was not audio-applied");
     let until=m.soc.periph.ms()+300;run_to(m,until);
-    assert!(audible(&m.soc.periph.audio[begin..])>256,"immediate post-panic restart produced no speech");
+    assert!(audible(&m.soc.periph.audio[begin..])>256,"ack-paced post-panic restart produced no speech");
 }
 fn text_submit(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str)->Vec<u8>{
     assert!(!text.is_empty()&&text.len()<=384);
