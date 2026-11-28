@@ -29,7 +29,7 @@ URL = 'https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.
 CORES = {
     'grimoire': ('core', '03102e8d82148a6dba871024f5944246e0c913e2', 'orbit', 'grimoire'),
     'ecophon': ('ecophon_core', 'acdc41839665271372cd69df1d09f5550556c87e', 'ecophon', 'ecophon'),
-    'chronomorph': ('chronomorph_core', 'b637b5a797689b3f0853e7b6727e87524462e000', 'chrono', 'chrono'),
+    'chronomorph': ('chronomorph_core', 'd72ae0401464a7fc6df68ec9c7a28e96996f8998', 'chrono', 'chrono'),
 }
 BASE = '600-700:N3,900-1000:PLAY,3600-3700:HOME'
 PRESET = '600-700:N3,900-1000:PLAY,1700-1900:SCL,3600-3700:HOME'
