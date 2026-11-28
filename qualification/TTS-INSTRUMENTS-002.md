@@ -26,14 +26,14 @@ The target adapters no longer communicate attacks through parity-sensitive one-b
 - At most one admitted event is consumed at an audio-block boundary.
 - Consuming an event replaces the currently sounding plan; queued events preserve admission order.
 - A full FIFO rejects the newest event, increments explicit overflow telemetry and returns CY1 error 7 to a remote submitter.
-- Panic has a separate monotonically changing serial plus a command-snapshotted FIFO cutoff; it cannot disappear through event parity, cancels active/pre-panic speech, and preserves a later restart admitted before the next audio block.
+- Panic has a separate monotonically changing serial plus a command-snapshotted FIFO cutoff; it cannot disappear through event parity, cancels active/pre-panic speech, immediately makes retired FIFO capacity reusable, and preserves a later restart admitted before the next audio block.
 - Plan construction, grammar generation, text parsing and USB/session service execute outside the audio callback.
 - CY1 applied-state replies are withheld until the command snapshot has been audio-applied and the newest admitted speech event has crossed the FIFO/audio boundary.
 - Target normalized↔semantic parameter arithmetic matches the common CYDaux profile conversion (including rounded VOXFORM rate and GLOSSOLALIA BPM/syllable ranges), so reported applied codes describe the values the renderer actually received rather than a neighboring quantization bucket.
 
 ### VOXFORM
 
-Target functionality now includes bounded arbitrary supported text, explicit phonetic submission, four phrase banks, pronunciation override through explicit phonetics, pitch/rate/formant/whisper/articulation controls, cancellation/panic and applied-state telemetry.
+Target functionality now includes bounded arbitrary supported text, explicit phonetic submission, four phrase banks, pronunciation override through explicit phonetics, pitch/rate/formant/whisper/articulation controls, cancellation/panic and applied-state telemetry. Standalone `SCL` selects deterministic phrase looping; phrase plans can run one-shot or repeat at phrase boundaries while note/MIDI phoneme triggers remain one-shot.
 
 The speech core preserves the TTS-001 independent-formant-carrier renderer as comparative mode 0. Default mode 1 uses harmonic excitation shaped by a bounded formant spectral envelope plus noise-dominant unvoiced articulation. Explicit stress `0` is retained, supplied plans are validated before rendering, and `AY EY OY AW ER` expand into two-segment transitions. Formant controls are sampled at the next phonetic boundary rather than remaining stale until another phrase event.
 
@@ -78,7 +78,8 @@ The final candidate must pass all of the following before this receipt can recor
 - existing deterministic pinned virtual-target campaign;
 - pinned fm1-soc USB execution of the actual pi32v2 target, including target-generated PCM;
 - simultaneous input pressure and observed bounded overflow;
-- panic, delayed restart, same-boundary panic→restart, lease expiry, stale-staging refusal across reconnect, standalone recovery and reconnect;
+- panic, delayed restart, full-FIFO same-boundary panic→restart, lease expiry, stale-staging refusal across reconnect, standalone recovery and reconnect;
+- VOXFORM standalone one-shot/repeat behavior, including audible output beyond one normal phrase pass with repeat enabled;
 - all three GLOSS modes and VOXFORM vowel-space PCM contrast;
 - modeled audio-callback deadline, static target size and stack-reserve evidence.
 
