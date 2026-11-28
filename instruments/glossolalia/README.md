@@ -38,7 +38,7 @@ GLOSSOLALIA uses the same four-entry FIFO and panic policy as VOXFORM. Each acce
 - CC 16..23: syllables, complexity, mutation, density, BPM, scale, seed and inventory.
 - Program Change: select generative, text-derived or phonetic mode.
 - K1: mutation; K2: complexity; K3: seed.
-- SEL: mode; SCL: inventory + regenerate; PLAY: deterministic regenerate; HOME: panic.
+- SEL: mode; GLO: inventory + regenerate; PLAY: deterministic regenerate; HOME: panic.
 - CC 120/123: panic.
 
 Standalone operation remains usable after companion lease loss.
