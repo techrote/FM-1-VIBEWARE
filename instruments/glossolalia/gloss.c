@@ -2,10 +2,16 @@
 
 static uint32_t next32(uint32_t *s){uint32_t x=*s?*s:1u;x^=x<<13;x^=x>>17;x^=x<<5;return *s=x;}
 
-int gl_settings_valid(const gl_settings *s){return s && s->bpm>=40u&&s->bpm<=240u&&s->syllables>=1u&&s->syllables<=32u&&s->root_midi>=36u&&s->root_midi<=84u;}
+int gl_settings_valid(const gl_settings *s){return s && s->bpm>=40u&&s->bpm<=240u&&s->syllables>=1u&&s->syllables<=32u&&s->root_midi>=36u&&s->root_midi<=84u&&s->scale<=3u;}
 
 static void quantize(vf_plan *plan,const gl_settings *s){
-    static const int8_t scale[]={0,2,5,7,10,12,10,7};
+    static const int8_t scales[4][8]={
+        {0,2,5,7,10,12,10,7},
+        {0,2,3,5,7,8,10,12},
+        {0,2,4,6,8,10,12,10},
+        {0,1,2,3,4,5,6,7}
+    };
+    const int8_t *scale=scales[s->scale];
     uint32_t grid=60000u/(s->bpm*4u); if(grid<25u)grid=25u;
     unsigned syllable=0;
     for(unsigned i=0;i<plan->count;i++){
@@ -43,8 +49,9 @@ int gl_generate(vf_plan *plan,const gl_settings *s){
     if(!plan||!gl_settings_valid(s))return 0;
     vf_plan_clear(plan); rng=s->seed?s->seed:1u;
     for(unsigned sy=0;sy<s->syllables;sy++){
-        uint32_t r=next32(&rng); unsigned complex=((r>>8)&255u)<s->density;
+        uint32_t r=next32(&rng); unsigned complex=((r>>8)&255u)<s->complexity;
         if(!vf_plan_append(plan,onset[r%(sizeof onset/sizeof onset[0])],45u,0,0))break;
+        if(((r>>16)&255u)<(unsigned)s->complexity/2u){r=next32(&rng);if(!vf_plan_append(plan,onset[r%(sizeof onset/sizeof onset[0])],35u,0,0))break;}
         r=next32(&rng); if(!vf_plan_append(plan,vowels[r%(sizeof vowels/sizeof vowels[0])],110u,0,1))break;
         if(complex){r=next32(&rng);if(!vf_plan_append(plan,coda[r%(sizeof coda/sizeof coda[0])],55u,0,0))break;}
         if((next32(&rng)&255u) > s->density && sy+1u<s->syllables) if(!vf_plan_append(plan,VF_PH_SIL,45u,0,0))break;
