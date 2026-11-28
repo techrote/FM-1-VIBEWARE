@@ -166,7 +166,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     seq+=1;let malformed=request(&mut m,10,SESSION,seq,&[0,0,0,2,b'A',b'\n'],9);assert_eq!(malformed[14],1);
     seq+=1;let initial=request(&mut m,3,SESSION,seq,&[],4);
     assert!(initial[29]>0,"simultaneous standalone edges did not exercise FIFO overflow telemetry");
-    panic_restart(&mut m,&mut seq,SESSION,if gloss{"HELLO LANGUAGE"}else{"HELLO VOICE"});
+    panic_restart(&mut m,&mut seq,SESSION,"The word becomes music.");
     panic_silence(&mut m,&mut seq,SESSION);
 
     let (first,second,third)=if gloss{
@@ -181,13 +181,13 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
         assert!(audible(&generated)>512,"actual target grammar output silent");
         panic_silence(&mut m,&mut seq,SESSION);
         let text=capture_after(&mut m,550,|m|{
-            let state=text_submit(m,&mut seq,SESSION,0,"HELLO ARTIFICIAL LANGUAGE");
+            let state=text_submit(m,&mut seq,SESSION,0,"The machine has found its voice.");
             assert_eq!(state[24],1);assert_eq!(state[26],1);
         });
         assert!(audible(&text)>512,"actual target text-derived mode silent");
         panic_silence(&mut m,&mut seq,SESSION);
         let phonetic=capture_after(&mut m,550,|m|{
-            let state=text_submit(m,&mut seq,SESSION,1,"M AE1 SH IY N SIL V OW K AH L");
+            let state=text_submit(m,&mut seq,SESSION,1,"EY1 AY1 OW1 OY1 AW1 PAU EY2 AY2 OW2 OY2 AW2");
             assert_eq!(state[24],2);assert_eq!(state[26],1);
         });
         assert!(audible(&phonetic)>512,"actual target phonetic mode silent");
@@ -199,21 +199,21 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
         seq+=1;let s=request(&mut m,5,SESSION,seq,&[0,0],4);assert_eq!(s[16],0);
         seq+=1;let s=request(&mut m,5,SESSION,seq,&[2,64],4);assert_eq!(s[18],64);
         let low=capture_after(&mut m,550,|m|{
-            let state=text_submit(m,&mut seq,SESSION,0,"HELLO MACHINE VOICE");
+            let state=text_submit(m,&mut seq,SESSION,0,"The machine has found its voice.");
             assert_eq!(state[26],1);
         });
         assert!(audible(&low)>512,"actual target VOXFORM text silent");
         panic_silence(&mut m,&mut seq,SESSION);
         seq+=1;let s=request(&mut m,5,SESSION,seq,&[0,127],4);assert_eq!(s[16],127);
         let high=capture_after(&mut m,550,|m|{
-            let state=text_submit(m,&mut seq,SESSION,0,"HELLO MACHINE VOICE");
+            let state=text_submit(m,&mut seq,SESSION,0,"The machine has found its voice.");
             assert_eq!(state[26],1);
         });
         assert!(audible(&high)>512,"actual target VOXFORM morphed text silent");
         assert_ne!(audible_prefix(&low),audible_prefix(&high),"vowel-space control did not alter actual target PCM");
         panic_silence(&mut m,&mut seq,SESSION);
         let phonetic=capture_after(&mut m,500,|m|{
-            let state=text_submit(m,&mut seq,SESSION,1,"M AE0 SH IY2 N");
+            let state=text_submit(m,&mut seq,SESSION,1,"EY1 AY1 OW1 OY1 AW1 PAU EY2 AY2 OW2 OY2 AW2");
             assert_eq!(state[26],1);
         });
         assert!(audible(&phonetic)>512,"actual target explicit phonetic plan silent");
