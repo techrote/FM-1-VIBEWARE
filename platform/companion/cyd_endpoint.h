@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+/* TTS-INSTRUMENTS-002 exact-head qualification freeze; no semantic change. */
 #ifndef VIBEWARE_CYD_ENDPOINT_H
 #define VIBEWARE_CYD_ENDPOINT_H
 #include <stdint.h>
