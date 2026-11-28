@@ -142,3 +142,21 @@ release remain independent. The audio owner must serialize calls and clear
 any downstream cached audio on panic/reset. No shared runtime or wire changes.
 
 `gcc -std=c11 -O2 -Wall -Wextra -Werror xeno.c test_sample_performance.c -o sample-performance` then run it. Local GCC and Clang nonrecovering UBSan: 144 exact PCM/core-state comparisons each, 128/128 contrasts versus fixed controls, trace a3ba490a, 30-byte host adapter including bank. Mid-flight retarget, manual override, no-op/invalid preservation, detached memory, panic silence and fresh strike passed. Actual target adoption and independent QA pending; physical/rights HOLD.
+
+### Target performance control seam (provisional, no wire IDs)
+
+`performance_control.h` is a zero-additional-state audio-owner adapter for
+absolute or relative single-field edits (material index, excitation, damping,
+coupling) and an atomic excitation/coupling XY gesture. Relative deltas use
+actual applied state, not a producer snapshot; only effective edits cancel
+sample-clock recall. Invalid/no-op edits preserve recall; readback returns the
+actual patch. The consumer owns origin/session arbitration, event serialization,
+rate-cache invalidation and applied acknowledgements. Do not reassert an old
+whole patch each block. No shared runtime or transport changes in this PR.
+
+Local GCC and Clang O2 nonrecovering UBSan: 336 scenarios across four
+materials, three seeds, seven sample offsets and four selected fields;
+1,680 exact PCM/core-state blocks, 672 effective edits, 112,792 nonzero
+samples, identical trace 98ad7757; panic exact silence. Existing target
+core xeno.c/xeno.h match the original #15 core blobs. Actual target adoption
+and independent successor qualification remain pending; physical HOLD.
