@@ -45,7 +45,7 @@ run_case(){ local name="$1" image="$2" keys="$3"; local d="$TMP/run-$name"; mkdi
 run_case voxform "$TMP/voxform.xip.bin" '600-700:N3,1600-1700:PLAY,3600-3700:HOME'
 run_case voxform-repeat "$TMP/voxform.xip.bin" '600-700:N3,1600-1700:PLAY,3600-3700:HOME'
 run_case glossolalia "$TMP/glossolalia.xip.bin" '600-700:N8,1600-1700:SCL,2200-2300:PLAY,3600-3700:HOME'
-run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-700:N8,1600-1700:SEL,2200-2300:PLAY,3600-3700:HOME'
+run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-700:N8,1600-1700:SCL,2200-2300:PLAY,3600-3700:HOME'
 cmp "$RES/voxform.wav" "$RES/voxform-repeat.wav"
 cmp "$RES/glossolalia.wav" "$RES/glossolalia-repeat.wav"
 if cmp -s "$RES/voxform.wav" "$RES/glossolalia.wav"; then echo 'FAIL: target instruments aliased' >&2; exit 1; fi
