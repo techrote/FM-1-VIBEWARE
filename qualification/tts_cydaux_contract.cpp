@@ -2,6 +2,7 @@
 // Cross-repository CY1 speech contract: FM-1-CYDaux client <-> VIBEWARE endpoint.
 #include "fm1/companion.hpp"
 #include "cyd_endpoint.h"
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -25,9 +26,9 @@ static int apply(void* opaque,uint8_t op,const uint8_t* p){
     else if(op==CYD_TEXT_CHUNK){
         const uint16_t offset=uint16_t(p[1]|(uint16_t(p[2])<<7));
         const unsigned count=p[3];
-        if(p[0]>1||!count||count>43||offset!=f.stagedLength||offset+count>384)return 0;
+        if(p[0]>1||!count||count>43||offset+count>384)return 0;
         if(offset==0){f.stagedLength=0;f.stagedMode=p[0];}
-        if(p[0]!=f.stagedMode)return 0;
+        if(p[0]!=f.stagedMode||offset!=f.stagedLength)return 0;
         for(unsigned i=0;i<count;++i){if(p[4+i]<32||p[4+i]>126)return 0;f.staged[f.stagedLength++]=char(p[4+i]);}
         f.staged[f.stagedLength]=0;
         return 1;
