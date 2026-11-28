@@ -23,7 +23,8 @@
     "overflow": "reject newest event explicitly; increment overflow telemetry; CY1 returns error 7",
     "panic": "non-droppable serial with a snapshotted FIFO cutoff; cancels active speech and all pre-panic events while preserving events admitted by a later restart",
     "planningThread": "main/control time only; audio callback only copies/starts already bounded plans and renders",
-    "appliedState": "CY1 state reply is deferred until the command version is audio-applied and no admitted speech event remains pending in the FIFO"
+    "appliedState": "CY1 state reply is deferred until the command version is audio-applied and no admitted speech event remains pending in the FIFO",
+    "stagingLifecycle": "panic, disconnect and lease expiry retire any partial text/phonetic transaction; a new CY1 session must submit fresh chunks before commit"
   },
   "profiles": [
     {
