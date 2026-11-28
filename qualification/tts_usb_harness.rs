@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: MIT
+// TTS-INSTRUMENTS-002: drives the actual pi32v2 target through fm1-soc USB.
+// No host VOXFORM/GLOSSOLALIA DSP executes in this process.
+use fm1_core::Bus;
+use fm1_soc::machine::{Machine, Options};
+use fm1_soc::periph::{Action,key_id};
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+
+const STACK_CANARY:u32=0xa55ac33c;
+const STACKS:[(u32,u32);2]=[(0x01c74100,0x01c7a000),(0x01c7a100,0x01c7c000)];
+const SESSION:u32=42;
+
+fn frame(op:u8,session:u32,sequence:u16,payload:&[u8])->Vec<u8>{
+    let mut v=vec![0xf0,0x7d,b'C',b'Y',1,0,op];
+    for i in 0..4{v.push(((session>>(i*7))&127) as u8);}
+    v.push((sequence&127) as u8);v.push((sequence>>7) as u8);v.push(payload.len() as u8);
+    v.extend_from_slice(payload);v.push(0xf7);v
+}
+fn run_to(m:&mut Machine,ms:u64){
+    while m.soc.periph.ms()<ms {m.run(8192).expect("actual target CPU/SoC execution");}
+}
+fn request(m:&mut Machine,op:u8,session:u32,sequence:u16,payload:&[u8],expected:u8)->Vec<u8>{
+    assert!(m.soc.usb.midi_take().is_empty(),"unsolicited stale USB reply");
+    let sent=m.soc.periph.ms();
+    m.soc.usb.midi_send(&frame(op,session,sequence,payload));
+    let deadline=m.soc.periph.ms()+500;
+    while m.soc.periph.ms()<deadline{
+        m.run(8192).expect("target while processing USB request");
+        for reply in m.soc.usb.midi_take(){
+            assert!(reply.len()>=15&&reply[0..4]==[0xf0,0x7d,b'C',b'Y']&&reply[reply.len()-1]==0xf7);
+            assert_eq!(reply.len(),15+reply[13] as usize);
+            assert_eq!(reply[6],expected,"USB operation response: {reply:02x?}");
+            let id=(0..4).fold(0u32,|v,i|v|((reply[7+i] as u32)<<(7*i)));
+            assert_eq!(id,session);
+            assert_eq!(reply[11] as u16|((reply[12] as u16)<<7),sequence);
+            println!("usb_reply ms={} rtt_ms={} op={} seq={} bytes={:02x?}",
+                     m.soc.periph.ms(),m.soc.periph.ms()-sent,expected,sequence,reply);
+            return reply;
+        }
+    }
+    panic!("no actual USB reply for op={op} sequence={sequence}; product={:?} pending={}",
+           m.soc.usb.product(),m.soc.usb.midi_pending());
+}
+fn wav(path:&Path,pcm:&[i16]){
+    let bytes=(pcm.len()*2) as u32;let mut v=Vec::with_capacity(bytes as usize+44);
+    v.extend(b"RIFF");v.extend((bytes+36).to_le_bytes());v.extend(b"WAVEfmt ");v.extend(16u32.to_le_bytes());
+    v.extend(1u16.to_le_bytes());v.extend(2u16.to_le_bytes());v.extend(44100u32.to_le_bytes());
+    v.extend(176400u32.to_le_bytes());v.extend(4u16.to_le_bytes());v.extend(16u16.to_le_bytes());
+    v.extend(b"data");v.extend(bytes.to_le_bytes());for s in pcm{v.extend(s.to_le_bytes());}
+    fs::write(path,v).expect("write actual target PCM");
+}
+fn audible(pcm:&[i16])->usize{pcm.iter().filter(|s|**s!=0).count()}
+fn audible_prefix(pcm:&[i16])->Vec<i16>{
+    let first=pcm.iter().position(|s|*s!=0).expect("audible onset")&!1usize;
+    let n=std::cmp::min(4096,pcm.len()-first);
+    assert!(n>=1024,"audible capture too short");
+    pcm[first..first+n].to_vec()
+}
+fn stack_used(m:&mut Machine,lo:u32,hi:u32)->u32{
+    for addr in (lo..hi).step_by(4){if m.soc.read32(addr)!=STACK_CANARY{return hi-addr;}}
+    0
+}
+fn panel_press(m:&mut Machine,name:&str){
+    let id=key_id(name).expect("pinned panel mapping");
+    m.soc.periph.apply(&Action::Key{id,down:true});let until=m.soc.periph.ms()+80;run_to(m,until);
+    m.soc.periph.apply(&Action::Key{id,down:false});let until=m.soc.periph.ms()+80;run_to(m,until);
+}
+fn pressure(m:&mut Machine,gloss:bool){
+    run_to(m,1100);
+    let names=if gloss{
+        ["N1","N2","N3","N4","N5","N6","N7","N8","N9","N10","N11","N12"]
+    }else{
+        ["N1","N2","N3","N4","N5","N6","N7","N8","N9","N10","N11","N12"]
+    };
+    for name in names {let id=key_id(name).expect("note key");m.soc.periph.apply(&Action::Key{id,down:true});}
+    let until=m.soc.periph.ms()+35;run_to(m,until);
+    for name in names {let id=key_id(name).expect("note key");m.soc.periph.apply(&Action::Key{id,down:false});}
+    let until=m.soc.periph.ms()+200;run_to(m,until);
+}
+fn panic_silence(m:&mut Machine,seq:&mut u16,session:u32){
+    *seq+=1;request(m,8,session,*seq,&[],4);
+    let until=m.soc.periph.ms()+150;run_to(m,until);
+    let audio=&m.soc.periph.audio;
+    assert!(audio.len()>4410&&audio[audio.len()-4410..].iter().all(|v|*v==0),"panic did not reach silence");
+}
+fn text_submit(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str)->Vec<u8>{
+    assert!(!text.is_empty()&&text.len()<=384);
+    let bytes=text.as_bytes();let mut offset=0usize;
+    while offset<bytes.len(){
+        let count=std::cmp::min(43,bytes.len()-offset);
+        let mut payload=Vec::with_capacity(4+count);
+        payload.push(mode);payload.push((offset&127) as u8);payload.push(((offset>>7)&127) as u8);
+        payload.push(count as u8);payload.extend_from_slice(&bytes[offset..offset+count]);
+        *seq+=1;request(m,10,session,*seq,&payload,4);
+        offset+=count;
+    }
+    *seq+=1;
+    request(m,11,session,*seq,&[mode,(bytes.len()&127) as u8,((bytes.len()>>7)&127) as u8],4)
+}
+fn capture_after<F:FnOnce(&mut Machine)>(m:&mut Machine,ms:u64,action:F)->Vec<i16>{
+    let begin=m.soc.periph.audio.len();action(m);let until=m.soc.periph.ms()+ms;run_to(m,until);
+    m.soc.periph.audio[begin..].to_vec()
+}
+
+fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i16>,Vec<i16>,Vec<i16>){
+    let gloss=instrument=="glossolalia";assert!(gloss||instrument=="voxform");
+    let instrument_id=if gloss{5}else{4};
+    let start=Instant::now();
+    let opts=Options{strict,jit:!strict,lcd_timed:true,..Options::default()};
+    let mut m=Machine::from_image(image.to_vec(),0x02000120,&opts);
+    for (lo,hi) in STACKS {for addr in (lo..hi).step_by(4){m.soc.write32(addr,STACK_CANARY);}}
+
+    // Force more simultaneous input edges than the four-event target FIFO can admit.
+    pressure(&mut m,gloss);
+    panel_press(&mut m,"HOME");
+    let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+    let a=&m.soc.periph.audio;assert!(a[a.len()-4410..].iter().all(|v|*v==0),"standalone panic tail");
+    let standalone=capture_after(&mut m,450,|m|panel_press(m,"PLAY"));
+    assert!(audible(&standalone)>256,"standalone PLAY produced no target speech");
+    panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+
+    m.soc.usb_plug();m.soc.usb.audio_record(44100);
+    let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
+    assert!(m.soc.usb.product().is_some(),"actual USB enumeration failed");
+    let wrong=request(&mut m,1,SESSION,0,&[if gloss{4}else{5}],9);assert_eq!(wrong[14],4);
+    let identity=request(&mut m,1,SESSION,0,&[instrument_id],2);
+    assert_eq!(&identity[14..20],&[instrument_id,1,0,31,1,2]);
+    let mut seq=1u16;
+    let initial=request(&mut m,3,SESSION,seq,&[],4);
+    assert!(initial[29]>0,"simultaneous standalone edges did not exercise FIFO overflow telemetry");
+
+    let (first,second,third)=if gloss{
+        // Actual on-target grammar generation with the requested seed/inventory/scale controls.
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[6,37],4);assert_eq!(s[22],37);
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[7,127],4);assert_eq!(s[23],127);
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[5,127],4);assert_eq!(s[21],127);
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[1,127],4);assert_eq!(s[17],127);
+        let generated=capture_after(&mut m,550,|m|{
+            seq+=1;let state=request(m,6,SESSION,seq,&[0],4);assert_eq!(state[24],0);assert_eq!(state[26],1);
+        });
+        assert!(audible(&generated)>512,"actual target grammar output silent");
+        panic_silence(&mut m,&mut seq,SESSION);
+        let text=capture_after(&mut m,550,|m|{
+            let state=text_submit(m,&mut seq,SESSION,0,"HELLO ARTIFICIAL LANGUAGE");
+            assert_eq!(state[24],1);assert_eq!(state[26],1);
+        });
+        assert!(audible(&text)>512,"actual target text-derived mode silent");
+        panic_silence(&mut m,&mut seq,SESSION);
+        let phonetic=capture_after(&mut m,550,|m|{
+            let state=text_submit(m,&mut seq,SESSION,1,"M AE1 SH IY N SIL V OW K AH L");
+            assert_eq!(state[24],2);assert_eq!(state[26],1);
+        });
+        assert!(audible(&phonetic)>512,"actual target phonetic mode silent");
+        assert_ne!(audible_prefix(&generated),audible_prefix(&text),"grammar and text modes collapsed to identical PCM");
+        assert_ne!(audible_prefix(&text),audible_prefix(&phonetic),"text and phonetic modes collapsed to identical PCM");
+        (generated,text,phonetic)
+    }else{
+        // Same target text at two vowel-space settings must audibly differ.
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[0,0],4);assert_eq!(s[16],0);
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[2,64],4);assert_eq!(s[18],64);
+        let low=capture_after(&mut m,550,|m|{
+            let state=text_submit(m,&mut seq,SESSION,0,"HELLO MACHINE VOICE");
+            assert_eq!(state[26],1);
+        });
+        assert!(audible(&low)>512,"actual target VOXFORM text silent");
+        panic_silence(&mut m,&mut seq,SESSION);
+        seq+=1;let s=request(&mut m,5,SESSION,seq,&[0,127],4);assert_eq!(s[16],127);
+        let high=capture_after(&mut m,550,|m|{
+            let state=text_submit(m,&mut seq,SESSION,0,"HELLO MACHINE VOICE");
+            assert_eq!(state[26],1);
+        });
+        assert!(audible(&high)>512,"actual target VOXFORM morphed text silent");
+        assert_ne!(audible_prefix(&low),audible_prefix(&high),"vowel-space control did not alter actual target PCM");
+        panic_silence(&mut m,&mut seq,SESSION);
+        let phonetic=capture_after(&mut m,500,|m|{
+            let state=text_submit(m,&mut seq,SESSION,1,"M AE0 SH IY2 N");
+            assert_eq!(state[26],1);
+        });
+        assert!(audible(&phonetic)>512,"actual target explicit phonetic plan silent");
+        (low,high,phonetic)
+    };
+
+    panic_silence(&mut m,&mut seq,SESSION);
+    let lease_start=m.soc.periph.ms();let until=lease_start+1650;run_to(&mut m,until);
+    seq+=1;let expired=request(&mut m,3,SESSION,seq,&[],9);assert_eq!(expired[14],3);
+    let recovered=capture_after(&mut m,450,|m|panel_press(m,"PLAY"));
+    assert!(audible(&recovered)>256,"standalone control did not recover after companion lease loss");
+    let identity=request(&mut m,1,43,0,&[instrument_id],2);assert_eq!(identity[14],instrument_id);
+    let state=request(&mut m,3,43,1,&[],4);assert!(state[14]==if gloss{255}else{31});
+
+    fs::create_dir_all(out).unwrap();
+    wav(&out.join(format!("{instrument}-standalone.wav")),&standalone);
+    wav(&out.join(format!("{instrument}-mode-a.wav")),&first);
+    wav(&out.join(format!("{instrument}-mode-b.wav")),&second);
+    wav(&out.join(format!("{instrument}-mode-c.wav")),&third);
+    wav(&out.join(format!("{instrument}-post-lease-standalone.wav")),&recovered);
+    fm1_soc::write_bmp(out.join(format!("{instrument}-lcd.bmp")).to_str().unwrap(),&m.soc.lcd.fb,m.soc.lcd.inverted).unwrap();
+
+    let mut metrics=String::new();
+    for line in fs::read_to_string(symbols).unwrap().lines(){
+        let mut fields=line.split_whitespace();let name=fields.next().unwrap();let addr=u32::from_str_radix(fields.next().unwrap(),16).unwrap();
+        let value=m.soc.read32(addr);metrics.push_str(&format!("{name}={value}\n"));
+        match name{
+            "target_audio_blocks"=>assert!(value>100),
+            "target_audio_max_ticks"=>assert!((value as u64)<256u64*24_000_000/44_100,"modeled audio callback deadline"),
+            "event_overflow"=>assert!(value>0,"bounded event pressure was not observed"),
+            _=>{}
+        }
+    }
+    let main_stack=stack_used(&mut m,STACKS[0].0,STACKS[0].1);
+    let supervisor_stack=stack_used(&mut m,STACKS[1].0,STACKS[1].1);
+    assert!(main_stack+1024<STACKS[0].1-STACKS[0].0&&supervisor_stack+1024<STACKS[1].1-STACKS[1].0,"emulated stack reserve");
+    metrics.push_str(&format!("emulated_main_stack_used={main_stack}\nemulated_supervisor_stack_used={supervisor_stack}\n"));
+    fs::write(out.join("target-metrics.txt"),&metrics).unwrap();
+    let report=format!(
+        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"callback deadline\",\"stack reserve\"]}}\n",
+        instrument,if strict{"strict"}else{"instruction"},start.elapsed().as_secs_f64(),m.soc.periph.ms(),
+        m.soc.periph.audio.len(),m.soc.usb.audio.len());
+    fs::write(out.join("qualification.json"),&report).unwrap();
+    println!("{metrics}{report}");
+    (first,second,third)
+}
+
+fn main(){
+    let args:Vec<String>=std::env::args().collect();
+    assert_eq!(args.len(),6,"tts_usb_harness INSTRUMENT XIP OUT-DIR SYMBOLS strict|instruction");
+    let instrument=&args[1];let image=fs::read(&args[2]).expect("pinned raw-XIP image");
+    let strict=args[5]=="strict";assert!(strict||args[5]=="instruction");
+    let out=Path::new(&args[3]);let _=run(instrument,&image,strict,out,Path::new(&args[4]));
+}
