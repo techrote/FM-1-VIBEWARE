@@ -160,3 +160,10 @@ materials, three seeds, seven sample offsets and four selected fields;
 samples, identical trace 98ad7757; panic exact silence. Existing target
 core xeno.c/xeno.h match the original #15 core blobs. Actual target adoption
 and independent successor qualification remain pending; physical HOLD.
+
+
+## Target-rate material performance handoff (28 Nov 2026)
+
+Use zero-initialized `XenoTargetPerformance` and `xeno_target_next` at the serialized audio owner. Detached edits/XY and capture/recall operate on `perf` and `core`; note/release retain phase; reset/panic must clear the consumer's rate cache. Do not reassert stale full producer snapshots. Actual applied fields are local semantics, not wire IDs. Origin/session arbitration, target app/queue and transport remain PLATFORM-owned.
+
+The exact PLATFORM rate source is `45708e906616dd2a4201b4fd69665191b26e394e:platform/emulator/rate.h` (Git blob `5f568b0e76df2f1082c5b6c037617674c95c5629`). On Linux, GCC and Clang O2 strict nonrecovering UBSan each executed 2,851,800 exact output PCM comparisons (1,678,661 sounding and 1,173,139 silent), 1,176 trials across four materials, two seeds and all 147 phase offsets, trace `3947c9fe`. The independent rational-index oracle batch-renders the actual core rather than using the shared rate function; verifies recall, unchanged/invalid edits, atomic XY, relative material change, release, cache-cleared panic and restart. Host combined instrument state 120 bytes; not a target map measurement. Source dependencies were verified against predecessor b2c9ef01 and downloaded private artifact 15274799027 SHA256 2ea3f6c94bb2dc1feab633782e7e91e510b43e1687fc9ad9d66bd4e7f20ccc2f. This is native host execution using the exact shared rate source, not a new target/emulator or physical qualification. No new target/companion wire IDs or distribution authority.
