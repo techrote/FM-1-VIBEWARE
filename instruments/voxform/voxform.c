@@ -113,7 +113,7 @@ const char *vf_phoneme_name(vf_phoneme p) {
 int vf_phoneme_from_name(const char *name, size_t len, vf_phoneme *out) {
     static const struct { const char *alias; vf_phoneme p; } aliases[] = {
         {"AY", VF_PH_AE}, {"EY", VF_PH_EH}, {"ER", VF_PH_R}, {"OY", VF_PH_AO},
-        {"AW", VF_PH_AA}
+        {"AW", VF_PH_AA}, {"JH", VF_PH_J}, {"PAU", VF_PH_SIL}
     };
     unsigned i;
     if (!name || !len || !out) return 0;
