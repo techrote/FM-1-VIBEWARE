@@ -1,4 +1,4 @@
-# TTS-INSTRUMENTS-002 exact-head compatibility refresh: definitive shared-corpus candidate.
+# TTS-INSTRUMENTS-002 exact-head compatibility refresh: corpus-regression-repaired candidate.
 name: CYDaux actual USB target endpoint
 on:
   workflow_dispatch:

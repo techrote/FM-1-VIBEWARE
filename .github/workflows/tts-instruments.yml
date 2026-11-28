@@ -1,4 +1,4 @@
-# TTS-INSTRUMENTS-002 exact-head qualification freeze: definitive shared-corpus candidate.
+# TTS-INSTRUMENTS-002 exact-head qualification freeze: corpus-regression-repaired candidate.
 name: TTS instruments native qualification
 on:
   push:
