@@ -13,6 +13,10 @@ on:
       - 'qualification/analyze_tts_target.py'
       - '.github/workflows/tts-target.yml'
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
