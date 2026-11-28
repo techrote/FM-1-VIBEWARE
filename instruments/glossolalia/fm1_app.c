@@ -177,7 +177,7 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.complexity+d;desired.complexity=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;const uint8_t p[2]={6,(uint8_t)(x<0?0:x>127?127:x)};(void)apply(0,CYD_SET_PARAMETER,p);}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%3u);desired.version++;publish();}
-        if(buttons&(1u<<BTN_GLO)){desired.inventory=(uint8_t)((desired.inventory+43u)&127u);wake();(void)plan_current();}
+        if(buttons&(1u<<BTN_GLO)){static const uint8_t inv_code[4]={0,42,85,127};unsigned inv=((uint32_t)desired.inventory*3u+63u)/127u;desired.inventory=inv_code[(inv+1u)&3u];wake();(void)plan_current();}
         if(buttons&(1u<<BTN_PLAY)){wake();(void)plan_current();}
         if(buttons&(1u<<BTN_HOME))panic_now();
         uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((event_overflow&127u)<<8);
