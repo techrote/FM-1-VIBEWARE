@@ -67,6 +67,7 @@ int vf_set_controls(vf_synth *synth, unsigned midi_pitch, unsigned rate_percent,
                     unsigned whisper, unsigned morph, unsigned spectral_tilt,
                     unsigned articulation);
 int vf_set_synthesis_mode(vf_synth *synth, unsigned mode);
+int vf_set_repeat(vf_synth *synth, unsigned enabled);
 int vf_start(vf_synth *synth, const vf_plan *plan);
 void vf_cancel(vf_synth *synth);
 int vf_trigger_phoneme(vf_synth *synth, vf_phoneme phoneme, unsigned stress);
