@@ -81,6 +81,34 @@ fn panic_silence(m:&mut Machine,seq:&mut u16,session:u32){
     let audio=&m.soc.periph.audio;
     assert!(audio.len()>4410&&audio[audio.len()-4410..].iter().all(|v|*v==0),"panic did not reach silence");
 }
+fn panic_restart(m:&mut Machine,seq:&mut u16,session:u32,text:&str){
+    assert!(!text.is_empty()&&text.len()<=43);
+    let mut payload=Vec::with_capacity(4+text.len());
+    payload.push(0);payload.push(0);payload.push(0);payload.push(text.len() as u8);
+    payload.extend_from_slice(text.as_bytes());
+    *seq+=1;request(m,10,session,*seq,&payload,4);
+    let begin=m.soc.periph.audio.len();
+    *seq+=1;let panic_seq=*seq;
+    m.soc.usb.midi_send(&frame(8,session,panic_seq,&[]));
+    *seq+=1;let commit_seq=*seq;
+    m.soc.usb.midi_send(&frame(11,session,commit_seq,&[0,(text.len()&127) as u8,((text.len()>>7)&127) as u8]));
+    let deadline=m.soc.periph.ms()+650;let mut committed=false;
+    while m.soc.periph.ms()<deadline&&!committed{
+        m.run(8192).expect("target while processing queued panic/restart");
+        for reply in m.soc.usb.midi_take(){
+            assert!(reply.len()>=15&&reply[0..4]==[0xf0,0x7d,b'C',b'Y']&&reply[reply.len()-1]==0xf7);
+            let sequence=reply[11] as u16|((reply[12] as u16)<<7);
+            if sequence==commit_seq{
+                assert_eq!(reply[6],4,"post-panic commit response: {reply:02x?}");
+                assert_eq!(reply[26]&1,1,"post-panic plan was discarded");
+                committed=true;
+            }
+        }
+    }
+    assert!(committed,"no applied-state reply for immediate post-panic restart");
+    let until=m.soc.periph.ms()+300;run_to(m,until);
+    assert!(audible(&m.soc.periph.audio[begin..])>256,"immediate post-panic restart produced no speech");
+}
 fn text_submit(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str)->Vec<u8>{
     assert!(!text.is_empty()&&text.len()<=384);
     let bytes=text.as_bytes();let mut offset=0usize;
@@ -134,8 +162,11 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     let identity=request(&mut m,1,SESSION,0,&[instrument_id],2);
     assert_eq!(&identity[14..20],&[instrument_id,1,0,31,1,2]);
     let mut seq=1u16;
+    seq+=1;let malformed=request(&mut m,10,SESSION,seq,&[0,0,0,2,b'A',b'\n'],9);assert_eq!(malformed[14],1);
     let initial=request(&mut m,3,SESSION,seq,&[],4);
     assert!(initial[29]>0,"simultaneous standalone edges did not exercise FIFO overflow telemetry");
+    panic_restart(&mut m,&mut seq,SESSION,if gloss{"HELLO LANGUAGE"}else{"HELLO VOICE"});
+    panic_silence(&mut m,&mut seq,SESSION);
 
     let (first,second,third)=if gloss{
         // Actual on-target grammar generation with the requested seed/inventory/scale controls.
