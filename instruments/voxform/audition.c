@@ -46,6 +46,8 @@ static void test(void) {
     assert(vf_plan_text(&b,"") == 2 && b.count == 0);
     assert(vf_plan_phonemes(&b,"NOPE") == -1 && b.count == 0);
     assert(vf_plan_text(&b,"bad @ input") == -1 && b.count == 0);
+    assert(vf_plan_text(&b,"A small offline speech instrument should remain responsive while it receives commands, changes voice settings, survives stream transitions, and continues to produce bounded deterministic audio without relying on a network connection.") == 0);
+    assert(!b.truncated && b.count < VF_MAX_SEGMENTS);
     assert(!vf_plan_append(&a,VF_PH_AA,1,0,0));
     { vf_plan bad=a; bad.segments[0].phoneme=VF_PH_COUNT; vf_init(&x,VF_RATE,7); assert(!vf_start(&x,&bad)); }
     vf_init(&x,VF_RATE,7); vf_init(&y,VF_RATE,7);
@@ -90,7 +92,7 @@ static void bench(void) {
     unsigned pos=0; const unsigned plans=10000; uint64_t planned_segments=0;
     p0=clock();for(unsigned i=0;i<plans;i++){assert(vf_plan_text(&p,phrase)==0);planned_segments+=p.count;}p1=clock();
     double planner=(double)(p1-p0)/(double)CLOCKS_PER_SEC;if(planner<=0.0)planner=1e-9;
-    while(pos+2u<VF_TEXT_MAX){longtext[pos++]='a';longtext[pos++]=' ';}
+    while(pos+2u<VF_TEXT_MAX){longtext[pos++]='x';longtext[pos++]=' ';}
     longtext[pos]=0;
     assert(vf_plan_text(&p,longtext)==1 && p.truncated && p.count==VF_MAX_SEGMENTS);
     vf_init(&s,VF_RATE,123); vf_set_controls(&s,57,200,128,128,128,128); assert(vf_start(&s,&p));
