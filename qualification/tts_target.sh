@@ -17,7 +17,7 @@ checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
 curl -fL --retry 2 --max-time 180 -o "$TMP/tc.tar.xz" https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-linux-x64.tar.xz
 printf '%s  %s\n' "$TC_SHA" "$TMP/tc.tar.xz" | sha256sum -c -
 mkdir "$TMP/tc"; tar -xJf "$TMP/tc.tar.xz" -C "$TMP/tc" --strip-components=1; TC="$TMP/tc/bin"
-printf 'candidate=%s\nplatform_base=0811f94b738533404d6a23516ab9dc0eec9e39fe\ndinghy=%s\nemu=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
+printf 'candidate=%s\nintegration_base=990ffd8cc8ee819c5477367e3f683f03e2e288db\ntts_checkpoint=0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6\ndinghy=%s\nemu=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 "$TC/clang" --version > "$RES/compiler.txt"
 
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP" --transform='s,^,source/,'
@@ -39,6 +39,9 @@ build(){
   test -z "$("$TC/llvm-nm" -u "$TMP/$name.elf")"
   "$TC/llvm-size" -A "$TMP/$name.elf" > "$RES/$name-size.txt"
   "$TC/llvm-readelf" -h -l "$TMP/$name.elf" > "$RES/$name-elf.txt"
+  "$TC/llvm-nm" "$TMP/$name.elf" > "$RES/$name-symbols.txt"
+  awk '/ target_audio_blocks$| target_audio_max_ticks$| target_reply_deferrals$| event_overflow$/ {print $3" "$1}' "$RES/$name-symbols.txt" > "$TMP/$name-metrics.txt"
+  test "$(wc -l < "$TMP/$name-metrics.txt")" = 4
   python3 "$PLATFORM/elf_xip.py" "$TMP/$name.elf" "$TMP/$name.xip.bin" > "$RES/$name-xip.json"
   cp "$TMP/$name.elf" "$RES/$name-target.elf"
   cp "$TMP/$name.xip.bin" "$RES/$name-emulator.xip.bin"
@@ -54,6 +57,24 @@ EOF
 rustup toolchain install 1.95.0 --profile minimal
 rustup run 1.95.0 cargo build --release --locked -p fm1-emu --manifest-path "$TMP/emu/Cargo.toml"
 EXE="$TMP/emu/target/release/fm1-emu"
+mkdir -p "$TMP/tts-usb/src"
+cp "$ROOT/qualification/tts_usb_harness.rs" "$TMP/tts-usb/src/main.rs"
+cat > "$TMP/tts-usb/Cargo.toml" <<EOF
+[package]
+name = "tts-usb-qualification"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+fm1-soc = { path = "$TMP/emu/crates/fm1-soc" }
+fm1-core = { path = "$TMP/emu/crates/fm1-core" }
+[profile.release]
+opt-level = 3
+EOF
+rustup run 1.95.0 cargo build --release --offline --manifest-path "$TMP/tts-usb/Cargo.toml"
+USB_EXE="$TMP/tts-usb/target/release/tts-usb-qualification"
+for name in voxform glossolalia; do
+  timeout 900 "$USB_EXE" "$name" "$TMP/$name.xip.bin" "$RES/$name-usb" "$TMP/$name-metrics.txt" instruction | tee "$RES/$name-usb.log"
+done
 run_case(){ local name="$1" image="$2" keys="$3"; local d="$TMP/run-$name"; mkdir "$d"; (cd "$d"; FM1_LCD_TIMED=1 timeout 300 "$EXE" --bin "$image" --entry 0x02000120 --ms 4500 --keys "$keys" --flash-chip p25q80 --wav "$RES/$name.wav" --quiet) > "$RES/$name.log" 2>&1; }
 run_case voxform "$TMP/voxform.xip.bin" '600-650:N3,600-650:N4,760-810:N5,900:midi:904064,1300-1350:PLAY,2600-2650:HOME,2900-2950:N6,3900-3950:HOME'
 run_case voxform-repeat "$TMP/voxform.xip.bin" '600-650:N3,600-650:N4,760-810:N5,900:midi:904064,1300-1350:PLAY,2600-2650:HOME,2900-2950:N6,3900-3950:HOME'
