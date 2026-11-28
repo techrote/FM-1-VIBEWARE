@@ -33,6 +33,16 @@ python collection.py launch "Owner audition" --instrument xenoresonator
 
 The explicit fetch command verifies the exact QA selector before contacting GitHub, downloads only the four fixed artifact IDs, verifies their original archive SHA-256 values, and reuses the existing assembly checks. It does not accept alternate repositories or artifact IDs. Existing destinations are refused; failed retrievals leave no completed collection. The manual download/prepare procedure above remains available if GitHub CLI or network access is unavailable. Expired artifacts are not silently replaced. No credentials are stored by this tooling. This is private retrieval, not redistribution. Run only one collection invocation at a time.
 
+## Interactive Windows launcher
+
+After the private collection is assembled, keep the `Owner audition` directory alongside the extracted tooling and double-click `Audition.cmd` (Python 3 installed). Choose any of the four instruments by number or name. The launcher delegates to the existing collection and exact QA selector, retaining all archive, extraction and native readiness checks. One instrument is launched per invocation; close the server before launching again. No implicit downloads or browser launch in probe mode. For a differently located collection:
+
+```text
+python audition.py --directory "D:\\My private collection"
+```
+
+The launcher is source-only and does not add or redistribute any instrument binaries. Its offline tests exercise all four menu selections, invalid input, cancellation, missing collection and child failure propagation. Hosted Windows qualification retains the original all-four native readiness probes and additionally routes one real probe through the menu.
+
 ## Integration author evidence
 
 28 November 2026: all four actual downloaded ZIP digests matched the independently qualified QA pins; 106 ZIP entries total passed CRC validation; all four exact entrypoint/DLL pairs present. Two separate assemblies produced byte-identical collection.json receipts. Existing destination, corrupt archive, missing archive and missing QA selector were refused. Local script Git blob e38ca9490d70a0e78d0f30213a5c406487c910aa, SHA-256 e2b5dd5d72e97db31663ddfff57fcb633176d28cafc2c180e1b339f48bda. Direct Git checkout blocked by DNS; artifact retrieval succeeded through repository connector. No Windows runtime/selector launch or native audio executed locally. New hosted workflow exercises all four exact original archives using pinned QA selector and paths with spaces; results pending until actually observed. Independent QA remains separate. Newer author revisions are not substituted for independently qualified originals. No new target, companion, firmware or physical claim.
