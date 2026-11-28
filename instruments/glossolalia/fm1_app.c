@@ -43,8 +43,8 @@ static uint8_t staged_mode;
 static gl_settings settings(const GlossCommand *c){
     gl_settings g;
     g.seed=0x6d2b79f5u*(uint32_t)(c->seed+1u);
-    g.bpm=(uint16_t)(40u+(uint32_t)c->bpm*200u/127u);
-    g.syllables=(uint8_t)(1u+(uint32_t)c->syllables*31u/127u);
+    g.bpm=(uint16_t)(40u+((uint32_t)c->bpm*200u+63u)/127u);
+    g.syllables=(uint8_t)(1u+((uint32_t)c->syllables*31u+63u)/127u);
     g.root_midi=c->root;g.mutation=(uint8_t)(c->mutation*2u);g.density=(uint8_t)(c->density*2u);
     g.complexity=(uint8_t)(c->complexity*2u);g.scale=(uint8_t)(((uint32_t)c->scale*3u+63u)/127u);
     g.inventory=(uint8_t)(((uint32_t)c->inventory*3u+63u)/127u);

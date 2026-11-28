@@ -29,6 +29,7 @@ The target adapters no longer communicate attacks through parity-sensitive one-b
 - Panic has a separate monotonically changing serial plus a command-snapshotted FIFO cutoff; it cannot disappear through event parity, cancels active/pre-panic speech, and preserves a later restart admitted before the next audio block.
 - Plan construction, grammar generation, text parsing and USB/session service execute outside the audio callback.
 - CY1 applied-state replies are withheld until the command snapshot has been audio-applied and the newest admitted speech event has crossed the FIFO/audio boundary.
+- Target normalized↔semantic parameter arithmetic matches the common CYDaux profile conversion (including rounded VOXFORM rate and GLOSSOLALIA BPM/syllable ranges), so reported applied codes describe the values the renderer actually received rather than a neighboring quantization bucket.
 
 ### VOXFORM
 

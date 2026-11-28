@@ -79,7 +79,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         switch(p[0]){
         case 0: desired.morph=(uint8_t)(p[1]*2u);break;
         case 1: desired.articulation=(uint8_t)(p[1]*2u);break;
-        case 2: desired.rate=(uint8_t)(50u+(uint32_t)p[1]*150u/127u);break;
+        case 2: desired.rate=(uint8_t)(50u+((uint32_t)p[1]*150u+63u)/127u);break;
         case 3: desired.whisper=(uint8_t)(p[1]*2u);break;
         case 4: desired.tilt=(uint8_t)(p[1]*2u);break;
         default:return 0;
@@ -150,7 +150,7 @@ static void app_audio(int32_t *out,uint32_t n){
     }
     CydState s={{0},c.preset,c.midi,(uint8_t)(vf_busy(&vox)?1u:0u),{0},0,0};
     s.values[0]=(uint8_t)(c.morph>>1);s.values[1]=(uint8_t)(c.articulation>>1);
-    s.values[2]=(uint8_t)(((uint32_t)c.rate-50u)*127u/150u);s.values[3]=(uint8_t)(c.whisper>>1);s.values[4]=(uint8_t)(c.tilt>>1);
+    s.values[2]=(uint8_t)((((uint32_t)c.rate-50u)*127u+75u)/150u);s.values[3]=(uint8_t)(c.whisper>>1);s.values[4]=(uint8_t)(c.tilt>>1);
     s.meters[0]=meter(vox.segment_index,VF_MAX_SEGMENTS);s.meters[1]=(uint8_t)(event_overflow>127u?127u:event_overflow);
     s.output_peak=meter(peak,32768u);s.revision=(uint16_t)(c.version&16383u);
     unsigned next=(observation_slot^1u)&1u;observations[next]=s;RING_PUBLISH();observation_slot=next;observation_generation++;applied_version=c.version;
