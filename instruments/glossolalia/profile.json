@@ -3,9 +3,9 @@
   "profileVersion": 1,
   "sampleRate": 24000,
   "modes": [
+    "generated",
     "text",
-    "phonemes",
-    "generated"
+    "phonemes"
   ],
   "grammar": "bounded seeded onset-vowel[-coda] syllables",
   "quantisation": "16th-note base grid at 40..240 BPM",
