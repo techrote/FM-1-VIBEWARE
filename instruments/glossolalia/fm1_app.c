@@ -14,16 +14,16 @@
 enum { GLOSS_EVENT_CAP=4 };
 typedef struct {
     uint32_t version,panic_serial;
-    uint8_t syllables,complexity,mutation,density,bpm,scale,seed,morph,preset,root,panic;
+    uint8_t syllables,complexity,mutation,density,bpm,scale,seed,inventory,preset,root,panic;
 } GlossCommand;
 typedef struct { vf_plan plan; } GlossEvent;
 
 static vf_synth voice;
 static VwRate rate_state;
-static GlossCommand desired={0,0,48,80,20,80,51,0,17,64,0,52,1};
+static GlossCommand desired={0,0,48,80,20,80,51,0,17,0,0,52,1};
 static GlossCommand commands[2]={
-    {0,0,48,80,20,80,51,0,17,64,0,52,1},
-    {0,0,48,80,20,80,51,0,17,64,0,52,1}
+    {0,0,48,80,20,80,51,0,17,0,0,52,1},
+    {0,0,48,80,20,80,51,0,17,0,0,52,1}
 };
 static volatile uint32_t command_slot,applied_version;
 static GlossEvent events[GLOSS_EVENT_CAP];
@@ -46,7 +46,8 @@ static gl_settings settings(const GlossCommand *c){
     g.bpm=(uint16_t)(40u+(uint32_t)c->bpm*200u/127u);
     g.syllables=(uint8_t)(1u+(uint32_t)c->syllables*31u/127u);
     g.root_midi=c->root;g.mutation=(uint8_t)(c->mutation*2u);g.density=(uint8_t)(c->density*2u);
-    g.complexity=(uint8_t)(c->complexity*2u);g.scale=(uint8_t)((uint32_t)c->scale*3u/127u);
+    g.complexity=(uint8_t)(c->complexity*2u);g.scale=(uint8_t)(((uint32_t)c->scale*3u+63u)/127u);
+    g.inventory=(uint8_t)(((uint32_t)c->inventory*3u+63u)/127u);
     return g;
 }
 static void publish(void){unsigned next=(command_slot^1u)&1u;commands[next]=desired;RING_PUBLISH();command_slot=next;}
@@ -73,7 +74,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         case 0:desired.syllables=p[1];break;case 1:desired.complexity=p[1];break;
         case 2:desired.mutation=p[1];break;case 3:desired.density=p[1];break;
         case 4:desired.bpm=p[1];break;case 5:desired.scale=p[1];break;
-        case 6:desired.seed=p[1];break;case 7:desired.morph=p[1];break;
+        case 6:desired.seed=p[1];break;case 7:desired.inventory=p[1];break;
         default:return 0;
         }
         desired.version++;publish();return 1;
@@ -119,13 +120,13 @@ static void app_audio(int32_t *out,uint32_t n){
     uint32_t started=fm1_ticks();GlossCommand c=commands[command_slot];uint32_t peak=0;gl_settings g=settings(&c);
     if(telemetry_ack!=telemetry_consumed)telemetry_ack=telemetry_consumed;
     if(!voice.sample_rate){vf_init(&voice,VF_RATE,0x2468aceu);vw_rate_clear(&rate_state);}
-    (void)vf_set_controls(&voice,g.root_midi,100,24u,(unsigned)c.morph*2u,190u,220u);
+    (void)vf_set_controls(&voice,g.root_midi,100,24u,128u,190u,220u);
     if(c.panic||seen_panic_serial!=c.panic_serial){vf_cancel(&voice);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;event_read=event_write;}
     else if(event_read!=event_write){RING_PUBLISH();GlossEvent e=events[event_read%GLOSS_EVENT_CAP];event_read++;vf_cancel(&voice);vw_rate_clear(&rate_state);(void)vf_start(&voice,&e.plan);}
     if(!c.panic)for(uint32_t i=0;i<n;i++){int32_t v=vw_rate_step(&rate_state,next_sample,&voice),m=v<0?-v:v;if((uint32_t)m>peak)peak=(uint32_t)m;out[2u*i]+=v;out[2u*i+1u]+=v;}
     CydState s={{0},c.preset,c.root,(uint8_t)(vf_busy(&voice)?1u:0u),{0},0,0};
     s.values[0]=c.syllables;s.values[1]=c.complexity;s.values[2]=c.mutation;s.values[3]=c.density;
-    s.values[4]=c.bpm;s.values[5]=c.scale;s.values[6]=c.seed;s.values[7]=c.morph;
+    s.values[4]=c.bpm;s.values[5]=c.scale;s.values[6]=c.seed;s.values[7]=c.inventory;
     s.meters[0]=meter(voice.segment_index,VF_MAX_SEGMENTS);s.meters[1]=(uint8_t)(event_overflow>127u?127u:event_overflow);
     s.output_peak=meter(peak,32768u);s.revision=(uint16_t)(c.version&16383u);
     unsigned next=(observation_slot^1u)&1u;observations[next]=s;RING_PUBLISH();observation_slot=next;observation_generation++;applied_version=c.version;
@@ -164,12 +165,13 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.complexity+d;desired.complexity=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;desired.seed=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%3u);desired.version++;publish();}
+        if(buttons&(1u<<BTN_SCL)){desired.inventory=(uint8_t)((desired.inventory+43u)&127u);wake();(void)plan_current();}
         if(buttons&(1u<<BTN_PLAY)){wake();(void)plan_current();}
         if(buttons&(1u<<BTN_HOME))panic_now();
         uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((event_overflow&127u)<<8);
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"GLOSSOLALIA",C_WHITE,1);
             draw_text_box(0,58,240,&FONT_S,desired.preset==0?"GENERATIVE":desired.preset==1?"TEXT-DERIVED":"PHONETIC",C_WHITE,1);
             draw_text_box(0,100,240,&FONT_S,desired.panic?"MUTED":"GRAMMAR ACTIVE",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"NOTE ROOT / PLAY REGENERATE",C_WHITE,1);
-            draw_text_box(0,178,240,&FONT_S,"K1 MUTATE K2 COMPLEX K3 SEED",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
+            draw_text_box(0,178,240,&FONT_S,"K1 MUT K2 CPLX K3 SEED / SCL INV",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
     }
 }
