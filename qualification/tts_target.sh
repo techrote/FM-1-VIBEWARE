@@ -10,15 +10,24 @@ RES="$ROOT/tts-target-results"
 rm -rf "$RES"; mkdir "$RES"
 DINGHY=92f17b28f2d05f2f78fd1b160b58475d518902c8
 EMU=736aded65c8e2e9d652cf595fca248734483a877
+CYDAUX=052274789a3c01b4166b07ef551c3204138d5254
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 checkout(){ git init -q "$2"; git -C "$2" remote add origin "$1"; git -C "$2" fetch --depth=1 origin "$3"; git -C "$2" checkout --detach FETCH_HEAD; test "$(git -C "$2" rev-parse HEAD)" = "$3"; }
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
+checkout https://github.com/techrote/FM-1-CYDaux.git "$TMP/cydaux" "$CYDAUX"
 curl -fL --retry 2 --max-time 180 -o "$TMP/tc.tar.xz" https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-linux-x64.tar.xz
 printf '%s  %s\n' "$TC_SHA" "$TMP/tc.tar.xz" | sha256sum -c -
 mkdir "$TMP/tc"; tar -xJf "$TMP/tc.tar.xz" -C "$TMP/tc" --strip-components=1; TC="$TMP/tc/bin"
-printf 'candidate=%s\nintegration_base=990ffd8cc8ee819c5477367e3f683f03e2e288db\ntts_checkpoint=0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6\ndinghy=%s\nemu=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
+printf 'candidate=%s\nintegration_base=990ffd8cc8ee819c5477367e3f683f03e2e288db\ntts_checkpoint=0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6\ncydaux=%s\ndinghy=%s\nemu=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "$CYDAUX" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 "$TC/clang" --version > "$RES/compiler.txt"
+
+gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -I"$ROOT/platform/companion" -c "$ROOT/platform/companion/cyd_endpoint.c" -o "$TMP/cyd-endpoint-host.o"
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+  -I"$TMP/cydaux/include" -I"$ROOT/platform/companion" \
+  "$ROOT/qualification/tts_cydaux_contract.cpp" "$TMP/cydaux/src/companion.cpp" "$TMP/cydaux/src/midi.cpp" "$TMP/cyd-endpoint-host.o" \
+  -o "$TMP/tts-cydaux-contract"
+"$TMP/tts-cydaux-contract" | tee "$RES/cydaux-contract.txt"
 
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP" --transform='s,^,source/,'
 SOURCE="$TMP/source"
