@@ -1,0 +1,82 @@
+# TTS-INSTRUMENTS-002 — implementation and qualification receipt
+
+**Disposition:** Draft/HOLD. No merge, automatic merge, physical flashing or installable firmware redistribution is authorized by this candidate.
+
+## Frozen lineage
+
+- TTS-001 qualified checkpoint: `0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6` (PR #37).
+- CYDaux-enabled VIBEWARE integration base: `990ffd8cc8ee819c5477367e3f683f03e2e288db`.
+- Independent CYDaux client code pin: `052274789a3c01b4166b07ef551c3204138d5254` (FM-1-CYDaux PR #22; Linux, Windows and ESP32 firmware qualification PASS before pinning).
+- Dinghy: `92f17b28f2d05f2f78fd1b160b58475d518902c8`.
+- fm1-emu: `736aded65c8e2e9d652cf595fca248734483a877`.
+- pi32v2 LLVM archive SHA-256: `cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990`.
+
+The successor branch is stacked rather than rebasing or rewriting active PLATFORM/CYDAUX work.
+
+## Corrective architecture
+
+### Event delivery
+
+The target adapters no longer communicate attacks through parity-sensitive one-bit epochs. VOXFORM and GLOSSOLALIA each own a bounded four-entry FIFO containing complete immutable event/plan objects.
+
+- Admission order is FIFO.
+- The engines remain deliberately monophonic.
+- At most one admitted event is consumed at an audio-block boundary.
+- Consuming an event replaces the currently sounding plan; queued events preserve admission order.
+- A full FIFO rejects the newest event, increments explicit overflow telemetry and returns CY1 error 7 to a remote submitter.
+- Panic has a separate monotonically changing serial; it cannot disappear through event parity and clears active and pending speech before restart.
+- Plan construction, grammar generation, text parsing and USB/session service execute outside the audio callback.
+
+### VOXFORM
+
+Target functionality now includes bounded arbitrary supported text, explicit phonetic submission, four phrase banks, pronunciation override through explicit phonetics, pitch/rate/formant/whisper/articulation controls, cancellation/panic and applied-state telemetry.
+
+The speech core preserves the TTS-001 independent-formant-carrier renderer as comparative mode 0. Default mode 1 uses harmonic excitation shaped by a bounded formant spectral envelope plus noise-dominant unvoiced articulation. Explicit stress `0` is retained, supplied plans are validated before rendering, and `AY EY OY AW ER` expand into two-segment transitions. Formant controls are sampled at the next phonetic boundary rather than remaining stale until another phrase event.
+
+### GLOSSOLALIA
+
+The actual seeded grammar is now present in the FM-1 target path. The three operating modes are:
+
+1. seeded generated artificial language;
+2. text-derived phonetic speech;
+3. explicit phonetic composition.
+
+Controls cover syllable count, syllabic complexity, mutation, density, rhythmic BPM, root, pitch scale, deterministic seed and four selectable phonetic inventories: Balanced, Sonorant, Fricative and Plosive. Generation and mutation both respect the selected inventory.
+
+## CYDaux integration
+
+No new transport family was created. VOXFORM and GLOSSOLALIA use the common CY1 session/sequence/lease/panic/applied-state lifecycle as instrument identities 4 and 5.
+
+Two backwards-compatible speech operations are defined:
+
+- `TextChunk=10`: mode + 14-bit offset + 1..43 printable ASCII bytes.
+- `TextCommit=11`: mode + 14-bit total length.
+
+A transaction is bounded to 384 bytes. The CYDaux controller admits the complete chunk sequence plus commit as one local queue decision, so partial local admission cannot masquerade as a complete phrase. Endpoint queue pressure is explicit `QueueFull=7`, not silent loss. The eighth GLOSS parameter uses the existing two-byte 7-bit state mask; no SysEx data byte exceeds 127.
+
+The independently qualified CYDaux client SHA is compiled directly against the VIBEWARE endpoint during target qualification. Separately, FM-1-CYDaux PR #22 implements the touchscreen text/phoneme editor, phrase/mode controls, expressive parameter pages, applied-state feedback and emergency inhibition.
+
+## Qualification contract
+
+The final candidate must pass all of the following before this receipt can record a software-qualified Draft/HOLD disposition:
+
+- strict native VOXFORM/GLOSSOLALIA tests on Linux and Windows;
+- Linux UBSan;
+- deterministic native specimen generation and independent PCM analysis;
+- planner-cost and renderer-cost benchmarks;
+- exact pinned FM-1-CYDaux client ↔ VIBEWARE speech endpoint interoperability;
+- pi32v2 build/link of the actual FM-1 adapters;
+- existing deterministic pinned virtual-target campaign;
+- pinned fm1-soc USB execution of the actual pi32v2 target, including target-generated PCM;
+- simultaneous input pressure and observed bounded overflow;
+- panic, restart, lease expiry, standalone recovery and reconnect;
+- all three GLOSS modes and VOXFORM vowel-space PCM contrast;
+- modeled audio-callback deadline, static target size and stack-reserve evidence.
+
+## Evidence limits
+
+A virtual-target result is not a measurement of physical FM-1 timing. The CYDaux software qualification is not physical touchscreen or radio qualification. Generated audio is objective regression evidence only; no human intelligibility result is asserted. The emitted raw XIP and ELF files are evaluator/link artifacts and are explicitly not presented as installable FM-1 firmware.
+
+## Final qualification
+
+The implementation is frozen for final CI at the branch head. Exact workflow run IDs, measured benchmark values, target resource figures and any remaining HOLD reasons will be recorded here from the final-head evidence before disposition.
