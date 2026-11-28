@@ -8,6 +8,7 @@ on:
       - 'platform/companion/cyd_endpoint.h'
       - 'qualification/tts_target.sh'
       - 'qualification/tts_usb_harness.rs'
+      - 'qualification/tts_cydaux_contract.cpp'
       - 'qualification/analyze_tts_target.py'
       - '.github/workflows/tts-target.yml'
   workflow_dispatch:
