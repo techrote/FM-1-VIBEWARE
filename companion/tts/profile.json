@@ -1,0 +1,39 @@
+{
+  "family": "tts-instruments",
+  "version": 1,
+  "status": "provisional instrument-side semantics; not a wire protocol and not device qualification",
+  "standaloneRequired": true,
+  "intendedTier": "basic MIDI pitch/trigger where verified; enhanced text/phoneme editing and applied-state feedback through the common CYDaux lane",
+  "profiles": [
+    {
+      "instrument": "voxform",
+      "parameters": [
+        {"id":"midiPitch","min":36,"max":84,"default":57},
+        {"id":"ratePercent","min":50,"max":200,"default":100},
+        {"id":"whisper","min":0,"max":255,"default":0},
+        {"id":"morph","min":0,"max":255,"default":128},
+        {"id":"spectralTilt","min":0,"max":255,"default":128},
+        {"id":"articulation","min":0,"max":255,"default":128}
+      ],
+      "events": ["start-plan", "cancel", "phoneme-trigger", "panic"],
+      "candidateUi": ["touch text/phoneme entry", "XY formant/morph field", "prosody/rate editor", "applied-state view"]
+    },
+    {
+      "instrument": "glossolalia",
+      "parameters": [
+        {"id":"seed","type":"u32"},
+        {"id":"bpm","min":40,"max":240,"default":120},
+        {"id":"rootMidi","min":36,"max":84,"default":52},
+        {"id":"mutation","min":0,"max":255,"default":0},
+        {"id":"density","min":0,"max":255,"default":160}
+      ],
+      "events": ["generate", "text-plan", "phoneme-plan", "mutate", "cancel", "panic"],
+      "candidateUi": ["phrase sequencer", "phoneme inventory editor", "seed/mutation controls", "XY vowel/formant field"]
+    }
+  ],
+  "telemetry": {
+    "source": "local model until a common CYDaux route is independently qualified",
+    "candidateFields": ["playing", "segmentIndex", "phoneme", "appliedPitch", "queueState"]
+  },
+  "unsupported": ["qualified CYD transport", "physical touchscreen", "device feedback", "arbitrary-text FM-1 ingress"]
+}
