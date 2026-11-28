@@ -26,7 +26,7 @@ The target exposes:
 - deterministic seed;
 - phonetic inventory: Balanced, Sonorant, Fricative or Plosive.
 
-The selected inventory drives generation **and mutation**, so mutation cannot silently escape the chosen consonant/vowel family. Reusing the same complete settings regenerates the same plan.
+The selected inventory drives generation **and mutation**, so mutation cannot silently escape the chosen consonant/vowel family. Reusing the same complete settings regenerates the same plan. In generative mode, changing the seed is also a bounded live-evolution action: K3 and the CYDaux seed control build and admit a replacement plan atomically; a full FIFO refuses the evolution instead of acknowledging an unapplied seed.
 
 ## Target event ownership
 
@@ -37,7 +37,7 @@ GLOSSOLALIA uses the same four-entry FIFO and panic policy as VOXFORM. Each acce
 - Note keys / MIDI Note-On: set root and regenerate.
 - CC 16..23: syllables, complexity, mutation, density, BPM, scale, seed and inventory.
 - Program Change: select generative, text-derived or phonetic mode.
-- K1: mutation; K2: complexity; K3: seed.
+- K1: mutation; K2: complexity; K3: seed + live evolution while generative mode is active.
 - SEL: mode; GLO: inventory + regenerate; PLAY: deterministic regenerate; HOME: panic.
 - CC 120/123: panic.
 
