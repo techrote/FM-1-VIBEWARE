@@ -80,7 +80,7 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
                 if(!p->text)code=4;else if(bytes!=3)code=1;break;
             default:code=4;break;
             }
-            if(!code && op!=CYD_GET_STATE && (!s->apply||!s->apply(s->context,op,d+14)))code=4;
+            if(!code && op!=CYD_GET_STATE){int applied=s->apply?s->apply(s->context,op,d+14):0;if(!applied)code=4;else if(applied==2)code=7;}
             if(!code) {
                 s->reply_sequence=sequence;s->reply_pending=1;
                 s->last_ms=now;s->accepted++;return 1;
