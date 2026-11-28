@@ -70,7 +70,7 @@ static int queue_bank(unsigned preset){
     return queue_plan(&plan);
 }
 static void wake(void){desired.panic=0;desired.version++;publish();}
-static void panic_now(void){desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
+static void panic_now(void){staged_len=0;staged[0]=0;desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
 static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
 static int apply(void *ctx,uint8_t op,const uint8_t *p){
