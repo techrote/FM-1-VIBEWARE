@@ -131,6 +131,16 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     assert!(audible(&standalone)>256,"standalone PLAY produced no target speech");
     panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
 
+    let repeated=if !gloss {
+        panel_press(&mut m,"SCL");
+        let capture=capture_after(&mut m,2600,|m|panel_press(m,"PLAY"));
+        let tail_at=capture.len().saturating_sub(17640);
+        assert!(audible(&capture[tail_at..])>256,"VOXFORM repeat did not remain active beyond one phrase pass");
+        panel_press(&mut m,"SCL");
+        panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+        Some(capture)
+    } else {None};
+
     m.soc.usb_plug();m.soc.usb.audio_record(44100);
     let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
     assert!(m.soc.usb.product().is_some(),"actual USB enumeration failed");
@@ -228,6 +238,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
 
     fs::create_dir_all(out).unwrap();
     wav(&out.join(format!("{instrument}-standalone.wav")),&standalone);
+    if let Some(ref looped)=repeated {wav(&out.join("voxform-repeat-loop.wav"),looped);}
     wav(&out.join(format!("{instrument}-midi-panic-restart.wav")),&immediate_restart);
     wav(&out.join(format!("{instrument}-mode-a.wav")),&first);
     wav(&out.join(format!("{instrument}-mode-b.wav")),&second);
