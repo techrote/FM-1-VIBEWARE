@@ -146,6 +146,17 @@ int vf_plan_append(vf_plan *plan, vf_phoneme p, unsigned duration_ms, int pitch,
     return 1;
 }
 
+int vf_plan_valid(const vf_plan *plan) {
+    if (!plan || !plan->count || plan->count > VF_MAX_SEGMENTS) return 0;
+    for (unsigned i = 0; i < plan->count; ++i) {
+        const vf_segment *seg = &plan->segments[i];
+        if (seg->phoneme >= VF_PH_COUNT || seg->stress > 2u ||
+            seg->duration_ms < 10u || seg->duration_ms > 2000u ||
+            seg->pitch_semitones < -24 || seg->pitch_semitones > 24) return 0;
+    }
+    return 1;
+}
+
 static int append_default(vf_plan *plan, vf_phoneme p) {
     return vf_plan_append(plan, p, defs[p].duration_ms, 0, vowel(p) ? 1u : 0u);
 }
@@ -156,6 +167,7 @@ static int append_symbol_string(vf_plan *plan, const char *s) {
         size_t len;
         vf_phoneme p;
         unsigned stress = 0;
+        int explicit_stress = 0;
         while (*s == ' ') ++s;
         if (!*s) break;
         start = s;
@@ -163,10 +175,11 @@ static int append_symbol_string(vf_plan *plan, const char *s) {
         len = (size_t)(s - start);
         if (len && start[len - 1] >= '0' && start[len - 1] <= '2') {
             stress = (unsigned)(start[len - 1] - '0');
+            explicit_stress = 1;
             --len;
         }
         if (!vf_phoneme_from_name(start, len, &p)) return 0;
-        if (!vf_plan_append(plan, p, defs[p].duration_ms, 0, stress ? stress : (vowel(p) ? 1u : 0u))) return plan->truncated ? 1 : 0;
+        if (!vf_plan_append(plan, p, defs[p].duration_ms, 0, explicit_stress ? stress : (vowel(p) ? 1u : 0u))) return plan->truncated ? 1 : 0;
     }
     return 1;
 }
@@ -281,13 +294,13 @@ static uint32_t phase_inc(uint32_t hz, uint32_t rate) {
     return hz * unit;
 }
 
-static uint32_t midi_phase_inc(int midi, uint32_t rate) {
+static uint32_t midi_millihz(int midi) {
     static const uint32_t milli_hz[12] = {
         261626u, 277183u, 293665u, 311127u, 329628u, 349228u,
         369994u, 391995u, 415305u, 440000u, 466164u, 493883u
     };
     int oct, note;
-    uint32_t mhz, unit;
+    uint32_t mhz;
     if (midi < 0) midi = 0;
     if (midi > 127) midi = 127;
     oct = midi / 12 - 5;
@@ -295,6 +308,11 @@ static uint32_t midi_phase_inc(int midi, uint32_t rate) {
     mhz = milli_hz[note];
     if (oct > 0) mhz <<= (unsigned)oct;
     else if (oct < 0) mhz >>= (unsigned)(-oct);
+    return mhz;
+}
+
+static uint32_t midi_phase_inc(int midi, uint32_t rate) {
+    uint32_t mhz = midi_millihz(midi), unit;
     if (!rate) return 0u;
     unit = 0xffffffffu / rate;
     return (mhz / 1000u) * unit + ((mhz % 1000u) * unit) / 1000u;
@@ -313,6 +331,7 @@ void vf_init(vf_synth *s, uint32_t rate, uint32_t seed) {
     s->morph = 128u;
     s->spectral_tilt = 128u;
     s->articulation = 128u;
+    s->synthesis_mode = 1u;
 }
 
 int vf_set_controls(vf_synth *s, unsigned midi, unsigned rate_percent, unsigned whisper,
@@ -324,6 +343,12 @@ int vf_set_controls(vf_synth *s, unsigned midi, unsigned rate_percent, unsigned 
     s->morph = (uint8_t)morph;
     s->spectral_tilt = (uint8_t)tilt;
     s->articulation = (uint8_t)articulation;
+    return 1;
+}
+
+int vf_set_synthesis_mode(vf_synth *s, unsigned mode) {
+    if (!s || mode > 1u) return 0;
+    s->synthesis_mode = (uint8_t)mode;
     return 1;
 }
 
@@ -348,19 +373,38 @@ static void begin_segment(vf_synth *s) {
     if (samples < 8u) samples = 8u;
     s->segment_samples = samples;
     s->segment_pos = 0;
-    target[0] = phase_inc(scaled_formant(s, d->f1, 0), s->sample_rate);
-    target[1] = phase_inc(scaled_formant(s, d->f2, 1), s->sample_rate);
-    target[2] = phase_inc(scaled_formant(s, d->f3, 2), s->sample_rate);
+    s->formant_hz[0] = scaled_formant(s, d->f1, 0);
+    s->formant_hz[1] = scaled_formant(s, d->f2, 1);
+    s->formant_hz[2] = scaled_formant(s, d->f3, 2);
+    target[0] = phase_inc(s->formant_hz[0], s->sample_rate);
+    target[1] = phase_inc(s->formant_hz[1], s->sample_rate);
+    target[2] = phase_inc(s->formant_hz[2], s->sample_rate);
     for (i = 0; i < 3u; ++i) {
         uint32_t start_inc = s->formant_inc[i] ? s->formant_inc[i] : target[i];
         int32_t delta = (int32_t)target[i] - (int32_t)start_inc;
         s->formant_inc[i] = start_inc;
         s->formant_step[i] = delta / (int32_t)s->segment_samples;
     }
+    {
+        const unsigned amp[3] = {d->a1,d->a2,d->a3};
+        uint32_t f0 = midi_millihz((int)s->midi_pitch + seg->pitch_semitones +
+                                   (seg->stress == 2u ? 2 : 0)) / 1000u;
+        if (!f0) f0 = 1u;
+        for (i = 0; i < 8u; ++i) {
+            uint32_t harmonic = f0 * (i + 1u), score = 0u;
+            for (unsigned j = 0; j < 3u; ++j) {
+                uint32_t formant = s->formant_hz[j];
+                uint32_t distance = harmonic > formant ? harmonic - formant : formant - harmonic;
+                uint32_t width = 90u + formant / 12u;
+                score += (uint32_t)amp[j] * width / (width + distance);
+            }
+            s->harmonic_gain[i] = (uint8_t)(score > 255u ? 255u : score);
+        }
+    }
 }
 
 int vf_start(vf_synth *s, const vf_plan *plan) {
-    if (!s || !plan || !plan->count || plan->count > VF_MAX_SEGMENTS || s->playing) return 0;
+    if (!s || !vf_plan_valid(plan) || s->playing) return 0;
     vf_plan_clear(&s->plan);
     s->plan.count = plan->count;
     s->plan.truncated = plan->truncated;
@@ -414,18 +458,34 @@ void vf_render(vf_synth *s, int16_t *out, unsigned frames) {
         if (d->voiced) source = (glot * (int32_t)(255u - s->whisper) + noise * (int32_t)s->whisper) / 255;
         else source = noise;
         source = (source * (int32_t)(d->voiced ? (255u - d->noise / 3u) : d->noise)) / 255;
-        for (unsigned i = 0; i < 3u; ++i) {
-            s->formant_inc[i] = (uint32_t)((int32_t)s->formant_inc[i] + s->formant_step[i]);
-            s->formant_phase[i] += s->formant_inc[i];
-            carrier[i] = tri(s->formant_phase[i]);
+        if (s->synthesis_mode == 0u) {
+            for (unsigned i = 0; i < 3u; ++i) {
+                s->formant_inc[i] = (uint32_t)((int32_t)s->formant_inc[i] + s->formant_step[i]);
+                s->formant_phase[i] += s->formant_inc[i];
+                carrier[i] = tri(s->formant_phase[i]);
+            }
+            a1 = d->a1;
+            a2 = d->a2 * (64u + s->spectral_tilt * 3u / 4u) / 255u;
+            a3 = d->a3 * (32u + s->spectral_tilt * 7u / 8u) / 255u;
+            sum = carrier[0] * (int32_t)a1 + carrier[1] * (int32_t)a2 + carrier[2] * (int32_t)a3;
+            mixed = sum / (int32_t)(a1 + a2 + a3 + 1u);
+            if (d->voiced) mixed = (mixed * 3 + source) / 4;
+            else mixed = (mixed + source * 2) / 3;
+        } else if (d->voiced) {
+            int32_t harmonic_sum = 0;
+            unsigned harmonic_weight = 0;
+            for (unsigned i = 0; i < 8u; ++i) {
+                unsigned tilt = 256u - i * (255u - s->spectral_tilt) / 10u;
+                unsigned gain = (unsigned)s->harmonic_gain[i] * tilt / 256u;
+                harmonic_sum += tri(s->pitch_phase * (i + 1u)) * (int32_t)gain;
+                harmonic_weight += gain;
+            }
+            mixed = harmonic_weight ? harmonic_sum / (int32_t)harmonic_weight : source;
+            mixed = (mixed * 3 + source) / 4;
+        } else {
+            s->noise_lp += (noise - s->noise_lp) >> 3;
+            mixed = (source * 2 + (noise - s->noise_lp)) / 3;
         }
-        a1 = d->a1;
-        a2 = d->a2 * (64u + s->spectral_tilt * 3u / 4u) / 255u;
-        a3 = d->a3 * (32u + s->spectral_tilt * 7u / 8u) / 255u;
-        sum = carrier[0] * (int32_t)a1 + carrier[1] * (int32_t)a2 + carrier[2] * (int32_t)a3;
-        mixed = sum / (int32_t)(a1 + a2 + a3 + 1u);
-        if (d->voiced) mixed = (mixed * 3 + source) / 4;
-        else mixed = (mixed + source * 2) / 3;
         attack = s->sample_rate * (4u + (255u - s->articulation) / 24u) / 1000u;
         release = s->sample_rate * (6u + (255u - s->articulation) / 18u) / 1000u;
         if (!attack) attack = 1;
