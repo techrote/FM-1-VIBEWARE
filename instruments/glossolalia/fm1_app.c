@@ -21,7 +21,10 @@ typedef struct { vf_plan plan; } GlossEvent;
 static vf_synth voice;
 static VwRate rate_state;
 static GlossCommand desired={0,0,48,80,20,80,51,0,17,64,0,52,1};
-static GlossCommand commands[2];
+static GlossCommand commands[2]={
+    {0,0,48,80,20,80,51,0,17,64,0,52,1},
+    {0,0,48,80,20,80,51,0,17,64,0,52,1}
+};
 static volatile uint32_t command_slot,applied_version;
 static GlossEvent events[GLOSS_EVENT_CAP];
 static volatile uint32_t event_read,event_write,event_overflow;
@@ -47,17 +50,19 @@ static gl_settings settings(const GlossCommand *c){
     return g;
 }
 static void publish(void){unsigned next=(command_slot^1u)&1u;commands[next]=desired;RING_PUBLISH();command_slot=next;}
+static int event_space(void){return event_write-event_read<GLOSS_EVENT_CAP;}
 static int event_push(const vf_plan *plan){
     uint32_t w=event_write,r=event_read;if(!vf_plan_valid(plan))return 0;
     if(w-r>=GLOSS_EVENT_CAP){event_overflow++;return 0;}events[w%GLOSS_EVENT_CAP].plan=*plan;RING_PUBLISH();event_write=w+1u;return 1;
 }
-static int plan_current(void){
-    gl_settings g=settings(&desired);vf_plan plan;int ok=0;
-    if(desired.preset==0u)ok=gl_generate(&plan,&g);
-    else if(desired.preset==1u)ok=gl_from_text(&plan,"hello artificial language",&g);
-    else if(desired.preset==2u)ok=gl_from_phonemes(&plan,"M AE1 SH IY N SIL V OW K AH L",&g);
-    return ok&&event_push(&plan);
+static int plan_for(const GlossCommand *c,vf_plan *plan){
+    gl_settings g=settings(c);
+    if(c->preset==0u)return gl_generate(plan,&g)&&vf_plan_valid(plan);
+    if(c->preset==1u)return gl_from_text(plan,"hello artificial language",&g)&&vf_plan_valid(plan);
+    if(c->preset==2u)return gl_from_phonemes(plan,"M AE1 SH IY N SIL V OW K AH L",&g)&&vf_plan_valid(plan);
+    return 0;
 }
+static int plan_current(void){vf_plan plan;return plan_for(&desired,&plan)&&event_push(&plan);}
 static void wake(void){desired.panic=0;desired.version++;publish();}
 static void panic_now(void){desired.panic=1;desired.panic_serial++;desired.version++;publish();}
 
@@ -74,10 +79,15 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         desired.version++;publish();return 1;
     }
     if(op==CYD_SET_PRESET){
-        if(p[0]>=3u)return 0;desired.preset=p[0];wake();return plan_current()?1:2;
+        GlossCommand next=desired;vf_plan plan;if(p[0]>=3u)return 0;next.preset=p[0];
+        if(!plan_for(&next,&plan))return 0;if(!event_space()){event_overflow++;return 2;}
+        desired=next;wake();return event_push(&plan)?1:2;
     }
     if(op==CYD_NOTE){
-        desired.root=p[0];desired.version++;publish();if(!p[1])return 1;wake();return plan_current()?1:2;
+        GlossCommand next=desired;vf_plan plan;next.root=p[0];
+        if(p[1]){if(!plan_for(&next,&plan))return 0;if(!event_space()){event_overflow++;return 2;}}
+        desired=next;desired.version++;publish();if(!p[1])return 1;
+        desired.panic=0;desired.version++;publish();return event_push(&plan)?1:2;
     }
     if(op==CYD_PANIC){panic_now();return 1;}
     if(op==CYD_TEXT_CHUNK){
@@ -92,8 +102,9 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));gl_settings g=settings(&desired);vf_plan plan;int ok;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
         ok=staged_mode?gl_from_phonemes(&plan,staged,&g):gl_from_text(&plan,staged,&g);
-        staged_len=0;staged[0]=0;if(!ok||!vf_plan_valid(&plan))return 0;
-        desired.preset=(uint8_t)(staged_mode?2u:1u);wake();return event_push(&plan)?1:2;
+        if(!ok||!vf_plan_valid(&plan))return 0;if(!event_space()){event_overflow++;return 2;}
+        desired.preset=(uint8_t)(staged_mode?2u:1u);wake();
+        if(!event_push(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
     return 0;
 }
