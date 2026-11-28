@@ -9,6 +9,8 @@ typedef struct {
     uint8_t root_midi;
     uint8_t mutation;
     uint8_t density;
+    uint8_t complexity;
+    uint8_t scale;
 } gl_settings;
 
 int gl_settings_valid(const gl_settings *s);
