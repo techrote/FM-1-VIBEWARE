@@ -38,6 +38,9 @@ typedef struct {
     uint32_t formant_phase[3];
     uint32_t formant_inc[3];
     int32_t formant_step[3];
+    uint32_t formant_hz[3];
+    uint8_t harmonic_gain[8];
+    int32_t noise_lp;
     uint32_t segment_samples;
     uint32_t segment_pos;
     uint16_t segment_index;
@@ -47,6 +50,7 @@ typedef struct {
     uint8_t morph;
     uint8_t spectral_tilt;
     uint8_t articulation;
+    uint8_t synthesis_mode;
     uint8_t playing;
 } vf_synth;
 
@@ -54,6 +58,7 @@ void vf_plan_clear(vf_plan *plan);
 int vf_plan_text(vf_plan *plan, const char *ascii_text);
 int vf_plan_phonemes(vf_plan *plan, const char *symbols);
 int vf_plan_append(vf_plan *plan, vf_phoneme phoneme, unsigned duration_ms, int pitch_semitones, unsigned stress);
+int vf_plan_valid(const vf_plan *plan);
 const char *vf_phoneme_name(vf_phoneme phoneme);
 int vf_phoneme_from_name(const char *name, size_t len, vf_phoneme *out);
 
@@ -61,6 +66,7 @@ void vf_init(vf_synth *synth, uint32_t sample_rate, uint32_t seed);
 int vf_set_controls(vf_synth *synth, unsigned midi_pitch, unsigned rate_percent,
                     unsigned whisper, unsigned morph, unsigned spectral_tilt,
                     unsigned articulation);
+int vf_set_synthesis_mode(vf_synth *synth, unsigned mode);
 int vf_start(vf_synth *synth, const vf_plan *plan);
 void vf_cancel(vf_synth *synth);
 int vf_trigger_phoneme(vf_synth *synth, vf_phoneme phoneme, unsigned stress);
