@@ -12,17 +12,17 @@
 
 enum { VOX_EVENT_CAP=4, EV_PHONEME=1, EV_PLAN=2 };
 typedef struct {
-    uint32_t version,panic_serial;
+    uint32_t version,panic_serial,panic_cutoff;
     uint8_t phoneme,midi,rate,morph,whisper,tilt,articulation,preset,panic;
 } VoxCommand;
 typedef struct { uint8_t type,phoneme,stress; vf_plan plan; } VoxEvent;
 
 static vf_synth vox;
 static VwRate rate_state;
-static VoxCommand desired={0,0,VF_PH_AA,57,100,128,0,170,190,0,1};
+static VoxCommand desired={0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1};
 static VoxCommand commands[2]={
-    {0,0,VF_PH_AA,57,100,128,0,170,190,0,1},
-    {0,0,VF_PH_AA,57,100,128,0,170,190,0,1}
+    {0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1},
+    {0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1}
 };
 static volatile uint32_t command_slot,applied_version;
 static VoxEvent events[VOX_EVENT_CAP];
@@ -103,16 +103,17 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_TEXT_CHUNK){
         uint16_t offset=(uint16_t)(p[1]|((uint16_t)p[2]<<7));unsigned count=p[3];
         if(p[0]>1u||!count||count>43u||offset>VF_TEXT_MAX||offset+count>VF_TEXT_MAX)return 0;
+        for(unsigned i=0;i<count;i++){uint8_t ch=p[4+i];if(ch<32u||ch>126u)return 0;}
         if(offset==0u){staged_len=0;staged_mode=p[0];}
         if(p[0]!=staged_mode||offset!=staged_len)return 0;
-        for(unsigned i=0;i<count;i++){uint8_t ch=p[4+i];if(ch<32u||ch>126u)return 0;staged[staged_len++]=(char)ch;}
+        for(unsigned i=0;i<count;i++)staged[staged_len++]=(char)p[4+i];
         staged[staged_len]=0;return 1;
     }
     if(op==CYD_TEXT_COMMIT){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));vf_plan plan;int status;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
         status=staged_mode?vf_plan_phonemes(&plan,staged):vf_plan_text(&plan,staged);
-        if(status<0||status==2||!vf_plan_valid(&plan))return 0;
+        if(status!=0||!vf_plan_valid(&plan))return 0;
         if(!event_space()){event_overflow++;return 2;}
         wake();if(!queue_plan(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
