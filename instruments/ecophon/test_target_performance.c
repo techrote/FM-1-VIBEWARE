@@ -148,6 +148,96 @@ static void automation(unsigned preset,unsigned phase) {
     assert(eco_target_view(&t).frozen);
     pair(&t,&rate,&ref,&rr,17u);
 }
+/* Separate scalar oracle: manually interpolate each 2,400-source-sample
+ * habitat block, then use the existing converter only to compare PCM. */
+typedef struct {
+    Eco core;
+    unsigned origin[3],dest[3],steps,left,active;
+} MemoryOracle;
+static void memory_arm(MemoryOracle *o,const unsigned dest[3]) {
+    o->origin[0]=o->core.fertility; o->origin[1]=o->core.sharing; o->origin[2]=o->core.pressure;
+    memcpy(o->dest,dest,sizeof o->dest); o->steps=0; o->left=0; o->active=1;
+}
+static int16_t memory_next(void *ctx) {
+    MemoryOracle *o=ctx;
+    if(o->active) {
+        if(!o->left) {
+            unsigned v[3]; ++o->steps;
+            for(unsigned i=0;i<3u;++i) v[i]=(o->origin[i]*(40u-o->steps)+o->dest[i]*o->steps)/40u;
+            eco_controls(&o->core,v[0],v[1],v[2],0); o->left=2400u;
+        }
+        if(!--o->left&&o->steps==40u) o->active=0;
+    }
+    int16_t sample; eco_render(&o->core,&sample,1); return sample;
+}
+static void memory_compare(EcoTargetPerformance *t,VwRate *r,MemoryOracle *o,VwRate *rr,unsigned frames) {
+    for(unsigned i=0;i<frames;++i)
+        equal_sample(vw_rate_step(r,eco_target_next,t),vw_rate_step(rr,memory_next,o));
+    assert(!memcmp(&t->tide.perf.core,&o->core,sizeof(Eco)));
+    assert(r->phase==rr->phase&&r->sample==rr->sample&&r->valid==rr->valid);
+    EcoTargetView v=eco_target_view(t);
+    assert(v.mode==(o->active?ECO_AUTO_MEMORY:ECO_AUTO_HOLD));
+    if(o->active) assert(v.remaining==o->left&&v.completed==o->steps-(o->left!=0));
+}
+static void memory_journey(unsigned preset,unsigned offset) {
+    const unsigned a[3]={0,0,255}, b[3]={255,220,0}, manual[3]={150,240,70};
+    unsigned captured[3];
+    EcoTargetPerformance t={0}; VwRate rate={0},rr={0}; MemoryOracle o={0};
+    assert(eco_target_reset(&t,42,preset));
+    assert(eco_target_memory_recall(&t,0)==ECO_EDIT_INVALID);
+    assert(eco_target_memory_capture(&t,2)==ECO_EDIT_INVALID);
+    assert(eco_target_apply(&t,a[0],a[1],a[2])!=ECO_EDIT_INVALID);
+    assert(eco_target_memory_capture(&t,0)==ECO_EDIT_CHANGED);
+    EcoTargetPerformance before=t;
+    assert(eco_target_memory_capture(&t,0)==ECO_EDIT_UNCHANGED&&!memcmp(&t,&before,sizeof t));
+    assert(eco_target_apply(&t,b[0],b[1],b[2])!=ECO_EDIT_INVALID);
+    assert(eco_target_memory_capture(&t,1)==ECO_EDIT_CHANGED);
+    assert(eco_target_reset(&t,42,preset)); eco_reset(&o.core,42,preset);
+    EcoTargetMemoryView mv=eco_target_memory_view(&t);
+    assert(mv.valid==3u&&mv.slots[0].p==255u&&mv.slots[1].f==255u&&mv.slots[1].s==220u);
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED);
+    memory_compare(&t,&rate,&o,&rr,offset+1u);
+    assert(eco_target_memory_recall(&t,0)==ECO_EDIT_CHANGED); memory_arm(&o,a);
+    memory_compare(&t,&rate,&o,&rr,88201u);
+    captured[0]=o.core.fertility; captured[1]=o.core.sharing; captured[2]=o.core.pressure;
+    EcoArc arc=t.tide.perf.arc; unsigned remaining=t.tide.perf.memory_remaining;
+    assert(eco_target_memory_capture(&t,0)==ECO_EDIT_CHANGED);
+    assert(!memcmp(&arc,&t.tide.perf.arc,sizeof arc)&&remaining==t.tide.perf.memory_remaining);
+    mv=eco_target_memory_view(&t);
+    assert(mv.slots[0].f==captured[0]&&mv.slots[0].s==captured[1]&&mv.slots[0].p==captured[2]);
+    memory_compare(&t,&rate,&o,&rr,88299u);
+    assert(!o.active&&eco_target_mode(&t)==ECO_AUTO_HOLD);
+    assert(eco_target_memory_recall(&t,1)==ECO_EDIT_CHANGED); memory_arm(&o,b);
+    memory_compare(&t,&rate,&o,&rr,31001u);
+    assert(eco_target_memory_recall(&t,1)==ECO_EDIT_CHANGED); memory_arm(&o,b);
+    memory_compare(&t,&rate,&o,&rr,10001u);
+    assert(eco_target_play(&t,0)==ECO_EDIT_CHANGED); vw_rate_clear(&rate); vw_rate_clear(&rr);
+    before=t;
+    for(unsigned i=0;i<317u;++i) equal_sample(vw_rate_step(&rate,eco_target_next,&t),0);
+    assert(!memcmp(&t,&before,sizeof t));
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED); vw_rate_clear(&rate); vw_rate_clear(&rr);
+    memory_compare(&t,&rate,&o,&rr,176500u);
+    assert(!o.active);
+    assert(eco_target_memory_recall(&t,0)==ECO_EDIT_CHANGED); memory_arm(&o,captured);
+    memory_compare(&t,&rate,&o,&rr,176500u);
+    assert(!o.active&&o.core.fertility==captured[0]&&o.core.sharing==captured[1]&&o.core.pressure==captured[2]);
+    assert(eco_target_memory_recall(&t,1)==ECO_EDIT_CHANGED); memory_arm(&o,b);
+    memory_compare(&t,&rate,&o,&rr,917u);
+    assert(eco_target_apply(&t,manual[0],manual[1],manual[2])==ECO_EDIT_CHANGED);
+    eco_controls(&o.core,manual[0],manual[1],manual[2],0); o.active=0;
+    memory_compare(&t,&rate,&o,&rr,4411u);
+    assert(eco_target_automation(&t,ECO_AUTO_ARC,0)==ECO_EDIT_CHANGED);
+    assert(eco_target_memory_recall(&t,0)==ECO_EDIT_CHANGED&&!t.tide.perf.arc.active); memory_arm(&o,captured);
+    memory_compare(&t,&rate,&o,&rr,4411u);
+    assert(eco_target_automation(&t,ECO_AUTO_HOLD,0)==ECO_EDIT_CHANGED); o.active=0;
+    memory_compare(&t,&rate,&o,&rr,4411u);
+    eco_target_panic(&t); vw_rate_clear(&rate);
+    assert(eco_target_memory_capture(&t,0)==ECO_EDIT_INVALID&&eco_target_memory_recall(&t,0)==ECO_EDIT_INVALID);
+    for(unsigned i=0;i<317u;++i) equal_sample(vw_rate_step(&rate,eco_target_next,&t),0);
+    assert(eco_target_reset(&t,42,3));
+    assert(eco_target_memory_view(&t).valid==3u&&eco_target_memory_recall(&t,1)==ECO_EDIT_INVALID);
+    assert(eco_target_reset(&t,42,preset)&&eco_target_memory_recall(&t,1)==ECO_EDIT_CHANGED);
+}
 int main(void) {
     for(unsigned p=0;p<4;++p)baseline(p);
     for(unsigned p=0;p<3;++p){score(p); edits(p);}
@@ -156,4 +246,7 @@ int main(void) {
     comparisons=0; trace=2166136261u;
     for(unsigned p=0;p<3u;++p) for(unsigned phase=0;phase<147u;++phase) automation(p,phase);
     printf("PASS %lu automation/readback cases, %lu exact PCM frames; trace %08x; view %zu B\n",automation_cases,comparisons,(unsigned)trace,sizeof(EcoTargetView));
+    comparisons=0; trace=2166136261u;
+    for(unsigned p=0;p<3u;++p) for(unsigned offset=0;offset<147u;offset+=37u) memory_journey(p,offset);
+    printf("PASS 12 target-rate habitat memory journeys, %lu exact PCM frames; trace %08x; slots view %zu B\n",comparisons,(unsigned)trace,sizeof(EcoTargetMemoryView));
 }

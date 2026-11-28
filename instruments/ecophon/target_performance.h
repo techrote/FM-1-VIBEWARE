@@ -94,6 +94,28 @@ static inline EcoEdit eco_target_automation(EcoTargetPerformance *t,EcoTargetMod
         default: return ECO_EDIT_INVALID;
     }
 }
+/* Capture the applied habitat, including during an autonomous performance.
+ * Recall is an explicit edge event (not an idempotent mode assignment): an
+ * intentional second trigger restarts the four-second journey from the
+ * current applied habitat. Consumer must not replay stale trigger events.
+ * Neither operation resets the ecology or invalidates the rate cache. */
+static inline EcoEdit eco_target_memory_capture(EcoTargetPerformance *t,unsigned slot) {
+    if(slot>=2u||!t->tide.perf.memory.running) return ECO_EDIT_INVALID;
+    const EcoMemory *m=&t->tide.perf.memory;
+    EcoEnvironment v=eco_perf_environment(&t->tide.perf);
+    if((m->valid&(1u<<slot))&&m->slots[slot].f==v.f&&m->slots[slot].s==v.s&&m->slots[slot].p==v.p)
+        return ECO_EDIT_UNCHANGED;
+    return eco_perf_capture(&t->tide.perf,slot)?ECO_EDIT_CHANGED:ECO_EDIT_INVALID;
+}
+static inline EcoEdit eco_target_memory_recall(EcoTargetPerformance *t,unsigned slot) {
+    return eco_tide_recall(&t->tide,slot)?ECO_EDIT_CHANGED:ECO_EDIT_INVALID;
+}
+typedef struct { EcoEnvironment slots[2]; uint8_t valid; } EcoTargetMemoryView;
+static inline EcoTargetMemoryView eco_target_memory_view(const EcoTargetPerformance *t) {
+    const EcoMemory *m=&t->tide.perf.memory;
+    EcoTargetMemoryView v={{m->slots[0],m->slots[1]},m->valid};
+    return v;
+}
 /* Actual audio-owner state, not producer predictions or a wire layout.
  * The consumer must serialize snapshot acquisition with render and copy it
  * out under its own synchronization before publishing or drawing it. */
@@ -117,8 +139,10 @@ static inline EcoTargetView eco_target_view(const EcoTargetPerformance *t) {
         v.remaining=t->tide.perf.arc.remaining; v.completed=t->tide.perf.arc.completed;
     } else if(v.mode==ECO_AUTO_MEMORY) {
         v.remaining=t->tide.perf.memory_remaining;
-        v.completed=t->tide.perf.memory.progress;
-        if(v.remaining&&!t->tide.perf.memory.active) v.completed=ECO_MEMORY_BLOCKS;
+        /* Progress advances when a control block is applied; report only
+         * fully rendered blocks, consistently with Tide and Arc. */
+        v.completed=t->tide.perf.memory.active?t->tide.perf.memory.progress:ECO_MEMORY_BLOCKS;
+        if(v.remaining) --v.completed;
     }
     return v;
 }
