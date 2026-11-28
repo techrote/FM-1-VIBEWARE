@@ -77,6 +77,7 @@ static void test(void) {
     assert(x.segment_index==1 && y.segment_index==1);
     diff=0;for(unsigned k=0;k<8;k++){vf_render(&x,xa,257);vf_render(&y,xb,257);for(unsigned i=0;i<257;i++)diff+=xa[i]!=xb[i];}
     assert(diff>256);
+    vf_cancel(&x);
     assert(vf_trigger_phoneme(&x,VF_PH_AA,2)); vf_render(&x,xa,257); assert(vf_busy(&x)); vf_cancel(&x);
     assert(!vf_set_controls(&x,20,100,0,0,0,0));
     printf("VOXFORM deterministic partition/nonzero PASS: segments=%u peak=%d nonzero=%llu contrast=%llu state=%zu plan=%zu\n",

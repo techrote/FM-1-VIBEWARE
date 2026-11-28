@@ -166,7 +166,8 @@ static int symbol_eq(const char *s,size_t len,const char *literal) {
 }
 static int append_transition(vf_plan *plan,vf_phoneme a,vf_phoneme b,unsigned stress) {
     unsigned da=defs[a].duration_ms*3u/4u,db=defs[b].duration_ms*3u/4u;
-    if(da<40u)da=40u;if(db<40u)db=40u;
+    if (da < 40u) da = 40u;
+    if (db < 40u) db = 40u;
     if(!vf_plan_append(plan,a,da,0,stress))return 0;
     if(!vf_plan_append(plan,b,db,0,0u))return 0;
     return 1;
