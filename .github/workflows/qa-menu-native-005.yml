@@ -86,7 +86,7 @@ jobs:
           for i,name in enumerate(('chronomorph','ecophon','xenoresonator','grimoire'),1):
               p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input=f'{i}\n',text=True,capture_output=True,timeout=60)
               print(p.stdout,p.stderr,sep='\n')
-              assert p.returncode==0 and p.stdout.count('actual local native server ready:')==1 and name in p.stdout.lower()
+              assert p.returncode==0 and p.stdout.count('actual local native server ready:')==1 and any(name in line.lower() and 'actual local native server ready:' in line for line in p.stdout.splitlines())
           # Cancel must not launch any process, and a corrupted original must fail closed.
           p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input='q\n',text=True,capture_output=True,timeout=10)
           assert p.returncode==0 and 'actual local native server ready:' not in p.stdout
