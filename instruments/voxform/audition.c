@@ -39,6 +39,10 @@ static void test(void) {
     assert(vf_plan_phonemes(&b,"HH EH1 L OW2 SIL M AH SH IY N") == 0 && b.count == 10);
     assert(vf_plan_phonemes(&b,"AA0 AE1 AH2") == 0 && b.count == 3);
     assert(b.segments[0].stress == 0 && b.segments[1].stress == 1 && b.segments[2].stress == 2);
+    assert(vf_plan_phonemes(&b,"AY1 EY0 OY2 AW ER") == 0 && b.count == 10);
+    assert(b.segments[0].phoneme==VF_PH_AE && b.segments[1].phoneme==VF_PH_IH && b.segments[0].stress==1 && b.segments[1].stress==0);
+    assert(b.segments[2].phoneme==VF_PH_EH && b.segments[3].phoneme==VF_PH_IY && b.segments[2].stress==0);
+    assert(b.segments[4].stress==2 && b.segments[6].stress==1 && b.segments[8].phoneme==VF_PH_UH && b.segments[9].phoneme==VF_PH_R);
     assert(vf_plan_text(&b,"") == 2 && b.count == 0);
     assert(vf_plan_phonemes(&b,"NOPE") == -1 && b.count == 0);
     assert(vf_plan_text(&b,"bad @ input") == -1 && b.count == 0);
