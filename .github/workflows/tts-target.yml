@@ -1,0 +1,39 @@
+name: TTS instruments FM-1 virtual target
+on:
+  pull_request:
+    paths:
+      - 'instruments/voxform/**'
+      - 'instruments/glossolalia/**'
+      - 'qualification/tts_target.sh'
+      - 'qualification/analyze_tts_target.py'
+      - '.github/workflows/tts-target.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-virtual-target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify stacked PLATFORM base is present
+        run: |
+          test -f platform/emulator/rate.h
+          test -f platform/emulator/elf_xip.py
+      - name: Strict native smoke before target work
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/voxform/audition.c -o /tmp/voxform
+          /tmp/voxform --test
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/glossolalia/audition.c -o /tmp/glossolalia
+          /tmp/glossolalia --test
+      - name: Build exact target adapters and execute pinned emulator
+        run: bash qualification/tts_target.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tts-fm1-virtual-evidence
+          path: tts-target-results/
+          if-no-files-found: warn
+          retention-days: 14
