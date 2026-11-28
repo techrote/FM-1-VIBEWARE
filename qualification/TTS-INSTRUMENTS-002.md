@@ -13,6 +13,8 @@
 
 The successor branch is stacked rather than rebasing or rewriting active PLATFORM/CYDAUX work.
 
+The target build reuses the reviewed `platform/companion/prepare_platform.py` overlay from the existing CYD endpoint campaign. It reserves the CY1 SysEx namespace for application `companion_service()`, preventing Dinghy `ota_service()` from racing and consuming a newly assembled speech command between main-loop iterations. No new transport or unrelated SysEx behavior is introduced.
+
 ## Corrective architecture
 
 ### Event delivery

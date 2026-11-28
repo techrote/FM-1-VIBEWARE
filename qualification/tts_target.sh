@@ -31,6 +31,9 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
 
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP" --transform='s,^,source/,'
 SOURCE="$TMP/source"
+# Reuse the reviewed PLATFORM companion overlay: Dinghy OTA must leave the
+# non-commercial CY1 namespace to companion_service() instead of racing it.
+python3 "$ROOT/platform/companion/prepare_platform.py" "$SOURCE"
 
 build(){
   local name="$1" app="$2"
