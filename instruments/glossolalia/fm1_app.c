@@ -34,6 +34,14 @@ static void app_main(void){
     for(;;){
         platform_poll();uint32_t released,buttons=fm1_input_edges(&released);uint32_t keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();prior=keys;
         for(unsigned k=0;k<27;k++)if(down&(1u<<k)){root=42u+k;epoch^=1u;panic=0;}
+        uint8_t mst,md1,md2;
+        while(midi_get(&mst,&md1,&md2)){
+            unsigned type=mst&0xf0u;
+            if(type==0x90u&&md2){
+                root=md1<36u?36u:md1>84u?84u:md1;
+                epoch^=1u;panic=0;
+            }else if(type==0xb0u&&(md1==120u||md1==123u)) panic=1;
+        }
         int32_t d=fm1_enc_take(ENC_KNOB1);if(d>127)d=127;if(d< -127)d= -127;int32_t x=(int32_t)morph+d*2;morph=x<0?0u:x>254?254u:(unsigned)x;
         d=fm1_enc_take(ENC_KNOB2);if(d>127)d=127;if(d< -127)d= -127;x=(int32_t)whisper+d*2;whisper=x<0?0u:x>255?255u:(unsigned)x;
         d=fm1_enc_take(ENC_KNOB3);if(d>127)d=127;if(d< -127)d= -127;x=(int32_t)rate+d;rate=x<50?50u:x>177?177u:(unsigned)x;
@@ -41,6 +49,6 @@ static void app_main(void){
         if(buttons&(1u<<BTN_PLAY)){epoch^=1u;panic=0;}
         if(buttons&(1u<<BTN_HOME))panic=1;
         uint32_t c=(preset&3u)|((root-36u)<<2)|((morph>>1)<<8)|((whisper>>6)<<15)|((rate-50u)<<17)|(epoch<<29)|(panic<<30);cmd=c;
-        if(c!=shown){draw_text_box(0,10,240,&FONT_L,"GLOSSOLALIA",C_WHITE,1);draw_text_box(0,58,240,&FONT_S,preset==0?"MASHILO":preset==1?"RETVU": "CHAMLOZWI",C_WHITE,1);draw_text_box(0,100,240,&FONT_S,panic?"MUTED":"UTTERING",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"KEYS ROOT + RETRIGGER",C_WHITE,1);draw_text_box(0,178,240,&FONT_S,"K1 MORPH / K2 WHISPER",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,"K3 RATE / SEL PHRASE / HOME",C_WHITE,1);shown=c;}
+        if(c!=shown){draw_text_box(0,10,240,&FONT_L,"GLOSSOLALIA",C_WHITE,1);draw_text_box(0,58,240,&FONT_S,preset==0?"MASHILO":preset==1?"RETVU": "CHAMLOZWI",C_WHITE,1);draw_text_box(0,100,240,&FONT_S,panic?"MUTED":"UTTERING",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"KEYS/MIDI ROOT+RETRIGGER",C_WHITE,1);draw_text_box(0,178,240,&FONT_S,"K1 MORPH / K2 WHISPER",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,"K3 RATE / SEL PHRASE / HOME",C_WHITE,1);shown=c;}
     }
 }
