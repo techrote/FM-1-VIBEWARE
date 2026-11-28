@@ -10,6 +10,16 @@ The explicit symbol inventory is `SIL AA AE AH EH IH IY AO UH UW OW P B T D K G 
 
 `vf_plan_text()` is a deterministic grapheme/word planner for lower/upper ASCII letters plus whitespace and `.,!?;:'-`. It includes a tiny original demo lexicon and bounded fallback grapheme rules. Unsupported characters are rejected. Long text is never unbounded: input is capped at 384 bytes and output at 192 segments.
 
+## FM-1 target controls
+
+- Note keys: deterministic phoneme slot + pitch.
+- USB or TRS MIDI Note-On: deterministic phoneme slot from note number + MIDI pitch clamped to the supported 36..84 range.
+- MIDI CC 120 or 123: panic/mute.
+- K1: formant/voice morph; K2: whisper; K3: articulation rate.
+- PLAY: authored phrase; HOME: panic/mute.
+
+Arbitrary text/phoneme ingress remains a host/CYDaux-side future integration item; the qualified FM-1 target consumes bounded preplanned material and live phoneme/note triggers.
+
 ## Native audition
 
 ```sh
