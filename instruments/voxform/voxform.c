@@ -1,8 +1,13 @@
 #include "voxform.h"
 
-#include <ctype.h>
-#include <limits.h>
-#include <string.h>
+static size_t vf_strlen(const char *s){size_t n=0;while(s&&s[n])++n;return n;}
+static int vf_memeq(const char *a,const char *b,size_t n){for(size_t i=0;i<n;i++)if(a[i]!=b[i])return 0;return 1;}
+static int vf_streq(const char *a,const char *b){size_t i=0;while(a[i]&&b[i]){if(a[i]!=b[i])return 0;++i;}return a[i]==b[i];}
+static int vf_isalpha(unsigned char c){return (c>='A'&&c<='Z')||(c>='a'&&c<='z');}
+static int vf_isspace(unsigned char c){return c==' '||c=='\t'||c=='\n'||c=='\r'||c=='\f'||c=='\v';}
+static char vf_upper(unsigned char c){return (char)((c>='a'&&c<='z')?c-('a'-'A'):c);}
+static char vf_lower(unsigned char c){return (char)((c>='A'&&c<='Z')?c+('a'-'A'):c);}
+static const char *vf_find(const char *s,char c){while(*s){if(*s==c)return s;++s;}return c==0?s:0;}
 
 typedef struct {
     const char *name;
@@ -113,12 +118,12 @@ int vf_phoneme_from_name(const char *name, size_t len, vf_phoneme *out) {
     unsigned i;
     if (!name || !len || !out) return 0;
     for (i = 0; i < VF_PH_COUNT; ++i) {
-        size_t n = strlen(defs[i].name);
-        if (n == len && !memcmp(defs[i].name, name, len)) { *out = (vf_phoneme)i; return 1; }
+        size_t n = vf_strlen(defs[i].name);
+        if (n == len && vf_memeq(defs[i].name, name, len)) { *out = (vf_phoneme)i; return 1; }
     }
     for (i = 0; i < sizeof aliases / sizeof aliases[0]; ++i) {
-        size_t n = strlen(aliases[i].alias);
-        if (n == len && !memcmp(aliases[i].alias, name, len)) { *out = aliases[i].p; return 1; }
+        size_t n = vf_strlen(aliases[i].alias);
+        if (n == len && vf_memeq(aliases[i].alias, name, len)) { *out = aliases[i].p; return 1; }
     }
     return 0;
 }
@@ -171,18 +176,18 @@ int vf_plan_phonemes(vf_plan *plan, const char *symbols) {
     size_t i, n;
     if (!plan || !symbols) return -1;
     vf_plan_clear(plan);
-    n = strlen(symbols);
+    n = vf_strlen(symbols);
     if (n > VF_TEXT_MAX) return -1;
-    for (i = 0; i < n; ++i) upper[i] = (char)toupper((unsigned char)symbols[i]);
+    for (i = 0; i < n; ++i) upper[i] = vf_upper((unsigned char)symbols[i]);
     upper[n] = 0;
     if (!append_symbol_string(plan, upper)) { vf_plan_clear(plan); return -1; }
     return plan->count ? (plan->truncated ? 1 : 0) : 2;
 }
 
 static int append_word(vf_plan *plan, const char *word) {
-    size_t i, n = strlen(word);
+    size_t i, n = vf_strlen(word);
     for (i = 0; i < sizeof lexicon / sizeof lexicon[0]; ++i) {
-        if (!strcmp(word, lexicon[i].word)) return append_symbol_string(plan, lexicon[i].phonemes);
+        if (vf_streq(word, lexicon[i].word)) return append_symbol_string(plan, lexicon[i].phonemes);
     }
     for (i = 0; i < n; ) {
         char c = word[i], d = i + 1u < n ? word[i + 1u] : 0;
@@ -236,14 +241,14 @@ int vf_plan_text(vf_plan *plan, const char *text) {
     int saw_word = 0;
     if (!plan || !text) return -1;
     vf_plan_clear(plan);
-    n = strlen(text);
+    n = vf_strlen(text);
     if (n > VF_TEXT_MAX) return -1;
     for (i = 0; i <= n; ++i) {
         unsigned char uc = (unsigned char)text[i];
-        int alpha = isalpha(uc) != 0;
+        int alpha = vf_isalpha(uc);
         if (alpha) {
             if (wi + 1u >= sizeof word) { vf_plan_clear(plan); return -1; }
-            word[wi++] = (char)tolower(uc);
+            word[wi++] = vf_lower(uc);
             continue;
         }
         if (text[i] == '\'' || text[i] == '-') continue;
@@ -255,9 +260,9 @@ int vf_plan_text(vf_plan *plan, const char *text) {
             if (plan->truncated) return 1;
         }
         if (!text[i]) break;
-        if (isspace(uc) || strchr(".,!?;:", text[i])) {
+        if (vf_isspace(uc) || vf_find(".,!?;:", text[i])) {
             if (saw_word && plan->count && plan->segments[plan->count - 1u].phoneme != VF_PH_SIL) {
-                unsigned pause = strchr(".!?", text[i]) ? 130u : 65u;
+                unsigned pause = vf_find(".!?", text[i]) ? 130u : 65u;
                 if (!vf_plan_append(plan, VF_PH_SIL, pause, 0, 0)) return 1;
             }
             continue;
@@ -335,7 +340,7 @@ static void begin_segment(vf_synth *s) {
     if (seg->duration_ms) samples = seg->duration_ms;
     samples = samples * s->sample_rate * 100u / (1000u * s->rate_percent);
     if (samples < 8u) samples = 8u;
-    if (samples > UINT32_MAX) samples = UINT32_MAX;
+    if (samples > 0xffffffffu) samples = 0xffffffffu;
     s->segment_samples = (uint32_t)samples;
     s->segment_pos = 0;
     target[0] = phase_inc(scaled_formant(s, d->f1, 0), s->sample_rate);
