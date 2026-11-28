@@ -37,10 +37,13 @@ static void test(void) {
     vf_plan a,b; vf_synth x,y; int16_t xa[257], xb[257]; uint64_t nonzero=0, diff=0; int peak=0;
     assert(vf_plan_text(&a,"hello machine voice") == 0 && a.count > 8);
     assert(vf_plan_phonemes(&b,"HH EH1 L OW2 SIL M AH SH IY N") == 0 && b.count == 10);
+    assert(vf_plan_phonemes(&b,"AA0 AE1 AH2") == 0 && b.count == 3);
+    assert(b.segments[0].stress == 0 && b.segments[1].stress == 1 && b.segments[2].stress == 2);
     assert(vf_plan_text(&b,"") == 2 && b.count == 0);
     assert(vf_plan_phonemes(&b,"NOPE") == -1 && b.count == 0);
     assert(vf_plan_text(&b,"bad @ input") == -1 && b.count == 0);
     assert(!vf_plan_append(&a,VF_PH_AA,1,0,0));
+    { vf_plan bad=a; bad.segments[0].phoneme=VF_PH_COUNT; vf_init(&x,VF_RATE,7); assert(!vf_start(&x,&bad)); }
     vf_init(&x,VF_RATE,7); vf_init(&y,VF_RATE,7);
     assert(vf_set_controls(&x,57,100,0,128,128,180));
     assert(vf_set_controls(&y,57,100,0,128,128,180));
@@ -56,6 +59,9 @@ static void test(void) {
     for(unsigned k=0;k<500;k++){vf_render(&x,xa,257);vf_render(&y,xb,257);for(unsigned i=0;i<257;i++)diff+=xa[i]!=xb[i];}
     assert(diff>10000);
     vf_cancel(&x); vf_render(&x,xa,257); for(unsigned i=0;i<257;i++) assert(xa[i]==0);
+    vf_init(&x,VF_RATE,9); vf_init(&y,VF_RATE,9); vf_set_controls(&x,57,100,0,128,128,180); vf_set_controls(&y,57,100,0,128,128,180);
+    assert(vf_set_synthesis_mode(&x,0) && vf_set_synthesis_mode(&y,1)); assert(vf_plan_text(&b,"hello voice") == 0); assert(vf_start(&x,&b) && vf_start(&y,&b));
+    diff=0; for(unsigned k=0;k<80;k++){vf_render(&x,xa,257);vf_render(&y,xb,257);for(unsigned i=0;i<257;i++)diff+=xa[i]!=xb[i];} assert(diff>1000);
     assert(vf_trigger_phoneme(&x,VF_PH_AA,2)); vf_render(&x,xa,257); assert(vf_busy(&x)); vf_cancel(&x);
     assert(!vf_set_controls(&x,20,100,0,0,0,0));
     printf("VOXFORM deterministic partition/nonzero PASS: segments=%u peak=%d nonzero=%llu contrast=%llu state=%zu plan=%zu\n",
