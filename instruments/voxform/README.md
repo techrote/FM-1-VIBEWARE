@@ -15,7 +15,7 @@ Two synthesis modes are retained for comparison:
 
 Formant targets and harmonic envelopes are recomputed at phonetic segment boundaries. Live vowel/formant controls therefore take effect at the next articulation boundary without requiring an unrelated phrase event. Stress, voiced/unvoiced excitation, consonant noise and transition envelopes remain bounded and deterministic for a fixed seed.
 
-The explicit symbol inventory is `SIL AA AE AH EH IH IY AO UH UW OW P B T D K G F V TH DH S Z SH ZH HH M N NG L R W Y CH J`. Aliases `AY EY ER OY AW` are convenience approximations. Trailing stress digits `0..2` are accepted and explicit `0` is preserved.
+The explicit symbol inventory is `SIL AA AE AH EH IH IY AO UH UW OW P B T D K G F V TH DH S Z SH ZH HH M N NG L R W Y CH J`. Tokens `AY EY OY AW ER` are expanded into bounded two-segment diphthong/rhotic transitions; stress is carried on the first segment. Trailing stress digits `0..2` are accepted and explicit `0` is preserved.
 
 ## Target event ownership
 
