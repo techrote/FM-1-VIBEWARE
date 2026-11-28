@@ -11,6 +11,7 @@ typedef struct {
     uint8_t density;
     uint8_t complexity;
     uint8_t scale;
+    uint8_t inventory;
 } gl_settings;
 
 int gl_settings_valid(const gl_settings *s);
