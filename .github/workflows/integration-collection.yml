@@ -1,7 +1,7 @@
 name: Integration private Windows audition collection
 on:
   pull_request:
-    paths: ['integration/collection.py','integration/README.md','.github/workflows/integration-collection.yml']
+    paths: ['integration/collection.py','integration/README.md','integration/audition.py','integration/Audition.cmd','integration/test_audition.py','.github/workflows/integration-collection.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Offline menu routing regression
+        run: python -m unittest discover -s integration -p test_audition.py
       - name: Download exact original archives and stage pinned QA selector
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,10 +44,11 @@ jobs:
           python integration/collection.py prepare 'Owner audition' --out 'Repeat audition'
           cmp 'Owner audition/collection.json' 'Repeat audition/collection.json'
           python integration/collection.py probe 'Owner audition'
+          printf '1\n' | python integration/audition.py --directory 'Owner audition' --probe
       - name: Stage source-only tooling and receipt (no native binaries)
         run: |
           mkdir -p delivery/qa-selector
-          cp integration/collection.py integration/README.md delivery/
+          cp integration/collection.py integration/README.md integration/audition.py integration/Audition.cmd integration/test_audition.py delivery/
           cp integration/qa-selector/* delivery/qa-selector/
           cp 'Owner audition/collection.json' delivery/
           git rev-parse HEAD > delivery/integration-revision.txt
