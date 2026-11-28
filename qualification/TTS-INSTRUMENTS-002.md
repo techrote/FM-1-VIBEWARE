@@ -47,7 +47,7 @@ The actual seeded grammar is now present in the FM-1 target path. The three oper
 2. text-derived phonetic speech;
 3. explicit phonetic composition.
 
-Controls cover syllable count, syllabic complexity, mutation, density, rhythmic BPM, root, pitch scale, deterministic seed and four selectable phonetic inventories: Balanced, Sonorant, Fricative and Plosive. Generation and mutation both respect the selected inventory.
+Controls cover syllable count, syllabic complexity, mutation, density, rhythmic BPM, root, pitch scale, deterministic seed and four selectable phonetic inventories: Balanced, Sonorant, Fricative and Plosive. Generation and mutation both respect the selected inventory. In generative mode, seed changes from K3 or CYDaux atomically generate and admit a replacement plan, providing live phrase evolution with explicit queue-full refusal.
 
 ## CYDaux integration
 
@@ -80,7 +80,7 @@ The final candidate must pass all of the following before this receipt can recor
 - simultaneous input pressure and observed bounded overflow;
 - panic, delayed restart, full-FIFO same-boundary panic→restart, lease expiry, stale-staging refusal across reconnect, standalone recovery and reconnect;
 - VOXFORM standalone one-shot/repeat behavior, including audible output beyond one normal phrase pass with repeat enabled;
-- all three GLOSS modes and VOXFORM vowel-space PCM contrast;
+- all three GLOSS modes, GLOSS live seed-evolution PCM contrast and VOXFORM vowel-space PCM contrast;
 - modeled audio-callback deadline, static target size and stack-reserve evidence.
 
 ## Evidence limits
