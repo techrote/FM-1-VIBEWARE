@@ -38,9 +38,9 @@ Standalone operation does not require a companion.
 - CC 120/123: panic.
 - Program Change: phrase-bank selection/playback.
 - K1: vowel/formant morph; K2: whisper; K3: speech rate.
-- SEL: phrase-bank selection; SCL: phrase-repeat toggle; PLAY: phrase-bank playback; HOME: panic.
+- SEL: phrase-bank selection; GLO: phrase-repeat toggle; PLAY: phrase-bank playback; HOME: panic.
 
-Phrase plans can run once or loop deterministically at their phrase boundary. The repeat toggle applies only to phrase-plan playback; note-key and MIDI phoneme triggers remain one-shot. Panic cancels the active loop and pending pre-panic events.
+Phrase plans can run once or loop deterministically at their phrase boundary. The GLO repeat toggle applies only to phrase-plan playback; note-key and MIDI phoneme triggers remain one-shot. Panic cancels the active loop and pending pre-panic events.
 
 ## CYDaux / CY1
 
