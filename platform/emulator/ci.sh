@@ -24,6 +24,7 @@ for cc in gcc clang; do
   "$TMP/rate" | tee "$RES/rate-$cc.txt"
 done
 python3 "$HERE/test_elf.py" 2>&1 | tee "$RES/elf-tests.txt"
+python3 "$HERE/grimoire_gesture_witness.py" --test 2>&1 | tee "$RES/grimoire-gesture-tests.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/techrote/FM-1-MHAC.git "$TMP/mhac" "$MHAC"
 checkout https://github.com/techrote/FM-1-VIBEWARE.git "$TMP/core" "$CORE"
@@ -92,19 +93,6 @@ fi
 run_case "$TMP/grimoire.xip.bin" orbit-ribbon p25q80 3 ",1800-1900:SEQ"
 run_case "$TMP/grimoire.xip.bin" orbit-ribbon-repeat p25q80 3 ",1800-1900:SEQ"
 cmp "$RES/orbit-ribbon.wav" "$RES/orbit-ribbon-repeat.wav"
-python3 - "$RES" <<'PY'
-import json,sys,wave
-from pathlib import Path
-root=Path(sys.argv[1])
-def pcm(name):
-    with wave.open(str(root/name)) as w:
-        assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(2,2,44100)
-        return w.readframes(w.getnframes())
-a,b=pcm('orbit-n3.wav'),pcm('orbit-ribbon.wav')
-assert len(a)==len(b) and a[:44100*4]==b[:44100*4]
-changed=sum(a[i:i+4]!=b[i:i+4] for i in range(92610*4,132300*4,4))
-assert changed>1000
-(root/'orbit-ribbon-intervention.json').write_text(json.dumps({'unchanged_prefix_frames':44100,'changed_stereo_frames':changed})+'\n')
-PY
+python3 "$HERE/grimoire_gesture_witness.py" "$RES" | tee "$RES/grimoire-gesture-witness.txt"
 echo "actual reference control + Grimoire PCM repeat, alternate flash model, pitch contrast, autonomous Ribbon and HOME tail PASS" | tee "$RES/result.txt"
 # No executable or raw XIP uploads until combined distribution rights are resolved.
