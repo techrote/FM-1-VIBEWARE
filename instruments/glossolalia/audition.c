@@ -25,6 +25,7 @@ static void test(void){
     g.inventory=3;assert(gl_generate(&c,&g));assert(memcmp(&a,&c,sizeof a));g.inventory=0;
     vf_init(&sa,VF_RATE,7);vf_init(&sb,VF_RATE,7);vf_set_controls(&sa,52,100,0,128,180,210);vf_set_controls(&sb,52,100,0,128,180,210);assert(vf_start(&sa,&a)&&vf_start(&sb,&a));
     while(vf_busy(&sa)){vf_render(&sa,x,257);vf_render(&sb,y,1);vf_render(&sb,y+1,256);assert(!memcmp(x,y,sizeof x));}
+    {char longtext[VF_TEXT_MAX+1];unsigned pos=0;while(pos+2u<VF_TEXT_MAX){longtext[pos++]='a';longtext[pos++]=' ';}longtext[pos]=0;assert(!gl_from_text(&c,longtext,&g));}
     g.mutation=220;assert(gl_generate(&b,&g));vf_init(&sa,VF_RATE,7);vf_init(&sb,VF_RATE,7);vf_set_controls(&sa,52,100,0,128,180,210);vf_set_controls(&sb,52,100,180,220,220,80);assert(vf_start(&sa,&a)&&vf_start(&sb,&b));
     for(unsigned k=0;k<400;k++){vf_render(&sa,x,257);vf_render(&sb,y,257);for(unsigned i=0;i<257;i++)diff+=x[i]!=y[i];}assert(diff>20000);
     g.bpm=20;assert(!gl_settings_valid(&g));
