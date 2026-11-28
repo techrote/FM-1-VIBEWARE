@@ -5,6 +5,16 @@
   "planner": "ASCII-English-lite plus explicit compact phoneme symbols",
   "limits": {"textBytes":384,"segments":192,"singleActivePlan":true},
   "parameters": ["midiPitch","ratePercent","whisper","morph","spectralTilt","articulation"],
+  "fm1Controls": {
+    "notes": "phoneme slot plus pitch",
+    "midiNoteOn": "USB/TRS note selects deterministic phoneme slot and pitch 36..84",
+    "midiPanicCc": [120,123],
+    "knob1": "morph",
+    "knob2": "whisper",
+    "knob3": "rate",
+    "play": "authored phrase",
+    "home": "panic"
+  },
   "replacementSemantics": "vf_start rejects while busy; caller must cancel explicitly before replacement",
   "intelligibility": "not independently assessed"
 }
