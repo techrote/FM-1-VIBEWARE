@@ -54,18 +54,18 @@
     {
       "id": "grimoire",
       "name": "Grimoire Orbit Gate",
-      "source": "95663974c6091bd96eb000b09449c6904d3c022e",
-      "run": 46175471204,
-      "artifact": 15275232888,
-      "sha256": "493aedbb91d8af1793ecb797357fece07c4516f353eea2c4f16dd3e3d49bc071",
-      "qa": "independent exact-source Windows archive, extracted native launch and original/rebuilt DLL controls PASS",
-      "qa_run": 46178459751,
+      "source": "a08c66afd7471f0c320d415cde730a0abf422c36",
+      "run": 46191928057,
+      "artifact": 15282500863,
+      "sha256": "b5f0b77882f544a5a4794fa34d34a6c1dea2136704d48ed4307e663882318ce3",
+      "qa": "independent exact-source Windows archive, extracted native launch, original/rebuilt DLL controls, four exact demo WAVs and O0/O2 target-rate host regression PASS; Linux GCC/Clang UBSan PASS",
+      "qa_run": 46194241190,
       "entry": "host.py",
       "library": "orbit.dll",
       "library_flag": false,
       "page": "Orbit Gate",
       "controls": "Rite, held gate, XY, custom Orbit Sketch, JSON exchange, playback-aligned visualization",
-      "qa_artifact": 15276672568
+      "qa_artifact": 15282364607
     }
   ]
 }
