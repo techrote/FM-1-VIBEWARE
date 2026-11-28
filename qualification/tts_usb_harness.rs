@@ -120,6 +120,16 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     m.soc.usb_plug();m.soc.usb.audio_record(44100);
     let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
     assert!(m.soc.usb.product().is_some(),"actual USB enumeration failed");
+
+    // Panic and restart are queued back-to-back before target execution resumes.
+    // The panic retires only pre-panic speech; the later Note-On must survive.
+    let immediate_restart=capture_after(&mut m,450,|m|{
+        m.soc.usb.midi_send(&[0xb0,120,0]);
+        m.soc.usb.midi_send(&[0x90,60,100]);
+    });
+    assert!(audible(&immediate_restart)>256,"back-to-back MIDI panic/restart was lost at the audio boundary");
+    panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+
     let wrong=request(&mut m,1,SESSION,0,&[if gloss{4}else{5}],9);assert_eq!(wrong[14],4);
     let identity=request(&mut m,1,SESSION,0,&[instrument_id],2);
     assert_eq!(&identity[14..20],&[instrument_id,1,0,31,1,2]);
@@ -190,6 +200,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
 
     fs::create_dir_all(out).unwrap();
     wav(&out.join(format!("{instrument}-standalone.wav")),&standalone);
+    wav(&out.join(format!("{instrument}-midi-panic-restart.wav")),&immediate_restart);
     wav(&out.join(format!("{instrument}-mode-a.wav")),&first);
     wav(&out.join(format!("{instrument}-mode-b.wav")),&second);
     wav(&out.join(format!("{instrument}-mode-c.wav")),&third);
