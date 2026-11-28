@@ -83,13 +83,14 @@ fn panic_silence(m:&mut Machine,seq:&mut u16,session:u32){
 }
 fn panic_restart(m:&mut Machine,seq:&mut u16,session:u32,text:&str){
     assert!(!text.is_empty()&&text.len()<=43);
-    let mut payload=Vec::with_capacity(4+text.len());
-    payload.push(0);payload.push(0);payload.push(0);payload.push(text.len() as u8);
-    payload.extend_from_slice(text.as_bytes());
-    *seq+=1;request(m,10,session,*seq,&payload,4);
     let begin=m.soc.periph.audio.len();
     *seq+=1;let panic_seq=*seq;
     m.soc.usb.midi_send(&frame(8,session,panic_seq,&[]));
+    let mut payload=Vec::with_capacity(4+text.len());
+    payload.push(0);payload.push(0);payload.push(0);payload.push(text.len() as u8);
+    payload.extend_from_slice(text.as_bytes());
+    *seq+=1;let chunk_seq=*seq;
+    m.soc.usb.midi_send(&frame(10,session,chunk_seq,&payload));
     *seq+=1;let commit_seq=*seq;
     m.soc.usb.midi_send(&frame(11,session,commit_seq,&[0,(text.len()&127) as u8,((text.len()>>7)&127) as u8]));
     let deadline=m.soc.periph.ms()+650;let mut committed=false;
@@ -220,12 +221,17 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     };
 
     panic_silence(&mut m,&mut seq,SESSION);
+    seq+=1;
+    let stale=b"STALE";
+    let stale_chunk=[0,0,0,5,stale[0],stale[1],stale[2],stale[3],stale[4]];
+    request(&mut m,10,SESSION,seq,&stale_chunk,4);
     let lease_start=m.soc.periph.ms();let until=lease_start+1650;run_to(&mut m,until);
     seq+=1;let expired=request(&mut m,3,SESSION,seq,&[],9);assert_eq!(expired[14],3);
     let recovered=capture_after(&mut m,450,|m|panel_press(m,"PLAY"));
     assert!(audible(&recovered)>256,"standalone control did not recover after companion lease loss");
     let identity=request(&mut m,1,43,0,&[instrument_id],2);assert_eq!(identity[14],instrument_id);
-    let state=request(&mut m,3,43,1,&[],4);
+    let stale_commit=request(&mut m,11,43,1,&[0,5,0],9);assert_eq!(stale_commit[14],4,"new session committed stale staged speech");
+    let state=request(&mut m,3,43,2,&[],4);
     let mask=state[14] as u16|((state[15] as u16)<<7);
     assert_eq!(mask,if gloss{255}else{31});
 
@@ -255,7 +261,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     metrics.push_str(&format!("emulated_main_stack_used={main_stack}\nemulated_supervisor_stack_used={supervisor_stack}\n"));
     fs::write(out.join("target-metrics.txt"),&metrics).unwrap();
     let report=format!(
-        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"callback deadline\",\"stack reserve\"]}}\n",
+        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"staging retired on lease loss\",\"callback deadline\",\"stack reserve\"]}}\n",
         instrument,if strict{"strict"}else{"instruction"},start.elapsed().as_secs_f64(),m.soc.periph.ms(),
         m.soc.periph.audio.len(),m.soc.usb.audio.len());
     fs::write(out.join("qualification.json"),&report).unwrap();
