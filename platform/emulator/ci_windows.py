@@ -9,12 +9,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 import wave
 import zipfile
 
 from elf_xip import flatten
+from case_budget import capture_timeout
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -49,7 +51,12 @@ def sha(path):
 
 def run(args, cwd, log=None, env=None, timeout=900):
     args = [str(a) for a in args]
-    p = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    try:
+        p = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        if log is not None:
+            log.write_bytes(e.stdout or b'')
+        raise
     if log is not None:
         log.write_bytes(p.stdout)
     if p.returncode:
@@ -180,7 +187,16 @@ def target(name, work, dinghy, tc, results, linux, emu, live):
         wav = results / (case + '.wav')
         chip = 'uc25hq80' if case.endswith('-uc25') else 'p25q80'
         ms = '14500' if case == 'chrono-score-natural' else '4500'
-        run([emu, '--bin', image, '--entry', '0x02000120', '--ms', ms, '--keys', keys, '--flash-chip', chip, '--wav', wav, '--quiet'], cwd, results / (case + '.log'), env, 300)
+        budget = capture_timeout(int(ms))
+        started = time.monotonic()
+        completed = False
+        try:
+            run([emu, '--bin', image, '--entry', '0x02000120', '--ms', ms, '--keys', keys, '--flash-chip', chip, '--wav', wav, '--quiet'], cwd, results / (case + '.log'), env, budget)
+            completed = True
+        finally:
+            (results / (case + '-watchdog.json')).write_text(json.dumps(dict(
+                emulated_ms=int(ms), timeout_s=budget, elapsed_s=time.monotonic()-started,
+                process_completed=completed), indent=2))
         (results / (case + '-match.json')).write_text(json.dumps(check_wav(wav, linux / wav.name), indent=2))
     live_witness(name, work, results, live, image)
 
