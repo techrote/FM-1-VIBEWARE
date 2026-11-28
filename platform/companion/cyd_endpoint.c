@@ -13,6 +13,7 @@ static const Profile *profile(uint8_t instrument) {
 }
 
 static void put14(uint8_t *p, uint16_t v) { p[0]=(uint8_t)(v&127u);p[1]=(uint8_t)((v>>7)&127u); }
+static uint16_t get14(const uint8_t *p) { return (uint16_t)(p[0]|((uint16_t)p[1]<<7)); }
 static size_t frame(uint8_t *out,uint8_t op,uint32_t session,uint16_t sequence,uint8_t size) {
     unsigned i;
     out[0]=0xf0;out[1]=0x7d;out[2]='C';out[3]='Y';out[4]=1;out[5]=0;out[6]=op;
@@ -74,10 +75,15 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
             case CYD_NOTE:if(bytes!=2)code=1;else if(d[14]<p->note_min||d[14]>p->note_max)code=5;break;
             case CYD_TEXT_CHUNK:
                 if(!p->text)code=4;
-                else if(bytes<5||bytes>48||d[17]==0||d[17]>43||bytes!=(uint8_t)(4u+d[17]))code=1;
+                else if(bytes<5||bytes>48||d[14]>1u||d[17]==0||d[17]>43||
+                        bytes!=(uint8_t)(4u+d[17])||get14(d+15)>384u||
+                        get14(d+15)+(uint16_t)d[17]>384u)code=1;
+                else for(i=0;i<d[17];i++)if(d[18+i]<32u||d[18+i]>126u){code=1;break;}
                 break;
             case CYD_TEXT_COMMIT:
-                if(!p->text)code=4;else if(bytes!=3)code=1;break;
+                if(!p->text)code=4;
+                else if(bytes!=3||d[14]>1u||!get14(d+15)||get14(d+15)>384u)code=1;
+                break;
             default:code=4;break;
             }
             if(!code && op!=CYD_GET_STATE){int applied=s->apply?s->apply(s->context,op,d+14):0;if(!applied)code=4;else if(applied==2)code=7;}
