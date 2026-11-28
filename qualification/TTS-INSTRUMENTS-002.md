@@ -34,6 +34,8 @@ Target functionality now includes bounded arbitrary supported text, explicit pho
 
 The speech core preserves the TTS-001 independent-formant-carrier renderer as comparative mode 0. Default mode 1 uses harmonic excitation shaped by a bounded formant spectral envelope plus noise-dominant unvoiced articulation. Explicit stress `0` is retained, supplied plans are validated before rendering, and `AY EY OY AW ER` expand into two-segment transitions. Formant controls are sampled at the next phonetic boundary rather than remaining stale until another phrase event.
 
+Whitespace now separates lexical words without allocating a full silence segment; punctuation alone inserts explicit pauses. This keeps the shared long-form comparison item within the unchanged 192-segment bound and avoids choppy 65 ms gaps between every word. `JH` and `PAU` are accepted as compatibility aliases for the shared first-wave phonetic corpus.
+
 ### GLOSSOLALIA
 
 The actual seeded grammar is now present in the FM-1 target path. The three operating modes are:
@@ -66,6 +68,7 @@ The final candidate must pass all of the following before this receipt can recor
 - strict native VOXFORM/GLOSSOLALIA tests on Linux and Windows;
 - Linux UBSan;
 - deterministic native specimen generation and independent PCM analysis;
+- deterministic replay of all 17 IDs/payloads from `techrote/USBaudio-ESP32S3` `tools/tts/comparative_corpus.json` at `4927113c5d0f58e0ce7f03d45f19bdd5d186cd59`, with matching shared-corpus text/diphthong items also exercised on the FM-1 target;
 - planner-cost and renderer-cost benchmarks;
 - exact pinned FM-1-CYDaux client ↔ VIBEWARE speech endpoint interoperability;
 - pi32v2 build/link of the actual FM-1 adapters;
