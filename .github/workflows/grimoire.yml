@@ -141,3 +141,18 @@ jobs:
         with:
           name: grimoire-panel-performance-${{ matrix.os }}
           path: panel-performance-out/
+
+      - name: Actual applied panel edits and atomic XY oracle
+        run: |
+          mkdir -p panel-edit-out
+          if [ "$RUNNER_OS" = Windows ]; then flags=""; else flags="-fsanitize=undefined -fno-sanitize-recover=all"; fi
+          gcc -std=c11 -Wall -Wextra -Werror -O2 $flags instruments/grimoire/orbit.c instruments/grimoire/test_panel_edit.c -o out/panel-edit-test
+          ./out/panel-edit-test > panel-edit-out/receipt.txt
+          cat panel-edit-out/receipt.txt
+          grep -F 'PASS 1134 cases, 11529 exact PCM/state blocks, changed 648 unchanged 108 invalid 378, trace 4a615964' panel-edit-out/receipt.txt
+          cp instruments/grimoire/{orbit.c,orbit.h,sample_ribbon.h,panel_performance.h,panel_edit.h,test_panel_edit.c} panel-edit-out/
+          rm out/panel-edit-test*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grimoire-panel-edit-${{ matrix.os }}
+          path: panel-edit-out/
