@@ -13,17 +13,17 @@
 
 enum { GLOSS_EVENT_CAP=4 };
 typedef struct {
-    uint32_t version,panic_serial;
+    uint32_t version,panic_serial,panic_cutoff;
     uint8_t syllables,complexity,mutation,density,bpm,scale,seed,inventory,preset,root,panic;
 } GlossCommand;
 typedef struct { vf_plan plan; } GlossEvent;
 
 static vf_synth voice;
 static VwRate rate_state;
-static GlossCommand desired={0,0,48,80,20,80,51,0,17,0,0,52,1};
+static GlossCommand desired={0,0,0,48,80,20,80,51,0,17,0,0,52,1};
 static GlossCommand commands[2]={
-    {0,0,48,80,20,80,51,0,17,0,0,52,1},
-    {0,0,48,80,20,80,51,0,17,0,0,52,1}
+    {0,0,0,48,80,20,80,51,0,17,0,0,52,1},
+    {0,0,0,48,80,20,80,51,0,17,0,0,52,1}
 };
 static volatile uint32_t command_slot,applied_version;
 static GlossEvent events[GLOSS_EVENT_CAP];
@@ -95,9 +95,10 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_TEXT_CHUNK){
         uint16_t offset=(uint16_t)(p[1]|((uint16_t)p[2]<<7));unsigned count=p[3];
         if(p[0]>1u||!count||count>43u||offset>VF_TEXT_MAX||offset+count>VF_TEXT_MAX)return 0;
+        for(unsigned i=0;i<count;i++){uint8_t ch=p[4+i];if(ch<32u||ch>126u)return 0;}
         if(offset==0u){staged_len=0;staged_mode=p[0];}
         if(p[0]!=staged_mode||offset!=staged_len)return 0;
-        for(unsigned i=0;i<count;i++){uint8_t ch=p[4+i];if(ch<32u||ch>126u)return 0;staged[staged_len++]=(char)ch;}
+        for(unsigned i=0;i<count;i++)staged[staged_len++]=(char)p[4+i];
         staged[staged_len]=0;return 1;
     }
     if(op==CYD_TEXT_COMMIT){
@@ -167,13 +168,13 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.complexity+d;desired.complexity=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;desired.seed=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%3u);desired.version++;publish();}
-        if(buttons&(1u<<BTN_SCL)){desired.inventory=(uint8_t)((desired.inventory+43u)&127u);wake();(void)plan_current();}
+        if(buttons&(1u<<BTN_GLO)){desired.inventory=(uint8_t)((desired.inventory+43u)&127u);wake();(void)plan_current();}
         if(buttons&(1u<<BTN_PLAY)){wake();(void)plan_current();}
         if(buttons&(1u<<BTN_HOME))panic_now();
         uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((event_overflow&127u)<<8);
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"GLOSSOLALIA",C_WHITE,1);
             draw_text_box(0,58,240,&FONT_S,desired.preset==0?"GENERATIVE":desired.preset==1?"TEXT-DERIVED":"PHONETIC",C_WHITE,1);
             draw_text_box(0,100,240,&FONT_S,desired.panic?"MUTED":"GRAMMAR ACTIVE",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"NOTE ROOT / PLAY REGENERATE",C_WHITE,1);
-            draw_text_box(0,178,240,&FONT_S,"K1 MUT K2 CPLX K3 SEED / SCL INV",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
+            draw_text_box(0,178,240,&FONT_S,"K1 MUT K2 CPLX K3 SEED / GLO INV",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
     }
 }
