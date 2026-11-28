@@ -29,6 +29,13 @@ jobs:
           test -n "$EXPECTED_SOURCE"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
           git rev-parse HEAD
+      - name: Fetch pinned PLATFORM rate contract (test only)
+        run: |
+          ref=d4cd1662798cbc83838389605a6d28af05170761
+          git fetch --no-tags --depth=1 origin "$ref"
+          mkdir -p "$RUNNER_TEMP/ecophon-rate"
+          git show "$ref:platform/emulator/rate.h" > "$RUNNER_TEMP/ecophon-rate/rate.h"
+          test "$(git hash-object "$RUNNER_TEMP/ecophon-rate/rate.h")" = 5f568b0e76df2f1082c5b6c037617674c95c5629
       - name: Compile and test
         run: |
           gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c test.c -o test
@@ -49,6 +56,10 @@ jobs:
           ./test-population-tide population-tide.pcm > population-tide.log
           cat population-tide.log
           grep -q 'trace ba8edf45' population-tide.log
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -I "$RUNNER_TEMP/ecophon-rate" ecophon.c test_target_performance.c -o test-target-performance
+          ./test-target-performance > target-performance.log
+          cat target-performance.log
+          grep -q 'PASS 4553619 exact PCM frames;.*trace f724d125' target-performance.log
           gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c host.c -o ecophon
       - name: Linux UBSan
         if: runner.os == 'Linux'
@@ -70,6 +81,9 @@ jobs:
             ./test-tide-san population-tide-san.pcm > population-tide-san.log
             cmp population-tide.log population-tide-san.log
             cmp population-tide.pcm population-tide-san.pcm
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I "$RUNNER_TEMP/ecophon-rate" ecophon.c test_target_performance.c -o test-target-san
+            ./test-target-san > target-performance-san.log
+            cmp target-performance.log target-performance-san.log
           done
       - name: Build and exercise local live fixture
         run: |
@@ -99,6 +113,7 @@ jobs:
           git rev-parse HEAD > audition/source-revision.txt
           cp arc-native.log habitat_arc.h test_habitat_arc.c habitat-arc-portable.log sample_performance.h test_sample_performance.c sample-performance.log audition/
           cp population_tide.h test_population_tide.c population-tide.log audition/
+          cp target_performance.h test_target_performance.c target-performance.log audition/
       - name: Rebuild and execute package roundtrip in path with spaces
         run: |
           python -c "import shutil; shutil.make_archive('package-roundtrip','zip','audition'); shutil.unpack_archive('package-roundtrip.zip','package roundtrip')"
@@ -120,6 +135,9 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c test_population_tide.c -o test-population-tide
           ./test-population-tide rebuilt-tide.pcm > rebuilt-population-tide.log
           cmp population-tide.log rebuilt-population-tide.log
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -I "$RUNNER_TEMP/ecophon-rate" ecophon.c test_target_performance.c -o test-target-performance
+          ./test-target-performance > rebuilt-target-performance.log
+          cmp target-performance.log rebuilt-target-performance.log
           python -c "import wave,pathlib,hashlib; p=pathlib.Path('rebuilt-tide.pcm').read_bytes(); w=wave.open('feedback/population-feedback.wav','rb'); assert p==w.readframes(w.getnframes()); assert hashlib.sha256(p).hexdigest()=='484b028df1cbf076e1aba28dc467ccc5e99043f2a549453fc7fcd0ba54061656'"
       - uses: actions/upload-artifact@v4
         with:
