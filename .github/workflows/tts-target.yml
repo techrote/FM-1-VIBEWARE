@@ -1,4 +1,4 @@
-# TTS-INSTRUMENTS-002 exact-head qualification freeze: session-isolated candidate.
+# TTS-INSTRUMENTS-002 exact-head qualification freeze: shared-corpus candidate.
 name: TTS instruments FM-1 virtual target
 on:
   pull_request:

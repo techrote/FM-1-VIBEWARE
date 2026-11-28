@@ -1,4 +1,4 @@
-# TTS-INSTRUMENTS-002 exact-head compatibility refresh: session-isolated candidate.
+# TTS-INSTRUMENTS-002 exact-head compatibility refresh: shared-corpus candidate.
 name: CYDaux actual USB target endpoint
 on:
   workflow_dispatch:
