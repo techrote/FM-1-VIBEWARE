@@ -79,5 +79,5 @@ int gl_generate(vf_plan *plan,const gl_settings *s){
     quantize(plan,s); mutate_inventory(plan,rng^0x9e3779b9u,s->mutation,s->inventory); return plan->count>0;
 }
 
-int gl_from_text(vf_plan *plan,const char *text,const gl_settings *s){if(!gl_settings_valid(s))return 0;int r=vf_plan_text(plan,text);if(r<0||r==2)return 0;quantize(plan,s);mutate_inventory(plan,s->seed^0xa5a5a5a5u,s->mutation,s->inventory);return 1;}
-int gl_from_phonemes(vf_plan *plan,const char *symbols,const gl_settings *s){if(!gl_settings_valid(s))return 0;int r=vf_plan_phonemes(plan,symbols);if(r<0||r==2)return 0;quantize(plan,s);mutate_inventory(plan,s->seed^0x5a5a5a5au,s->mutation,s->inventory);return 1;}
+int gl_from_text(vf_plan *plan,const char *text,const gl_settings *s){if(!gl_settings_valid(s))return 0;int r=vf_plan_text(plan,text);if(r!=0)return 0;quantize(plan,s);mutate_inventory(plan,s->seed^0xa5a5a5a5u,s->mutation,s->inventory);return 1;}
+int gl_from_phonemes(vf_plan *plan,const char *symbols,const gl_settings *s){if(!gl_settings_valid(s))return 0;int r=vf_plan_phonemes(plan,symbols);if(r!=0)return 0;quantize(plan,s);mutate_inventory(plan,s->seed^0x5a5a5a5au,s->mutation,s->inventory);return 1;}
