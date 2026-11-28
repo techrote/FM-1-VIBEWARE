@@ -194,12 +194,12 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.whisper+d*2;desired.whisper=(uint8_t)(x<0?0:x>255?255:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.rate+d;desired.rate=(uint8_t)(x<50?50:x>200?200:x);desired.version++;publish();}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%4u);desired.version++;publish();}
-        if(buttons&(1u<<BTN_SCL)){desired.repeat^=1u;desired.version++;publish();}
+        if(buttons&(1u<<BTN_GLO)){desired.repeat^=1u;desired.version++;publish();}
         if(buttons&(1u<<BTN_PLAY)){wake();(void)queue_bank(desired.preset);}
         if(buttons&(1u<<BTN_HOME))panic_now();
         uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((uint32_t)desired.repeat<<5)|((event_overflow&127u)<<8);
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"VOXFORM",C_WHITE,1);draw_text_box(0,58,240,&FONT_S,phrase_bank[desired.preset],C_WHITE,1);
             draw_text_box(0,100,240,&FONT_S,desired.panic?"MUTED":"VOICE ACTIVE",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"KEY/MIDI PHONEMES - PLAY BANK",C_WHITE,1);
-            draw_text_box(0,178,240,&FONT_S,"K1 MORPH K2 WHISPER K3 RATE",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":desired.repeat?"SCL REPEAT ON / CY1 READY":"SCL REPEAT OFF / CY1 READY",C_WHITE,1);shown=display;}
+            draw_text_box(0,178,240,&FONT_S,"K1 MORPH K2 WHISPER K3 RATE",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":desired.repeat?"GLO REPEAT ON / CY1 READY":"GLO REPEAT OFF / CY1 READY",C_WHITE,1);shown=display;}
     }
 }
