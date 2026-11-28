@@ -161,6 +161,17 @@ static int append_default(vf_plan *plan, vf_phoneme p) {
     return vf_plan_append(plan, p, defs[p].duration_ms, 0, vowel(p) ? 1u : 0u);
 }
 
+static int symbol_eq(const char *s,size_t len,const char *literal) {
+    size_t n=vf_strlen(literal);return n==len&&vf_memeq(s,literal,len);
+}
+static int append_transition(vf_plan *plan,vf_phoneme a,vf_phoneme b,unsigned stress) {
+    unsigned da=defs[a].duration_ms*3u/4u,db=defs[b].duration_ms*3u/4u;
+    if(da<40u)da=40u;if(db<40u)db=40u;
+    if(!vf_plan_append(plan,a,da,0,stress))return 0;
+    if(!vf_plan_append(plan,b,db,0,0u))return 0;
+    return 1;
+}
+
 static int append_symbol_string(vf_plan *plan, const char *s) {
     while (*s) {
         const char *start;
@@ -177,6 +188,19 @@ static int append_symbol_string(vf_plan *plan, const char *s) {
             stress = (unsigned)(start[len - 1] - '0');
             explicit_stress = 1;
             --len;
+        }
+        {
+            unsigned resolved=explicit_stress?stress:1u;
+            vf_phoneme a=VF_PH_COUNT,b=VF_PH_COUNT;
+            if(symbol_eq(start,len,"AY")){a=VF_PH_AE;b=VF_PH_IH;}
+            else if(symbol_eq(start,len,"EY")){a=VF_PH_EH;b=VF_PH_IY;}
+            else if(symbol_eq(start,len,"OY")){a=VF_PH_AO;b=VF_PH_IY;}
+            else if(symbol_eq(start,len,"AW")){a=VF_PH_AA;b=VF_PH_UW;}
+            else if(symbol_eq(start,len,"ER")){a=VF_PH_UH;b=VF_PH_R;}
+            if(a!=VF_PH_COUNT){
+                if(!append_transition(plan,a,b,resolved))return plan->truncated?1:0;
+                continue;
+            }
         }
         if (!vf_phoneme_from_name(start, len, &p)) return 0;
         if (!vf_plan_append(plan, p, defs[p].duration_ms, 0, explicit_stress ? stress : (vowel(p) ? 1u : 0u))) return plan->truncated ? 1 : 0;
