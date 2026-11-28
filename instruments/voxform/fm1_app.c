@@ -20,7 +20,10 @@ typedef struct { uint8_t type,phoneme,stress; vf_plan plan; } VoxEvent;
 static vf_synth vox;
 static VwRate rate_state;
 static VoxCommand desired={0,0,VF_PH_AA,57,100,128,0,170,190,0,1};
-static VoxCommand commands[2];
+static VoxCommand commands[2]={
+    {0,0,VF_PH_AA,57,100,128,0,170,190,0,1},
+    {0,0,VF_PH_AA,57,100,128,0,170,190,0,1}
+};
 static volatile uint32_t command_slot,applied_version;
 static VoxEvent events[VOX_EVENT_CAP];
 static volatile uint32_t event_read,event_write,event_overflow;
@@ -47,6 +50,7 @@ static void publish(void){
     unsigned next=(command_slot^1u)&1u;commands[next]=desired;
     RING_PUBLISH();command_slot=next;
 }
+static int event_space(void){return event_write-event_read<VOX_EVENT_CAP;}
 static int event_push(const VoxEvent *event){
     uint32_t w=event_write,r=event_read;
     if(w-r>=VOX_EVENT_CAP){event_overflow++;return 0;}
@@ -82,14 +86,17 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         desired.version++;publish();return 1;
     }
     if(op==CYD_SET_PRESET){
-        if(p[0]>=4u)return 0;desired.preset=p[0];wake();
-        return queue_bank(desired.preset)?1:2;
+        vf_plan plan;
+        if(p[0]>=4u||vf_plan_text(&plan,phrase_bank[p[0]])<0||!vf_plan_valid(&plan))return 0;
+        if(!event_space()){event_overflow++;return 2;}
+        desired.preset=p[0];wake();return queue_plan(&plan)?1:2;
     }
     if(op==CYD_NOTE){
-        desired.midi=p[0];desired.phoneme=(uint8_t)((p[0]-36u)%VF_PH_COUNT);
-        desired.version++;publish();
+        uint8_t midi=p[0],phoneme=(uint8_t)((p[0]-36u)%VF_PH_COUNT);
+        if(p[1]&&!event_space()){event_overflow++;return 2;}
+        desired.midi=midi;desired.phoneme=phoneme;desired.version++;publish();
         if(!p[1])return 1;desired.panic=0;desired.version++;publish();
-        return queue_phoneme(desired.phoneme,1)?1:2;
+        return queue_phoneme(phoneme,1)?1:2;
     }
     if(op==CYD_PANIC){panic_now();return 1;}
     if(op==CYD_TEXT_CHUNK){
@@ -104,9 +111,9 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));vf_plan plan;int status;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
         status=staged_mode?vf_plan_phonemes(&plan,staged):vf_plan_text(&plan,staged);
-        staged_len=0;staged[0]=0;
         if(status<0||status==2||!vf_plan_valid(&plan))return 0;
-        wake();return queue_plan(&plan)?1:2;
+        if(!event_space()){event_overflow++;return 2;}
+        wake();if(!queue_plan(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
     return 0;
 }
