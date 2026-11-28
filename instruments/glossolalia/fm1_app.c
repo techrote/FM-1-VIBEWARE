@@ -112,7 +112,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     return 0;
 }
 static int read_state(void *ctx,CydState *out){
-    (void)ctx;if(applied_version!=desired.version)return 0;uint32_t before=observation_generation;RING_PUBLISH();unsigned slot=observation_slot;
+    (void)ctx;if(applied_version!=desired.version||event_read!=event_write)return 0;uint32_t before=observation_generation;RING_PUBLISH();unsigned slot=observation_slot;
     *out=observations[slot];RING_PUBLISH();uint32_t after=observation_generation;if(before!=after)return 0;telemetry_consumed=after;return 1;
 }
 static int16_t next_sample(void *ctx){int16_t v;vf_render((vf_synth *)ctx,&v,1);return v;}
