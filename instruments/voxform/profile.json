@@ -1,0 +1,10 @@
+{
+  "instrument": "voxform",
+  "profileVersion": 1,
+  "sampleRate": 24000,
+  "planner": "ASCII-English-lite plus explicit compact phoneme symbols",
+  "limits": {"textBytes":384,"segments":192,"singleActivePlan":true},
+  "parameters": ["midiPitch","ratePercent","whisper","morph","spectralTilt","articulation"],
+  "replacementSemantics": "vf_start rejects while busy; caller must cancel explicitly before replacement",
+  "intelligibility": "not independently assessed"
+}
