@@ -156,3 +156,25 @@ jobs:
         with:
           name: grimoire-panel-edit-${{ matrix.os }}
           path: panel-edit-out/
+
+      - name: Grimoire actual-core target rate gesture parity
+        env:
+          PLATFORM_PIN: dceed6756bcc6784fdbd116f1a76e5b726ac936a
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p target-performance-out
+          git fetch --no-tags origin "$PLATFORM_PIN"
+          git show "$PLATFORM_PIN:platform/emulator/rate.h" > target-performance-out/rate.h
+          test "$(git hash-object target-performance-out/rate.h)" = 5f568b0e76df2f1082c5b6c037617674c95c5629
+          if [ "$RUNNER_OS" = Windows ]; then flags=""; else flags="-fsanitize=undefined -fno-sanitize-recover=all"; fi
+          gcc -std=c11 -Wall -Wextra -Werror -pedantic -O2 $flags -Itarget-performance-out instruments/grimoire/orbit.c instruments/grimoire/test_target_performance.c -o out/target-performance-test
+          ./out/target-performance-test > target-performance-out/receipt.txt
+          cat target-performance-out/receipt.txt
+          grep -F 'PASS 7938 cases, 54 complete gestures, 126666 blocks, 46784844 exact PCM frames, 147 phases, trace cb931ff9' target-performance-out/receipt.txt
+          printf '%s\n' "$EXPECTED_SOURCE" "$PLATFORM_PIN" > target-performance-out/source-pins.txt
+          cp instruments/grimoire/{orbit.c,orbit.h,sample_ribbon.h,panel_performance.h,panel_edit.h,target_performance.h,test_target_performance.c} target-performance-out/
+          rm out/target-performance-test*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grimoire-target-performance-${{ matrix.os }}
+          path: target-performance-out/
