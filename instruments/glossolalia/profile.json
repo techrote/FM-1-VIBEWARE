@@ -6,5 +6,16 @@
   "grammar": "bounded seeded onset-vowel[-coda] syllables",
   "quantisation": "16th-note base grid at 40..240 BPM",
   "limits": {"syllables":32,"segments":192},
+  "fm1Controls": {
+    "notes": "root pitch plus phrase retrigger",
+    "midiNoteOn": "USB/TRS note selects root 36..84 and retriggers",
+    "midiPanicCc": [120,123],
+    "knob1": "morph",
+    "knob2": "whisper",
+    "knob3": "rate",
+    "selectButton": "next phrase",
+    "play": "retrigger",
+    "home": "panic"
+  },
   "semanticClaim": "none; generated pseudo-language is musical material"
 }
