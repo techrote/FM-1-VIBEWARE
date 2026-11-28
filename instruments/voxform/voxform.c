@@ -95,7 +95,7 @@ static int32_t tri(uint32_t phase) {
     return v * 2 - 32767;
 }
 
-static int16_t sat16(int64_t v) {
+static int16_t sat16(int32_t v) {
     if (v > 32767) return 32767;
     if (v < -32768) return -32768;
     return (int16_t)v;
@@ -275,7 +275,10 @@ int vf_plan_text(vf_plan *plan, const char *text) {
 }
 
 static uint32_t phase_inc(uint32_t hz, uint32_t rate) {
-    return rate ? (uint32_t)(((uint64_t)hz << 32) / rate) : 0u;
+    uint32_t unit;
+    if (!rate) return 0u;
+    unit = 0xffffffffu / rate;
+    return hz * unit;
 }
 
 static uint32_t midi_phase_inc(int midi, uint32_t rate) {
@@ -284,7 +287,7 @@ static uint32_t midi_phase_inc(int midi, uint32_t rate) {
         369994u, 391995u, 415305u, 440000u, 466164u, 493883u
     };
     int oct, note;
-    uint64_t mhz;
+    uint32_t mhz, unit;
     if (midi < 0) midi = 0;
     if (midi > 127) midi = 127;
     oct = midi / 12 - 5;
@@ -292,7 +295,9 @@ static uint32_t midi_phase_inc(int midi, uint32_t rate) {
     mhz = milli_hz[note];
     if (oct > 0) mhz <<= (unsigned)oct;
     else if (oct < 0) mhz >>= (unsigned)(-oct);
-    return rate ? (uint32_t)((mhz << 32) / ((uint64_t)rate * 1000u)) : 0u;
+    if (!rate) return 0u;
+    unit = 0xffffffffu / rate;
+    return (mhz / 1000u) * unit + ((mhz % 1000u) * unit) / 1000u;
 }
 
 void vf_init(vf_synth *s, uint32_t rate, uint32_t seed) {
@@ -334,23 +339,23 @@ static uint32_t scaled_formant(const vf_synth *s, uint32_t hz, unsigned index) {
 static void begin_segment(vf_synth *s) {
     const vf_segment *seg = &s->plan.segments[s->segment_index];
     const vf_def *d = &defs[seg->phoneme];
-    uint64_t samples = (uint64_t)d->duration_ms;
+    uint32_t samples = seg->duration_ms ? seg->duration_ms : d->duration_ms;
     uint32_t target[3];
     unsigned i;
-    if (seg->duration_ms) samples = seg->duration_ms;
-    samples = samples * s->sample_rate * 100u / (1000u * s->rate_percent);
+    if (s->sample_rate && samples <= 2000u && s->sample_rate <= 1000000u)
+        samples = (samples * s->sample_rate) / 10u / s->rate_percent;
+    else samples = 8u;
     if (samples < 8u) samples = 8u;
-    if (samples > 0xffffffffu) samples = 0xffffffffu;
-    s->segment_samples = (uint32_t)samples;
+    s->segment_samples = samples;
     s->segment_pos = 0;
     target[0] = phase_inc(scaled_formant(s, d->f1, 0), s->sample_rate);
     target[1] = phase_inc(scaled_formant(s, d->f2, 1), s->sample_rate);
     target[2] = phase_inc(scaled_formant(s, d->f3, 2), s->sample_rate);
     for (i = 0; i < 3u; ++i) {
-        int64_t start = s->formant_inc_q16[i] ? s->formant_inc_q16[i] : ((int64_t)target[i] << 16);
-        int64_t finish = (int64_t)target[i] << 16;
-        s->formant_inc_q16[i] = start;
-        s->formant_step_q16[i] = (finish - start) / (int64_t)s->segment_samples;
+        uint32_t start_inc = s->formant_inc[i] ? s->formant_inc[i] : target[i];
+        int32_t delta = (int32_t)target[i] - (int32_t)start_inc;
+        s->formant_inc[i] = start_inc;
+        s->formant_step[i] = delta / (int32_t)s->segment_samples;
     }
 }
 
@@ -393,7 +398,7 @@ void vf_render(vf_synth *s, int16_t *out, unsigned frames) {
         const vf_def *d;
         uint32_t noise_u;
         int32_t noise, glot, source, carrier[3], mixed;
-        int64_t sum;
+        int32_t sum;
         uint32_t env = 32767u;
         uint32_t attack, release, remain;
         int pitch;
@@ -410,15 +415,15 @@ void vf_render(vf_synth *s, int16_t *out, unsigned frames) {
         else source = noise;
         source = (source * (int32_t)(d->voiced ? (255u - d->noise / 3u) : d->noise)) / 255;
         for (unsigned i = 0; i < 3u; ++i) {
-            s->formant_inc_q16[i] += s->formant_step_q16[i];
-            s->formant_phase[i] += (uint32_t)(s->formant_inc_q16[i] >> 16);
+            s->formant_inc[i] = (uint32_t)((int32_t)s->formant_inc[i] + s->formant_step[i]);
+            s->formant_phase[i] += s->formant_inc[i];
             carrier[i] = tri(s->formant_phase[i]);
         }
         a1 = d->a1;
         a2 = d->a2 * (64u + s->spectral_tilt * 3u / 4u) / 255u;
         a3 = d->a3 * (32u + s->spectral_tilt * 7u / 8u) / 255u;
-        sum = (int64_t)carrier[0] * (int)a1 + (int64_t)carrier[1] * (int)a2 + (int64_t)carrier[2] * (int)a3;
-        mixed = (int32_t)(sum / (int64_t)(a1 + a2 + a3 + 1u));
+        sum = carrier[0] * (int32_t)a1 + carrier[1] * (int32_t)a2 + carrier[2] * (int32_t)a3;
+        mixed = sum / (int32_t)(a1 + a2 + a3 + 1u);
         if (d->voiced) mixed = (mixed * 3 + source) / 4;
         else mixed = (mixed + source * 2) / 3;
         attack = s->sample_rate * (4u + (255u - s->articulation) / 24u) / 1000u;
@@ -433,7 +438,7 @@ void vf_render(vf_synth *s, int16_t *out, unsigned frames) {
         }
         if (seg->stress == 2u) env = env > 28672u ? 32767u : env * 9u / 8u;
         else if (seg->stress == 0u && vowel((vf_phoneme)seg->phoneme)) env = env * 7u / 8u;
-        out[n] = sat16((int64_t)mixed * env / 65534);
+        out[n] = sat16(mixed * (int32_t)env / 65534);
         ++s->segment_pos;
         if (s->segment_pos >= s->segment_samples) {
             ++s->segment_index;
