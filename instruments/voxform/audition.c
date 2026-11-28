@@ -62,6 +62,17 @@ static void test(void) {
     vf_init(&x,VF_RATE,9); vf_init(&y,VF_RATE,9); vf_set_controls(&x,57,100,0,128,128,180); vf_set_controls(&y,57,100,0,128,128,180);
     assert(vf_set_synthesis_mode(&x,0) && vf_set_synthesis_mode(&y,1)); assert(vf_plan_text(&b,"hello voice") == 0); assert(vf_start(&x,&b) && vf_start(&y,&b));
     diff=0; for(unsigned k=0;k<80;k++){vf_render(&x,xa,257);vf_render(&y,xb,257);for(unsigned i=0;i<257;i++)diff+=xa[i]!=xb[i];} assert(diff>1000);
+    /* Morph is sampled at the next phonetic boundary, not held until a new phrase event. */
+    vf_init(&x,VF_RATE,11); vf_init(&y,VF_RATE,11);
+    vf_set_controls(&x,57,100,0,128,128,180); vf_set_controls(&y,57,100,0,128,128,180);
+    vf_set_synthesis_mode(&x,1); vf_set_synthesis_mode(&y,1);
+    assert(vf_plan_text(&b,"machine voice") == 0); assert(b.count>2 && vf_start(&x,&b) && vf_start(&y,&b));
+    vf_render(&x,xa,128);vf_render(&y,xb,128);assert(!memcmp(xa,xb,sizeof(int16_t)*128));
+    vf_set_controls(&x,57,100,0,255,128,180);
+    while(x.segment_index==0 && vf_busy(&x)){int16_t sx,sy;vf_render(&x,&sx,1);vf_render(&y,&sy,1);assert(sx==sy);}
+    assert(x.segment_index==1 && y.segment_index==1);
+    diff=0;for(unsigned k=0;k<8;k++){vf_render(&x,xa,257);vf_render(&y,xb,257);for(unsigned i=0;i<257;i++)diff+=xa[i]!=xb[i];}
+    assert(diff>256);
     assert(vf_trigger_phoneme(&x,VF_PH_AA,2)); vf_render(&x,xa,257); assert(vf_busy(&x)); vf_cancel(&x);
     assert(!vf_set_controls(&x,20,100,0,0,0,0));
     printf("VOXFORM deterministic partition/nonzero PASS: segments=%u peak=%d nonzero=%llu contrast=%llu state=%zu plan=%zu\n",
