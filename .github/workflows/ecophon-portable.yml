@@ -41,6 +41,10 @@ jobs:
           ./test-habitat-arc > habitat-arc-portable.log
           cat habitat-arc-portable.log
           grep -q 'trace 96aac392' habitat-arc-portable.log
+          gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c test_sample_performance.c -o test-sample-performance
+          ./test-sample-performance > sample-performance.log
+          cat sample-performance.log
+          grep -q 'trace 5d322f31' sample-performance.log
           gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c host.c -o ecophon
       - name: Linux UBSan
         if: runner.os == 'Linux'
@@ -55,6 +59,9 @@ jobs:
             "$cc" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all ecophon.c test_habitat_arc.c -o test-arc-san
             ./test-arc-san | tee habitat-arc-san.log
             cmp habitat-arc-portable.log habitat-arc-san.log
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all ecophon.c test_sample_performance.c -o test-performance-san
+            ./test-performance-san > sample-performance-san.log
+            cmp sample-performance.log sample-performance-san.log
           done
       - name: Build and exercise local live fixture
         run: |
@@ -81,7 +88,7 @@ jobs:
           cp README.md test.c memory_fixture.py fixture.c environment_memory.h test_environment_memory.c test_memory_consumer.c live.py live.html test_live.py test_memory_http.py test_arc_http.py test_browser.py profile.json performance.py companion_fixture.py feedback.py live_arc_fixture.py audition/
           if [ "$RUNNER_OS" = Windows ]; then cp ecof.dll audition/; else cp libecof.so audition/; fi
           git rev-parse HEAD > audition/source-revision.txt
-          cp arc-native.log habitat_arc.h test_habitat_arc.c habitat-arc-portable.log audition/
+          cp arc-native.log habitat_arc.h test_habitat_arc.c habitat-arc-portable.log sample_performance.h test_sample_performance.c sample-performance.log audition/
       - name: Rebuild and execute package roundtrip in path with spaces
         run: |
           python -c "import shutil; shutil.make_archive('package-roundtrip','zip','audition'); shutil.unpack_archive('package-roundtrip.zip','package roundtrip')"
@@ -97,6 +104,9 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c test_habitat_arc.c -o test-habitat-arc
           ./test-habitat-arc > rebuilt-habitat-arc.log
           cmp habitat-arc-portable.log rebuilt-habitat-arc.log
+          gcc -std=c11 -O2 -Wall -Wextra -Werror ecophon.c test_sample_performance.c -o test-sample-performance
+          ./test-sample-performance > rebuilt-sample-performance.log
+          cmp sample-performance.log rebuilt-sample-performance.log
       - uses: actions/upload-artifact@v4
         with:
           name: ecophon-portable-${{ runner.os }}
