@@ -27,7 +27,7 @@ static GlossCommand commands[2]={
 };
 static volatile uint32_t command_slot,applied_version;
 static GlossEvent events[GLOSS_EVENT_CAP];
-static volatile uint32_t event_read,event_write,event_overflow,event_floor;
+static volatile uint32_t event_read,event_write,event_overflow;
 static uint32_t seen_panic_serial;
 static CydState observations[2];
 static volatile uint32_t observation_slot,observation_generation,telemetry_consumed;
@@ -65,8 +65,8 @@ static int plan_for(const GlossCommand *c,vf_plan *plan){
 }
 static int plan_current(void){vf_plan plan;return plan_for(&desired,&plan)&&event_push(&plan);}
 static void wake(void){desired.panic=0;desired.version++;publish();}
-static void panic_now(void){event_floor=event_write;RING_PUBLISH();desired.panic=1;desired.panic_serial++;desired.version++;publish();}
-static void retire_prepanic(void){uint32_t floor=event_floor,r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
+static void panic_now(void){desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
+static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
 static int apply(void *ctx,uint8_t op,const uint8_t *p){
     (void)ctx;
@@ -123,8 +123,8 @@ static void app_audio(int32_t *out,uint32_t n){
     if(telemetry_ack!=telemetry_consumed)telemetry_ack=telemetry_consumed;
     if(!voice.sample_rate){vf_init(&voice,VF_RATE,0x2468aceu);vw_rate_clear(&rate_state);}
     (void)vf_set_controls(&voice,g.root_midi,100,24u,128u,190u,220u);
-    if(c.panic){vf_cancel(&voice);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic();}
-    else {if(seen_panic_serial!=c.panic_serial){vf_cancel(&voice);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic();}
+    if(c.panic){vf_cancel(&voice);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);}
+    else {if(seen_panic_serial!=c.panic_serial){vf_cancel(&voice);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);}
         if(event_read!=event_write){RING_PUBLISH();GlossEvent e=events[event_read%GLOSS_EVENT_CAP];event_read++;vf_cancel(&voice);vw_rate_clear(&rate_state);(void)vf_start(&voice,&e.plan);}}
     if(!c.panic)for(uint32_t i=0;i<n;i++){int32_t v=vw_rate_step(&rate_state,next_sample,&voice),m=v<0?-v:v;if((uint32_t)m>peak)peak=(uint32_t)m;out[2u*i]+=v;out[2u*i+1u]+=v;}
     CydState s={{0},c.preset,c.root,(uint8_t)(vf_busy(&voice)?1u:0u),{0},0,0};
