@@ -19,7 +19,19 @@ python collection.py check "Owner audition"
 python collection.py launch "Owner audition" --instrument xenoresonator
 ```
 
-Select chronomorph, ecophon or grimoire in the same way. Close the local server with Ctrl+C before launching another. The selector retains its original verified extraction and readiness safeguards. The integration wrapper verifies all four original archives on each invocation; use a single local invocation at a time. No automatic downloads, no driver changes, no hardware access. The source-only hosted artifact does not contain any native instrument archives or binaries. Assemble your private local copy from the original artifacts; rights review is still required for redistribution.
+Select chronomorph, ecophon or grimoire in the same way. Close the local server with Ctrl+C before launching another. The selector retains its original verified extraction and readiness safeguards. The integration wrapper verifies all four original archives on each invocation; use a single local invocation at a time. No implicit downloads, no driver changes, no hardware access. The source-only hosted artifact does not contain any native instrument archives or binaries. Assemble your private local copy from the original artifacts; rights review is still required for redistribution.
+
+## Optional one-command private retrieval
+
+With the source-only tooling extracted, install the GitHub CLI if needed and authenticate with an account that can read this repository's Actions artifacts (`gh auth login`). Run:
+
+```text
+python collection.py fetch "Owner audition"
+python collection.py probe "Owner audition"
+python collection.py launch "Owner audition" --instrument xenoresonator
+```
+
+The explicit fetch command verifies the exact QA selector before contacting GitHub, downloads only the four fixed artifact IDs, verifies their original archive SHA-256 values, and reuses the existing assembly checks. It does not accept alternate repositories or artifact IDs. Existing destinations are refused; failed retrievals leave no completed collection. The manual download/prepare procedure above remains available if GitHub CLI or network access is unavailable. Expired artifacts are not silently replaced. No credentials are stored by this tooling. This is private retrieval, not redistribution. Run only one collection invocation at a time.
 
 ## Integration author evidence
 

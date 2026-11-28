@@ -31,21 +31,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p 'original archives' integration/qa-selector
+          mkdir -p integration/qa-selector
           for f in selector.py native-packages.json SELECTOR.md; do
             git -C qa-pinned show HEAD:catalogue/$f > integration/qa-selector/$f
           done
-          python -c 'import sys; sys.path.insert(0,"integration"); import collection as c; print("\n".join(n+" "+str(p[2]) for n,p in c.PINS.items()))' > pins.txt
-          while read -r instrument id; do
-            id=${id%$'\r'}
-            [[ "$id" =~ ^[0-9]+$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "original archives/$instrument.zip"
-          done < pins.txt
+          python integration/collection.py fetch 'Owner audition'
       - name: Reproducible local assembly and all four actual extracted native server probes
         run: |
           set -euo pipefail
-          python integration/collection.py prepare 'original archives' --out 'Owner audition'
-          python integration/collection.py prepare 'original archives' --out 'Repeat audition'
+          python integration/collection.py prepare 'Owner audition' --out 'Repeat audition'
           cmp 'Owner audition/collection.json' 'Repeat audition/collection.json'
           python integration/collection.py probe 'Owner audition'
       - name: Stage source-only tooling and receipt (no native binaries)

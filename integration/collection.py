@@ -80,9 +80,33 @@ def prepare(archives, out):
     return receipt
 
 
+def fetch_collection(out, selector):
+    """Explicit owner-requested retrieval of the four original, pinned ZIPs."""
+    if out.exists():
+        raise FileExistsError(out)
+    verify_selector(selector)
+    gh = shutil.which('gh')
+    if gh is None:
+        raise RuntimeError('GitHub CLI (gh) required; authenticate with gh auth login first')
+    out.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GH_PROMPT_DISABLED='1', GH_NO_UPDATE_NOTIFIER='1', GH_DEBUG='')
+    with tempfile.TemporaryDirectory(prefix='.vibeware-fetch-', dir=out.parent) as tmp:
+        downloads = Path(tmp)
+        for name, (_, _, artifact, digest, _, _) in PINS.items():
+            path = downloads / (name + '.zip')
+            endpoint = f'/repos/techrote/FM-1-VIBEWARE/actions/artifacts/{artifact}/zip'
+            with path.open('wb') as stream:
+                subprocess.run([gh, 'api', '--hostname', 'github.com', '--method', 'GET', endpoint],
+                               stdout=stream, env=env, check=True, timeout=180)
+            if path.stat().st_size > LIMIT or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError(f'Original archive SHA-256 or size mismatch: {name}')
+        # Reuse the ordinary verified assembly path; never publish a partial collection.
+        return prepare(downloads, out)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('command', choices=('check', 'prepare', 'probe', 'launch'))
+    ap.add_argument('command', choices=('check', 'prepare', 'probe', 'launch', 'fetch'))
     ap.add_argument('archives', type=Path)
     ap.add_argument('--out', type=Path)
     ap.add_argument('--selector', type=Path, default=Path(__file__).with_name('qa-selector'))
@@ -92,6 +116,10 @@ def main():
         if a.out is None:
             ap.error('--out is required')
         result = prepare(a.archives, a.out)
+    elif a.command == 'fetch':
+        if a.out is not None or a.instrument is not None:
+            ap.error('fetch takes the destination as its positional argument')
+        result = fetch_collection(a.archives, a.selector)
     else:
         result = verify_archives(a.archives)
     print(json.dumps(result, indent=2), flush=True)
