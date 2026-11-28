@@ -1,0 +1,195 @@
+name: QA independent combined batch 003
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-combined-batch-003.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  usb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - instrument: xeno
+            artifact: 15269982421
+            digest: a625eb84525424f03a86f44266ea898cb2b5013740b9d8b4e44a9d129a4c0b88
+            xip: c612daa2295ef00eb9688bc0a033bf13c5dcac87ad3d4033b20084ef22819fe0
+            engine: fa27a317bb116f2afb62a710876f96314756f814
+          - instrument: grimoire
+            artifact: 15269977457
+            digest: c60bdac8af347cce96090e48036249d356681bdd2074311f9886fc5d6b80357c
+            xip: 5b06bc2fd0c341440af7ead962ede7fe1d22c7a48118723c67b2df0d40becaa8
+            engine: ca1b83a5f6c8f1e87dea671f93f7e2a6d3bc432f
+    env:
+      VIBEWARE_USB_INSTRUMENT: ${{ matrix.instrument }}
+      CYDAUX_REF: 6216f961865c1645e4107e309459ffac4317f67f
+      ORIGINAL_ID: ${{ matrix.artifact }}
+      ORIGINAL_SHA: ${{ matrix.digest }}
+      EXPECTED_XIP: ${{ matrix.xip }}
+      ENGINE_REF: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d268ce5713ad23d4feb12377af89216b19b6a730
+          path: frozen-integration
+          persist-credentials: false
+      - name: Fresh exact combined target execution
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-integration rev-parse HEAD)" = d268ce5713ad23d4feb12377af89216b19b6a730
+          bash frozen-integration/platform/companion/ci.sh
+      - name: Independent archive, source, actual PCM and bridge receipt comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ORIGINAL_ID/zip" > original.zip
+          echo "$ORIGINAL_SHA  original.zip" | sha256sum -c -
+          python3 - <<'PY' | tee receipts/combined-usb.json
+          import hashlib, io, json, os, pathlib, subprocess, wave, zipfile
+          root = pathlib.Path('frozen-integration/companion-results')
+          env = os.environ
+          inst = env['VIBEWARE_USB_INSTRUMENT']
+          sha = lambda b: hashlib.sha256(b).hexdigest()
+          def inspect(read, names):
+              manifest = json.loads(read('sha256.json'))
+              assert set(manifest) == set(names) - {'sha256.json'}, 'manifest coverage'
+              assert all(sha(read(n)) == h for n,h in manifest.items()), 'file digest'
+              pins = dict(line.split('=',1) for line in read('pins.txt').decode().splitlines())
+              expected = dict(integration='d268ce5713ad23d4feb12377af89216b19b6a730',
+                  integration_tree=subprocess.check_output(['git','-C','frozen-integration','rev-parse','HEAD^{tree}'],text=True).strip(),
+                  cydaux=env['CYDAUX_REF'], dinghy='92f17b28f2d05f2f78fd1b160b58475d518902c8',
+                  emulator='736aded65c8e2e9d652cf595fca248734483a877',
+                  toolchain_archive='cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990')
+              expected[inst] = env['ENGINE_REF']
+              assert pins == expected, pins
+              xip = json.loads(read('xip.json'))
+              assert xip['purpose']=='emulator-only' and xip['xip_sha256']==env['EXPECTED_XIP']
+              assert xip['bytes'] > 0 and read(inst+'.map').strip()
+              modes = {}
+              for mode in ('instruction','strict'):
+                  info = json.loads(read(mode+'/qualification.json'))
+                  assert info['mode']==mode and info['status']=='PASS'
+                  assert info['source']=='actual pi32v2 firmware in fm1-emu USB model'
+                  assert info['usb_audio_underruns']==0 and info['i2s_frames']>0
+                  if inst=='grimoire':
+                      assert 'panel ownership across stale release and expiry' in info['checks']
+                  pcm = {}
+                  for name in sorted(n for n in manifest if n.startswith(mode+'/') and n.endswith('.wav')):
+                      with wave.open(io.BytesIO(read(name)), 'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getcomptype())==(2,2,44100,'NONE'),name
+                          frames=w.getnframes(); raw=w.readframes(frames)
+                      assert frames and len(raw)==4*frames,name
+                      pcm[name]={'sha256':sha(raw),'frames':frames,'sounding':any(raw)}
+                  assert pcm and any(x['sounding'] for x in pcm.values())
+                  if inst=='grimoire':
+                      for label in ('standalone','full-session'):
+                          name=mode+'/grimoire-'+label+'.wav'
+                          with wave.open(io.BytesIO(read(name)),'rb') as w: raw=w.readframes(w.getnframes())
+                          assert not any(raw[-2205*4:]),name
+                          if label=='full-session':
+                              late=raw[-44100*4:-22050*4]
+                              assert sum(any(late[i:i+4]) for i in range(0,len(late),4))>1000
+                  modes[mode]=pcm
+              bridge=json.loads(read('bridge-usb.json'))
+              assert bridge['status']=='PASS' and bridge['instrument']==inst and bridge['physical']=='NOT RUN'
+              assert bridge['route']=='shared controller / authenticated localhost TCP / actual emulated USB / actual firmware CPU'
+              witnesses=bridge['witnesses']
+              for name in ('panic','socket_drop','pre_discovery_stale_forward','stale_session','version_profile_refusal','bridge_timeout','malformed_frame','malformed_stale_replay','pressure_panic','pressure_stale_note','pressure_recovery_panic'):
+                  assert witnesses[name]['samples']>0 and witnesses[name]['nonzero']==0,name
+              for name in ('strike','malformed_recovery_strike','discovery_retry_strike','pressure_strike','pressure_recovery_strike'):
+                  assert witnesses[name]['nonzero']>0,name
+              queue=witnesses['pressure_queue']
+              assert 0<queue['peak_bytes']<=queue['limit_bytes']==16384 and queue['overflow_frames']>0 and queue['retired_queue_bytes']==0
+              touch=witnesses['touch_performance']
+              assert len(touch)==2 and touch[0]['device_xy']!=touch[1]['device_xy'] and touch[0]['pcm']['hash']!=touch[1]['pcm']['hash']
+              assert all(t['pcm']['nonzero']>0 and t['panic_tail']['nonzero']==0 for t in touch)
+              seq=witnesses['local_sequence']
+              assert seq['scope']=='local CYD sequence; not remote pattern editing'
+              assert all(seq[k]['nonzero']>0 for k in ('first','second','manual'))
+              assert seq['first_note']!=seq['second_note'] and seq['panic_tail']['nonzero']==seq['retired_tail']['nonzero']==0
+              return dict(pins=pins,xip=xip['xip_sha256'],modes=modes,bridge=bridge)
+          with zipfile.ZipFile('original.zip') as z:
+              names=[n for n in z.namelist() if not n.endswith('/')]
+              assert len(names)==len(set(names)) and z.testzip() is None
+              a=inspect(z.read,names)
+          b=inspect(lambda name:(root/name).read_bytes(),[str(p.relative_to(root)) for p in root.rglob('*') if p.is_file()])
+          assert a==b, 'author/rebuild PCM, pin or bridge mismatch'
+          print(json.dumps(b,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-combined-usb-${{ matrix.instrument }}
+          path: |
+            receipts/
+            frozen-integration/companion-results/
+  windows-collection:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d268ce5713ad23d4feb12377af89216b19b6a730
+          path: frozen-integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e6a3a79461c7f2672b266685c1ed3081f384c17c
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify author source-only delivery and independently download original archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-integration rev-parse HEAD)" = d268ce5713ad23d4feb12377af89216b19b6a730
+          test "$(git -C frozen-qa rev-parse HEAD)" = e6a3a79461c7f2672b266685c1ed3081f384c17c
+          mkdir -p 'QA originals' 'QA selector' receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15269587072/zip" > author.zip
+          echo '1e7beb25a2b060d123f1a8a35b8e78e962ddb83bbc893f17510fde64a875bcfc  author.zip' | sha256sum -c -
+          for f in selector.py native-packages.json SELECTOR.md; do
+            git -C frozen-qa show HEAD:catalogue/$f > "QA selector/$f"
+          done
+          git -C frozen-integration show HEAD:integration/collection.py > collection.py
+          git -C frozen-integration show HEAD:integration/README.md > integration-readme.md
+          python - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('author.zip') as z:
+              expected={'collection.py':'collection.py','README.md':'integration-readme.md',
+                        **{'qa-selector/'+n:'QA selector/'+n for n in ('selector.py','native-packages.json','SELECTOR.md')}}
+              assert set(z.namelist())==set(expected)|{'collection.json','integration-revision.txt'}
+              for a,b in expected.items():
+                  # README may have CRLF from Windows checkout; source content must match.
+                  assert z.read(a).replace(b'\r\n',b'\n')==pathlib.Path(b).read_bytes().replace(b'\r\n',b'\n'),a
+              assert z.read('integration-revision.txt').strip()==b'd268ce5713ad23d4feb12377af89216b19b6a730'
+              pathlib.Path('author-collection.json').write_bytes(z.read('collection.json'))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15257079145/zip" > 'QA originals/chronomorph.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15256006594/zip" > 'QA originals/ecophon.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15246065654/zip" > 'QA originals/xenoresonator.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15245854227/zip" > 'QA originals/grimoire.zip'
+      - name: Actual independent extracted native probes and repeat receipt
+        run: |
+          set -euo pipefail
+          python collection.py prepare 'QA originals' --out 'QA owner audition'
+          python collection.py prepare 'QA originals' --out 'QA repeat audition'
+          cmp 'QA owner audition/collection.json' 'QA repeat audition/collection.json'
+          cmp author-collection.json 'QA owner audition/collection.json'
+          python collection.py probe 'QA owner audition' --selector 'QA selector' | tee receipts/probe.txt
+          cp 'QA owner audition/collection.json' receipts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-combined-windows-collection
+          path: receipts/
