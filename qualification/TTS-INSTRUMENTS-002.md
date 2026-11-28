@@ -89,4 +89,47 @@ A virtual-target result is not a measurement of physical FM-1 timing. The CYDaux
 
 ## Final qualification
 
-The implementation is frozen for final CI at the branch head. Exact workflow run IDs, measured benchmark values, target resource figures and any remaining HOLD reasons will be recorded here from the final-head evidence before disposition.
+**Qualified implementation head:** `16f03114e053a3a3e838a743da4855fe0f0c6573` on PR #40.
+
+All required software qualification gates passed on that exact implementation SHA:
+
+- Native Linux + Windows: run **46200086778**, PASS.
+  - Linux artifact **15284913996**; Windows artifact **15284958779**.
+  - Six native specimen receipts are semantically identical across platforms; all six PCM SHA-256 values match.
+  - Shared comparative corpus: **17/17 PASS**, aggregate `6cbb1de5a429eb18`, source `USBaudio-ESP32S3@4927113c5d0f58e0ce7f03d45f19bdd5d186cd59`.
+  - Linux benchmark: VOXFORM planning 2,110,149.8 plans/CPU-s and render 107,124,106.6 frames/CPU-s; GLOSSOLALIA planning 807,102.5 plans/CPU-s and render 52,674,897.1 frames/CPU-s.
+  - Windows benchmark: VOXFORM planning 1,000,000.0 plans/CPU-s and render 54,954,666.7 frames/CPU-s; GLOSSOLALIA planning 714,285.7 plans/CPU-s and render 64,000,000.0 frames/CPU-s.
+  - Portable state sizes: VOXFORM synth **1,248 bytes**, bounded plan **1,156 bytes**; GLOSS settings **16 bytes**.
+
+- TTS FM-1 virtual target: run **46200086801**, PASS; evidence artifact **15285810149**.
+  - Exact pinned CYDaux client interoperability PASS for VOXFORM/GLOSSOLALIA identities, 8-bit parameter mask and explicit queue-full semantics.
+  - VOXFORM emulator XIP **63,624 bytes**, XIP SHA-256 `e31818d6f5ca5505b1ea6402311cce66ede4431168685e42fad404010a781d92`; linked section total **112,572 bytes**.
+  - GLOSSOLALIA emulator XIP **64,912 bytes**, XIP SHA-256 `c2400d4a92e7c87129645d223437210c745b0a25da785e1f9ed81706e0ea588c`; linked section total **113,828 bytes**.
+  - RAM-addressed linked sections including the 30,720-byte target pool: VOXFORM **52,264 bytes**, GLOSSOLALIA **52,232 bytes**.
+  - Deliberate queue pressure produced `event_overflow=15` for both instruments; `target_reply_deferrals=0`.
+  - Maximum modeled audio callback cost: VOXFORM **6,708 ticks** and GLOSSOLALIA **6,614 ticks**. At the harness's 24 MHz tick model this is approximately **0.280 ms** and **0.276 ms**, respectively, about 4.8% of a 256-frame/44.1 kHz block budget.
+  - Emulated stack use: VOXFORM main **3,668 bytes**, supervisor **2,596 bytes**; GLOSSOLALIA main **1,932 bytes**, supervisor **1,556 bytes**. The harness retains more than its required 1 KiB reserve in both stack regions.
+  - Applied-state request RTT across the target campaign ranged **2–40 ms** in emulated target time. Ordinary one-chunk speech staging took **2–4 ms** for the chunk plus **40 ms** for TextCommit to reach applied-state acknowledgement. Active-speech panic/cancellation acknowledgements were **39–40 ms**. GLOSS live seed evolution reached applied-state acknowledgement in **7 ms**. These are emulator/model measurements, not physical FM-1 latency claims.
+  - Target-generated deterministic PCM: VOXFORM **179,456 frames**, peak 6,629, SHA-256 `4b1bca9256a5180cc67fd8bf693643d45e08a2899015b1ea52b85e128fde7e81`; GLOSSOLALIA **179,456 frames**, peak 6,567, SHA-256 `1d8f21642ef8ff2525a5680ae18f3691044c160411d9768ecfd33ed11b2665ad`. Both verify a **500 ms silent tail** after HOME/panic and are mutually distinct.
+  - Actual pi32v2 target harness PASS includes: full-FIFO pressure, full-FIFO same-boundary panic→restart, VOXFORM one-shot/phrase-repeat behavior, all four GLOSS panel inventories, GLOSS live seed evolution, all three GLOSS modes, arbitrary text and explicit phonetics, target PCM contrast, applied-state readback, lease expiry, stale staging refusal, standalone recovery and new-session reconnect.
+
+- Shared CYDaux endpoint regression: run **46200086769**, PASS.
+  - Xenoresonator endpoint artifact **15285292003**.
+  - Grimoire endpoint artifact **15284653233**.
+  - The speech endpoint extensions therefore do not regress the existing common CY1 target consumers exercised by that campaign.
+
+### Final disposition
+
+**Software-qualified Draft/HOLD.**
+
+The functional discrepancy identified by TTS-INSTRUMENTS-002 is closed in software: both target adapters now execute real speech-generation paths, target event delivery is bounded and non-parity-based, GLOSSOLALIA runs its actual generative planner on the FM-1 target, VOXFORM exposes programmable text/phonetics and explicit phrase repeat, and the common CYDaux path submits commands that are observed in target-applied state and target-generated PCM.
+
+Remaining HOLD boundaries are deliberate:
+
+- no physical FM-1 flashing or hardware timing qualification;
+- no physical CYD touchscreen/radio acceptance;
+- no human intelligibility assessment;
+- raw XIP/ELF outputs remain evaluator/link artifacts, not installable firmware packages;
+- no automatic merge is authorized.
+
+CHIMERAVOX and SEMANTIC HERALD remain the next speech-instrument families after owner review of this first-wave candidate.
