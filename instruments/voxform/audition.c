@@ -80,17 +80,19 @@ static void test(void) {
 }
 
 static void bench(void) {
-    vf_plan p; vf_synth s; int16_t block[256]; uint64_t frames=0; clock_t start,end;
-    char longtext[VF_TEXT_MAX+1];
-    unsigned pos=0;
+    vf_plan p; vf_synth s; int16_t block[256]; uint64_t frames=0; clock_t start,end,p0,p1;
+    char longtext[VF_TEXT_MAX+1]; const char *phrase="the quick machine voice articulates a synthetic vowel phrase";
+    unsigned pos=0; const unsigned plans=10000; uint64_t planned_segments=0;
+    p0=clock();for(unsigned i=0;i<plans;i++){assert(vf_plan_text(&p,phrase)==0);planned_segments+=p.count;}p1=clock();
+    double planner=(double)(p1-p0)/(double)CLOCKS_PER_SEC;if(planner<=0.0)planner=1e-9;
     while(pos+2u<VF_TEXT_MAX){longtext[pos++]='a';longtext[pos++]=' ';}
     longtext[pos]=0;
     assert(vf_plan_text(&p,longtext)==1 && p.truncated && p.count==VF_MAX_SEGMENTS);
     vf_init(&s,VF_RATE,123); vf_set_controls(&s,57,200,128,128,128,128); assert(vf_start(&s,&p));
     start=clock(); while(vf_busy(&s)){vf_render(&s,block,256);frames+=256;} end=clock();
     double sec=(double)(end-start)/(double)CLOCKS_PER_SEC; if(sec<=0.0)sec=1e-9;
-    printf("VOXFORM host benchmark: %llu frames in %.6f CPU s = %.1f frames/CPU-s; synth=%zu bytes plan=%zu bytes; worst-plan=%u segments\n",
-        (unsigned long long)frames,sec,(double)frames/sec,sizeof s,sizeof p,p.count);
+    printf("VOXFORM host benchmark: planning=%u plans/%.6f CPU s = %.1f plans/CPU-s, mean-segments=%.1f; render=%llu frames/%.6f CPU s = %.1f frames/CPU-s; synth=%zu plan=%zu worst-plan=%u\n",
+        plans,planner,(double)plans/planner,(double)planned_segments/plans,(unsigned long long)frames,sec,(double)frames/sec,sizeof s,sizeof p,p.count);
 }
 
 static int number(const char *s,long lo,long hi,long *v){char *end;errno=0;long n=strtol(s,&end,10);if(errno==ERANGE||!*s||*end||n<lo||n>hi)return 0;*v=n;return 1;}
