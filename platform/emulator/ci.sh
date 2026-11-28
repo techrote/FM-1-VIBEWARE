@@ -179,6 +179,8 @@ for cc in gcc clang; do
   "$TMP/test-chrono-score-rate" | tee "$RES/chronomorph-score-rate-$cc.txt"
   "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_ingress.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-ingress"
   "$TMP/test-chrono-ingress" | tee "$RES/chronomorph-ingress-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_panel_events.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-panel-events"
+  "$TMP/test-chrono-panel-events" | tee "$RES/chronomorph-panel-events-$cc.txt"
 done
 cp "$HERE/chrono_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/chrono-app.o"
