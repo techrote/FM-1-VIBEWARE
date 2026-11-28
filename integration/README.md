@@ -1,14 +1,14 @@
 # Private standalone audition collection — Draft/HOLD
 
-Integration #34, QA #7/#30. This is **native Windows host audition only**, not virtual FM-1, flashable firmware, or a new independent qualification claim. The QA-owned selector and catalogue are consumed at exact revision `5029113637d8379751c6592e840877743c0f4099`; their Git blob identities are enforced before execution. No shared catalogue or original candidate branch is modified.
+Integration #34, QA #7/#30. This is **native Windows host audition only**, not virtual FM-1, flashable firmware, or a new independent qualification claim. The QA-owned selector and catalogue are consumed at exact revision `1fc8e1e477c81d77722489c597101c2a66a4c1d8`; their Git blob identities are enforced before execution. No shared catalogue or original candidate branch is modified.
 
 Download the exact original GitHub Actions ZIPs (GitHub authentication may be required). Save them under these names in one local directory. Do not unzip or repackage the original archives:
 
 | Filename | Original artifact | Independent QA evidence |
 |---|---|---|
-| chronomorph.zip | [15273508419](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46170769010/artifacts/15273508419) | [46178459751](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46178459751) |
-| ecophon.zip | [15273182013](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46169353302/artifacts/15273182013) | [46178459751](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46178459751) |
-| xenoresonator.zip | [15274799027](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46175271418/artifacts/15274799027) | [46178459751](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46178459751) |
+| chronomorph.zip | [15279473591](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46186260720/artifacts/15279473591) | [46189212462](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46189212462) |
+| ecophon.zip | [15277437134](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46180301532/artifacts/15277437134) | [46189212462](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46189212462) |
+| xenoresonator.zip | [15279029719](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46185552898/artifacts/15279029719) | [46189212462](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46189212462) |
 | grimoire.zip | [15275232888](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46175471204/artifacts/15275232888) | [46178459751](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46178459751) |
 
 Use Python 3.10+; no pip dependencies. Extract the source-only integration delivery (after successful CI) so that collection.py and qa-selector/ are adjacent. Alternatively retrieve the three original files selector.py, native-packages.json and SELECTOR.md from catalogue/ at the frozen QA revision, preserving original file bytes. Windows launch:
@@ -50,3 +50,7 @@ The launcher is source-only and does not add or redistribute any instrument bina
 ## Successor collection — checkpoint 008
 
 Adopted the four exact catalogue pins from QA #30 revision `5029113637d8379751c6592e840877743c0f4099` after [independent package and target batch](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46178459751) and [QA selector qualification](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46183654885). All four original artifact metadata digests match and artifacts are unexpired at inspection. The earlier integration package preflight remains historical evidence. Existing predecessor collections are not overwritten: assemble the new collection into a new directory. Six local synthetic ZIP/mock-download regression tests passed against collection.py blob `234ec39e7bf045833b7cb97632337fc9e48c9cfa`. Fresh integrated Windows retrieval/probe execution and independent acceptance remain outstanding. No target source change or physical claim.
+
+## Successor collection — checkpoint 010
+
+28 November 2026: adopted QA #30 exact catalogue 1fc8e1e477c81d77722489c597101c2a66a4c1d8 (selector qualification [46194156759](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46194156759)). Three independently accepted successor packages from QA batch 008; Grimoire remains at 95663974 pending formal catalogue promotion of its newer candidate. All four original archives were actually downloaded and assembled locally twice: four SHA-256 digests, 155 CRC-valid ZIP entries, native entrypoint/DLL presence, byte-identical receipts. Six synthetic/mock retrieval regressions passed. Tested collection.py blob 232f4c74e4a153c362a4716c2836db0673845507. No new local native Windows execution, audio audition or firmware distribution. The prior integrated tree 55b814fe6408368a04869ebb3c94b05c61927dee passed all five hosted jobs; fresh combined successor qualification and independent acceptance remain outstanding. Target imports unchanged.
