@@ -38,9 +38,9 @@ Standalone operation does not require a companion.
 - CC 120/123: panic.
 - Program Change: phrase-bank selection/playback.
 - K1: vowel/formant morph; K2: whisper; K3: speech rate.
-- SEL: phrase-bank selection; PLAY: phrase-bank playback; HOME: panic.
+- SEL: phrase-bank selection; SCL: phrase-repeat toggle; PLAY: phrase-bank playback; HOME: panic.
 
-Repeated playback is explicit retriggering of PLAY, MIDI/program or a companion plan command; there is no hidden autonomous loop.
+Phrase plans can run once or loop deterministically at their phrase boundary. The repeat toggle applies only to phrase-plan playback; note-key and MIDI phoneme triggers remain one-shot. Panic cancels the active loop and pending pre-panic events.
 
 ## CYDaux / CY1
 
@@ -60,4 +60,4 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic voxform.c audition.c -o voxform
 ./voxform --phonemes voice.wav "HH EH0 L OW2" 57 115 0 128 150 120
 ```
 
-The regression suite covers explicit stress-zero parsing, invalid-plan refusal, baseline/default renderer contrast, deterministic partitioning and live morph application at the next phonetic boundary.
+The regression suite covers explicit stress-zero parsing, invalid-plan refusal, baseline/default renderer contrast, deterministic partitioning, bounded phrase repeat and live morph application at the next phonetic boundary.
