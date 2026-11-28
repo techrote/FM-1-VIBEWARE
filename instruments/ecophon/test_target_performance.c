@@ -1,0 +1,98 @@
+#include "target_performance.h"
+#include "rate.h"
+#include <assert.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#define SCORE_SAMPLES (32u*ECO_RATE)
+#define SCORE_FRAMES (32u*44100u)
+static int16_t native[SCORE_SAMPLES];
+static uint32_t trace=2166136261u;
+static unsigned long comparisons;
+static void equal_sample(int16_t actual,int16_t expected) {
+    assert(actual==expected);
+    unsigned u=(uint16_t)actual;
+    trace=(trace^(u&255u))*16777619u; trace=(trace^(u>>8))*16777619u;
+    ++comparisons;
+}
+static void score(unsigned preset) {
+    EcoTargetPerformance t={0}; VwRate rate={0}; EcoTide ref={0};
+    assert(eco_target_reset(&t,42,preset)); assert(eco_tide_reset(&ref,42,preset));
+    assert(eco_tide_score(&t.tide)&&eco_tide_score(&ref));
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED);
+    eco_tide_render(&ref,native,SCORE_SAMPLES);
+    for(unsigned i=0;i<SCORE_FRAMES;++i)
+        equal_sample(vw_rate_step(&rate,eco_target_next,&t),native[(i*80u)/147u]);
+    assert(!memcmp(&t.tide.perf.core,&ref.perf.core,sizeof(Eco)));
+    assert(!t.tide.mode&&t.tide.completed==320);
+}
+static void baseline(unsigned preset) {
+    EcoTargetPerformance t={0}; VwRate rate={0}; Eco ref;
+    assert(eco_target_reset(&t,17,preset)); assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED);
+    eco_reset(&ref,17,preset==3?0:preset);
+    if(preset==3)eco_controls(&ref,180,200,40,1);
+    eco_render(&ref,native,ECO_RATE);
+    for(unsigned i=0;i<44100u;++i)
+        equal_sample(vw_rate_step(&rate,eco_target_next,&t),native[i*80u/147u]);
+    assert(!memcmp(&t.tide.perf.core,&ref,sizeof ref));
+}
+static void boundary(unsigned phase) {
+    EcoTargetPerformance t={0}; VwRate rate={0};
+    assert(eco_target_reset(&t,42,0)); assert(eco_tide_score(&t.tide));
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED);
+    for(unsigned i=0;i<phase+5001u;++i)(void)vw_rate_step(&rate,eco_target_next,&t);
+    EcoTargetPerformance snapshot=t; VwRate before=rate;
+    assert(eco_target_play(&t,1)==ECO_EDIT_UNCHANGED);
+    assert(!memcmp(&t,&snapshot,sizeof t)&&!memcmp(&rate,&before,sizeof rate));
+    assert(eco_target_play(&t,0)==ECO_EDIT_CHANGED); vw_rate_clear(&rate);
+    for(unsigned i=0;i<317u;++i)equal_sample(vw_rate_step(&rate,eco_target_next,&t),0);
+    snapshot.playing=0; assert(!memcmp(&t,&snapshot,sizeof t));
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED); vw_rate_clear(&rate);
+    snapshot.playing=1;
+    for(unsigned i=0;i<147u;++i){
+        int16_t expected;
+        if(i==0||i*80u/147u!=(i-1u)*80u/147u) {
+            eco_tide_render(&snapshot.tide,&native[i],1);
+        } else native[i]=native[i-1u];
+        expected=native[i]; equal_sample(vw_rate_step(&rate,eco_target_next,&t),expected);
+    }
+    assert(!memcmp(&t.tide.perf.core,&snapshot.tide.perf.core,sizeof(Eco)));
+    eco_target_panic(&t); vw_rate_clear(&rate);
+    assert(eco_target_play(&t,1)==ECO_EDIT_INVALID);
+    for(unsigned i=0;i<317u;++i)equal_sample(vw_rate_step(&rate,eco_target_next,&t),0);
+    assert(!t.playing&&!t.tide.mode&&t.tide.perf.core.muted);
+    assert(eco_target_reset(&t,42,0)); vw_rate_clear(&rate);
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED); vw_rate_clear(&rate);
+    Eco reset; eco_reset(&reset,42,0); eco_render(&reset,native,80);
+    for(unsigned i=0;i<147u;++i)equal_sample(vw_rate_step(&rate,eco_target_next,&t),native[i*80u/147u]);
+}
+static void edits(unsigned preset) {
+    EcoTargetPerformance t={0}; assert(eco_target_reset(&t,42,preset));
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED);
+    assert(eco_tide_start(&t.tide,1));
+    for(unsigned i=0;i<2401u;++i)(void)eco_target_next(&t);
+    EcoTargetPerformance saved=t;
+    const Eco *e=&t.tide.perf.core;
+    unsigned f=e->fertility,s=e->sharing,p=e->pressure;
+    assert(eco_target_xy(&t,f,p)==ECO_EDIT_UNCHANGED);
+    assert(eco_target_edit(&t,ECO_FIELD_SHARING,0,1)==ECO_EDIT_UNCHANGED);
+    assert(eco_target_edit(&t,ECO_FIELD_PRESSURE,256,0)==ECO_EDIT_INVALID);
+    assert(eco_target_edit(&t,(EcoField)3,0,0)==ECO_EDIT_INVALID);
+    assert(eco_target_xy(&t,256,p)==ECO_EDIT_INVALID);
+    assert(!memcmp(&t,&saved,sizeof t));
+    assert(eco_target_edit(&t,ECO_FIELD_FERTILITY,INT32_MIN,1)==ECO_EDIT_CHANGED);
+    assert(!t.tide.mode&&e->fertility==0&&e->sharing==s&&e->pressure==p);
+    assert(eco_target_edit(&t,ECO_FIELD_FERTILITY,INT32_MAX,1)==ECO_EDIT_CHANGED);
+    assert(e->fertility==255);
+    assert(eco_target_xy(&t,23,249)==ECO_EDIT_CHANGED);
+    assert(e->fertility==23&&e->pressure==249&&e->sharing==s);
+    Eco expected=saved.tide.perf.core; eco_controls(&expected,23,s,249,0);
+    for(unsigned i=0;i<2401u;++i){int16_t x; eco_render(&expected,&x,1); equal_sample(eco_target_next(&t),x);}
+    assert(!memcmp(e,&expected,sizeof expected));
+}
+int main(void) {
+    for(unsigned p=0;p<4;++p)baseline(p);
+    for(unsigned p=0;p<3;++p){score(p); edits(p);}
+    for(unsigned p=0;p<147;++p)boundary(p);
+    printf("PASS %lu exact PCM frames; 3 full target-rate scores, 4 baseline presets, 147 gate/cache phases, applied edits; trace %08x; extra state %zu B\n",comparisons,(unsigned)trace,sizeof(EcoTargetPerformance)-sizeof(EcoTide));
+}
