@@ -77,6 +77,33 @@ jobs:
             gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_score_control.c -o score-control-sanitized
             ./score-control-sanitized
           fi
+      - uses: actions/checkout@v4
+        with:
+          ref: d4cd1662798cbc83838389605a6d28af05170761
+          path: .target-reference
+          persist-credentials: false
+      - name: Detached score events against exact FM-1 runtime rate boundary
+        run: |
+          test "$(git -C ../../.target-reference rev-parse HEAD)" = d4cd1662798cbc83838389605a6d28af05170761
+          test "$(git -C ../../.target-reference rev-parse HEAD:platform/emulator/chrono_runtime.h)" = f8eb3d2374e52f13f7a047f1cd457d7ea114a341
+          test "$(git -C ../../.target-reference rev-parse HEAD:platform/emulator/rate.h)" = 5f568b0e76df2f1082c5b6c037617674c95c5629
+          mkdir -p target-score-evidence
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -I. -I../../.target-reference/platform/emulator chrono.c test_target_score_events.c -o target-score-test.exe
+          set -o pipefail
+          ./target-score-test.exe | tee target-score-evidence/native.txt
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I. -I../../.target-reference/platform/emulator chrono.c test_target_score_events.c -o target-score-sanitized
+            ./target-score-sanitized | tee target-score-evidence/ubsan.txt
+            cmp target-score-evidence/native.txt target-score-evidence/ubsan.txt
+          fi
+          cp score_event.h test_target_score_events.c target-score-evidence/
+          git rev-parse HEAD > target-score-evidence/source-revision.txt
+          git -C ../../.target-reference rev-parse HEAD > target-score-evidence/platform-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chronomorph-target-score-events-${{ runner.os }}
+          path: instruments/chronomorph/target-score-evidence/
+          if-no-files-found: error
       - name: Live native engine and HTTP controls
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
