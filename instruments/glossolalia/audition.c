@@ -17,11 +17,12 @@ static int render(const char *path,vf_plan *plan,const gl_settings *g,unsigned w
     if(vf_busy(&s)){fclose(f);return 0;} if(fseek(f,4,SEEK_SET))return 0;le(f,36u+frames*2u,4);if(fseek(f,40,SEEK_SET))return 0;le(f,frames*2u,4);return fclose(f)==0;
 }
 static void test(void){
-    gl_settings g={12345u,120u,12u,52u,0u,160u,160u,0u};vf_plan a,b,c;vf_synth sa,sb;int16_t x[257],y[257];uint64_t diff=0;
+    gl_settings g={12345u,120u,12u,52u,0u,160u,160u,0u,0u};vf_plan a,b,c;vf_synth sa,sb;int16_t x[257],y[257];uint64_t diff=0;
     assert(gl_settings_valid(&g));assert(gl_generate(&a,&g));assert(gl_generate(&b,&g));assert(!memcmp(&a,&b,sizeof a));
     assert(a.count>=24u && a.count<=VF_MAX_SEGMENTS);assert(gl_from_text(&c,"hello machine voice",&g));
     assert(gl_from_phonemes(&c,"M AE1 SH IY N",&g));
     gl_mutate(&b,99,255);assert(memcmp(&a,&b,sizeof a));
+    g.inventory=3;assert(gl_generate(&c,&g));assert(memcmp(&a,&c,sizeof a));g.inventory=0;
     vf_init(&sa,VF_RATE,7);vf_init(&sb,VF_RATE,7);vf_set_controls(&sa,52,100,0,128,180,210);vf_set_controls(&sb,52,100,0,128,180,210);assert(vf_start(&sa,&a)&&vf_start(&sb,&a));
     while(vf_busy(&sa)){vf_render(&sa,x,257);vf_render(&sb,y,1);vf_render(&sb,y+1,256);assert(!memcmp(x,y,sizeof x));}
     g.mutation=220;assert(gl_generate(&b,&g));vf_init(&sa,VF_RATE,7);vf_init(&sb,VF_RATE,7);vf_set_controls(&sa,52,100,0,128,180,210);vf_set_controls(&sb,52,100,180,220,220,80);assert(vf_start(&sa,&a)&&vf_start(&sb,&b));
@@ -29,7 +30,7 @@ static void test(void){
     g.bpm=20;assert(!gl_settings_valid(&g));
     printf("GLOSSOLALIA seeded grammar/quantisation/mutation PASS: segments=%u contrast=%llu plan=%zu settings=%zu\n",a.count,(unsigned long long)diff,sizeof a,sizeof g);
 }
-static void bench(void){gl_settings g={0x12345678u,240u,32u,60u,255u,255u,255u,2u};vf_plan p;vf_synth s;int16_t b[256];uint64_t frames=0;clock_t a,z;assert(gl_generate(&p,&g));vf_init(&s,VF_RATE,g.seed);vf_set_controls(&s,g.root_midi,200,128,200,180,200);assert(vf_start(&s,&p));a=clock();while(vf_busy(&s)){vf_render(&s,b,256);frames+=256;}z=clock();double sec=(double)(z-a)/CLOCKS_PER_SEC;if(sec<=0)sec=1e-9;printf("GLOSSOLALIA host benchmark: %llu frames in %.6f CPU s = %.1f frames/CPU-s; generated=%u segments\n",(unsigned long long)frames,sec,(double)frames/sec,p.count);}
+static void bench(void){gl_settings g={0x12345678u,240u,32u,60u,255u,255u,255u,2u,3u};vf_plan p;vf_synth s;int16_t b[256];uint64_t frames=0;clock_t a,z;assert(gl_generate(&p,&g));vf_init(&s,VF_RATE,g.seed);vf_set_controls(&s,g.root_midi,200,128,200,180,200);assert(vf_start(&s,&p));a=clock();while(vf_busy(&s)){vf_render(&s,b,256);frames+=256;}z=clock();double sec=(double)(z-a)/CLOCKS_PER_SEC;if(sec<=0)sec=1e-9;printf("GLOSSOLALIA host benchmark: %llu frames in %.6f CPU s = %.1f frames/CPU-s; generated=%u segments\n",(unsigned long long)frames,sec,(double)frames/sec,p.count);}
 static int number(const char*s,long lo,long hi,long*v){char*e;errno=0;long n=strtol(s,&e,10);if(errno==ERANGE||!*s||*e||n<lo||n>hi)return 0;*v=n;return 1;}
 int main(int argc,char**argv){
     if(argc==2&&!strcmp(argv[1],"--test")){test();return 0;}if(argc==2&&!strcmp(argv[1],"--bench")){bench();return 0;}
@@ -39,7 +40,7 @@ int main(int argc,char**argv){
         const long lo[]={1,1,40,36,0,0,0,0},hi[]={2147483647,32,240,84,255,255,255,255};
         if(argc!=11) return 2;
         for(unsigned i=0;i<8;i++) if(!number(argv[i+3],lo[i],hi[i],&a[i])) return 2;
-        g.seed=(uint32_t)a[0];g.syllables=(uint8_t)a[1];g.bpm=(uint16_t)a[2];g.root_midi=(uint8_t)a[3];g.mutation=(uint8_t)a[4];g.density=(uint8_t)a[5];g.complexity=g.density;g.scale=0;whisper=(unsigned)a[6];morph=(unsigned)a[7];ok=gl_generate(&p,&g);
+        g.seed=(uint32_t)a[0];g.syllables=(uint8_t)a[1];g.bpm=(uint16_t)a[2];g.root_midi=(uint8_t)a[3];g.mutation=(uint8_t)a[4];g.density=(uint8_t)a[5];g.complexity=g.density;g.scale=0;g.inventory=0;whisper=(unsigned)a[6];morph=(unsigned)a[7];ok=gl_generate(&p,&g);
     }else if(!strcmp(argv[1],"--text")||!strcmp(argv[1],"--phonemes")){
         const long lo[]={1,40,36,0,0,0,0},hi[]={2147483647,240,84,255,255,255,255};
         if(argc!=11) return 2;
