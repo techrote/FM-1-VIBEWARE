@@ -219,16 +219,34 @@ jobs:
           with zipfile.ZipFile('original.zip') as z:
               assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
               xip=json.loads(z.read('chronomorph-xip.json'))
-              assert xip['purpose']=='emulator-only' and xip['bytes']>0 and re.fullmatch('[0-9a-f]{64}',xip['xip_sha256'])
+              assert (xip['purpose'],xip['bytes'],xip['xip_sha256'])==('emulator-only',57328,'1b2559715601819c5e423ec1c51db57038de9a35c8d738868ad5e41559fc768e')
               assert xip==json.loads((root/'chronomorph-xip.json').read_bytes())
-              # Retain the complete prior independent PCM/state oracle, changing
-              # only the binary identity to this separately rebuilt successor.
-              oracle.XIP=xip['xip_sha256']
-              source=pathlib.Path(oracle.__file__).read_text().replace('56536, XIP','XIP_BYTES, XIP')
-              ns=dict(oracle.__dict__,XIP_BYTES=xip['bytes'])
-              exec(compile(source.replace("PINS = dict(", "OLD_PINS = dict(").replace("XIP = '531ae2c925858deca1eaa76870d9649145eb73c3bcd2852a637f443587396991'", "OLD_XIP = None"),oracle.__file__,'exec'),ns)
-              a=ns['inspect'](z.read)
-              b=ns['inspect'](lambda n:(root/n).read_bytes())
+              def inspect(read):
+                  pins=dict(line.split('=',1) for line in read('pins.txt').decode().splitlines())
+                  assert pins==oracle.PINS
+                  assert read('chronomorph.map').strip() and b'.bss' in read('chronomorph-size.txt')
+                  names=('low','low-repeat','warp','preset','preset-repeat','tempo','score','score-natural')
+                  frames, hashes={}, {}
+                  for name in names:
+                      frames[name],hashes[name]=oracle.pcm(read,'chrono-'+name)
+                  assert hashes['low']==hashes['low-repeat'] and hashes['preset']==hashes['preset-repeat']
+                  base=frames['low']; changed={}
+                  for name in ('warp','preset','tempo','score'):
+                      alt=frames[name]
+                      assert len(alt)==len(base) and alt!=base
+                      if name!='warp':
+                          assert base[:oracle.RATE]==alt[:oracle.RATE]
+                          changed[name]=sum(a!=b for a,b in zip(base[92610:132300],alt[92610:132300]))
+                          assert changed[name]>1000
+                  natural=frames['score-natural']; rate=oracle.RATE
+                  assert len(natural)>=13*rate+rate//2
+                  cues=[sum(x!=0 for x in natural[t*rate:(t+2)*rate]) for t in (1,5,9)]
+                  assert min(cues)>rate//2 and not any(natural[13*rate:]) and not any(natural[:rate//4])
+                  watchdog=json.loads(read('chrono-score-natural-watchdog.json'))
+                  assert watchdog['emulated_ms']==14500 and watchdog['timeout_s']==967 and watchdog['exit_code']==0 and 0<watchdog['elapsed_s']<=967
+                  return dict(pins=pins,xip=xip,wav_sha256=hashes,changed_frames=changed,natural_cues=cues,natural_silent_frames=len(natural)-13*rate)
+              a=inspect(z.read)
+              b=inspect(lambda n:(root/n).read_bytes())
               assert a==b
               for cc in ('gcc','clang'):
                   n='chronomorph-panel-events-'+cc+'.txt'
