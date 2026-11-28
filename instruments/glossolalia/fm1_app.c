@@ -51,9 +51,10 @@ static gl_settings settings(const GlossCommand *c){
     return g;
 }
 static void publish(void){unsigned next=(command_slot^1u)&1u;commands[next]=desired;RING_PUBLISH();command_slot=next;}
-static int event_space(void){return event_write-event_read<GLOSS_EVENT_CAP;}
+static uint32_t event_base(void){uint32_t r=event_read,f=desired.panic_cutoff;if((uint32_t)(f-r)<0x80000000u)r=f;return r;}
+static int event_space(void){return event_write-event_base()<GLOSS_EVENT_CAP;}
 static int event_push(const vf_plan *plan){
-    uint32_t w=event_write,r=event_read;if(!vf_plan_valid(plan))return 0;
+    uint32_t w=event_write,r=event_base();if(!vf_plan_valid(plan))return 0;
     if(w-r>=GLOSS_EVENT_CAP){event_overflow++;return 0;}events[w%GLOSS_EVENT_CAP].plan=*plan;RING_PUBLISH();event_write=w+1u;return 1;
 }
 static int plan_for(const GlossCommand *c,vf_plan *plan){
