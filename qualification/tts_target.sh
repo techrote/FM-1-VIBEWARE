@@ -26,10 +26,16 @@ SOURCE="$TMP/source"
 build(){
   local name="$1" app="$2"
   cp "$app" "$SOURCE/firmware/src/dinghy.c"
-  "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -I"$SOURCE/firmware/hal" -I"$SOURCE/firmware/src" -I"$SOURCE/firmware/gen" -I"$ROOT/instruments/voxform" -I"$ROOT/instruments/glossolalia" -I"$PLATFORM" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c "$SOURCE/firmware/src/dinghy.c" -o "$TMP/$name-app.o"
+  "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -I"$SOURCE/firmware/hal" -I"$SOURCE/firmware/src" -I"$SOURCE/firmware/gen" -I"$ROOT/instruments/voxform" -I"$ROOT/instruments/glossolalia" -I"$ROOT/platform/companion" -I"$PLATFORM" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c "$SOURCE/firmware/src/dinghy.c" -o "$TMP/$name-app.o"
   "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$PLATFORM/include" -I"$ROOT/instruments/voxform" -Wall -Wextra -Werror -c "$ROOT/instruments/voxform/voxform.c" -o "$TMP/$name-voice.o"
+  "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$ROOT/platform/companion" -Wall -Wextra -Werror -c "$ROOT/platform/companion/cyd_endpoint.c" -o "$TMP/$name-cyd.o"
+  local extra=()
+  if [ "$name" = glossolalia ]; then
+    "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$ROOT/instruments/voxform" -I"$ROOT/instruments/glossolalia" -Wall -Wextra -Werror -c "$ROOT/instruments/glossolalia/gloss.c" -o "$TMP/$name-gloss.o"
+    extra+=("$TMP/$name-gloss.o")
+  fi
   for src in firmware/crt0.S firmware/hal/fm1_vec.S firmware/hal/fm1_isr.S; do "$TC/clang" -target pi32v2 -mcpu=ac791n -c "$SOURCE/$src" -o "$TMP/$(basename "$src" .S)-$name.o"; done
-  "$TC/ld.lld" --gc-sections -e _start -T "$SOURCE/firmware/app.ld" -Map="$RES/$name.map" "$TMP/crt0-$name.o" "$TMP/fm1_vec-$name.o" "$TMP/fm1_isr-$name.o" "$TMP/$name-app.o" "$TMP/$name-voice.o" -o "$TMP/$name.elf"
+  "$TC/ld.lld" --gc-sections -e _start -T "$SOURCE/firmware/app.ld" -Map="$RES/$name.map" "$TMP/crt0-$name.o" "$TMP/fm1_vec-$name.o" "$TMP/fm1_isr-$name.o" "$TMP/$name-app.o" "$TMP/$name-voice.o" "$TMP/$name-cyd.o" "${extra[@]}" -o "$TMP/$name.elf"
   test -z "$("$TC/llvm-nm" -u "$TMP/$name.elf")"
   "$TC/llvm-size" -A "$TMP/$name.elf" > "$RES/$name-size.txt"
   "$TC/llvm-readelf" -h -l "$TMP/$name.elf" > "$RES/$name-elf.txt"
@@ -49,10 +55,10 @@ rustup toolchain install 1.95.0 --profile minimal
 rustup run 1.95.0 cargo build --release --locked -p fm1-emu --manifest-path "$TMP/emu/Cargo.toml"
 EXE="$TMP/emu/target/release/fm1-emu"
 run_case(){ local name="$1" image="$2" keys="$3"; local d="$TMP/run-$name"; mkdir "$d"; (cd "$d"; FM1_LCD_TIMED=1 timeout 300 "$EXE" --bin "$image" --entry 0x02000120 --ms 4500 --keys "$keys" --flash-chip p25q80 --wav "$RES/$name.wav" --quiet) > "$RES/$name.log" 2>&1; }
-run_case voxform "$TMP/voxform.xip.bin" '600-700:N3,1200:midi:904064,1800-1900:PLAY,3600-3700:HOME'
-run_case voxform-repeat "$TMP/voxform.xip.bin" '600-700:N3,1200:midi:904064,1800-1900:PLAY,3600-3700:HOME'
-run_case glossolalia "$TMP/glossolalia.xip.bin" '600-700:N8,1200:midi:904364,1800-1900:SCL,2400-2500:PLAY,3600-3700:HOME'
-run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-700:N8,1200:midi:904364,1800-1900:SCL,2400-2500:PLAY,3600-3700:HOME'
+run_case voxform "$TMP/voxform.xip.bin" '600-650:N3,600-650:N4,760-810:N5,900:midi:904064,1300-1350:PLAY,2600-2650:HOME,2900-2950:N6,3900-3950:HOME'
+run_case voxform-repeat "$TMP/voxform.xip.bin" '600-650:N3,600-650:N4,760-810:N5,900:midi:904064,1300-1350:PLAY,2600-2650:HOME,2900-2950:N6,3900-3950:HOME'
+run_case glossolalia "$TMP/glossolalia.xip.bin" '600-650:N8,600-650:N9,900:midi:904364,1500-1550:SCL,1700-1750:PLAY,2600-2650:HOME,2900-2950:N10,3900-3950:HOME'
+run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-650:N8,600-650:N9,900:midi:904364,1500-1550:SCL,1700-1750:PLAY,2600-2650:HOME,2900-2950:N10,3900-3950:HOME'
 cmp "$RES/voxform.wav" "$RES/voxform-repeat.wav"
 cmp "$RES/glossolalia.wav" "$RES/glossolalia-repeat.wav"
 if cmp -s "$RES/voxform.wav" "$RES/glossolalia.wav"; then echo 'FAIL: target instruments aliased' >&2; exit 1; fi
