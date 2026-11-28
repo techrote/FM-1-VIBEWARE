@@ -55,6 +55,8 @@ Two backwards-compatible speech operations are defined:
 
 A transaction is bounded to 384 bytes. The CYDaux controller admits the complete chunk sequence plus commit as one local queue decision, so partial local admission cannot masquerade as a complete phrase. Endpoint queue pressure is explicit `QueueFull=7`, not silent loss. The eighth GLOSS parameter uses the existing two-byte 7-bit state mask; no SysEx data byte exceeds 127.
 
+Partial speech staging is session-scoped in practice: panic, USB/session disconnect and lease expiry clear the target staging buffer. A replacement CY1 session cannot commit chunks staged by the retired session; target qualification explicitly exercises this stale-commit refusal.
+
 The independently qualified CYDaux client SHA is compiled directly against the VIBEWARE endpoint during target qualification. Separately, FM-1-CYDaux PR #22 implements the touchscreen text/phoneme editor, phrase/mode controls, expressive parameter pages, applied-state feedback and emergency inhibition.
 
 ## Qualification contract
@@ -70,7 +72,7 @@ The final candidate must pass all of the following before this receipt can recor
 - existing deterministic pinned virtual-target campaign;
 - pinned fm1-soc USB execution of the actual pi32v2 target, including target-generated PCM;
 - simultaneous input pressure and observed bounded overflow;
-- panic, delayed restart, same-boundary panic→restart, lease expiry, standalone recovery and reconnect;
+- panic, delayed restart, same-boundary panic→restart, lease expiry, stale-staging refusal across reconnect, standalone recovery and reconnect;
 - all three GLOSS modes and VOXFORM vowel-space PCM contrast;
 - modeled audio-callback deadline, static target size and stack-reserve evidence.
 
