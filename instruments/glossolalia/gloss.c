@@ -71,7 +71,7 @@ int gl_generate(vf_plan *plan,const gl_settings *s){
     for(unsigned sy=0;sy<s->syllables;sy++){
         uint32_t r=next32(&rng); unsigned complex=((r>>8)&255u)<s->complexity;
         if(!vf_plan_append(plan,onset[r%12u],45u,0,0))break;
-        if(((r>>16)&255u)<(unsigned)s->complexity/2u){r=next32(&rng);if(!vf_plan_append(plan,onset[r%(sizeof onset/sizeof onset[0])],35u,0,0))break;}
+        if(((r>>16)&255u)<(unsigned)s->complexity/2u){r=next32(&rng);if(!vf_plan_append(plan,onset[r%12u],35u,0,0))break;}
         r=next32(&rng); if(!vf_plan_append(plan,vowels[r%8u],110u,0,1))break;
         if(complex){r=next32(&rng);if(!vf_plan_append(plan,coda[r%8u],55u,0,0))break;}
         if((next32(&rng)&255u) > s->density && sy+1u<s->syllables) if(!vf_plan_append(plan,VF_PH_SIL,45u,0,0))break;
