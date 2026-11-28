@@ -7,7 +7,8 @@ from pathlib import PurePosixPath
 
 
 SHA = re.compile(r'[0-9a-f]{40}\Z')
-LEDGERS = ('integration/target-batch-002.json', 'integration/target-batch-003.json')
+LEDGERS = ('integration/target-batch-002.json', 'integration/target-batch-003.json',
+           'integration/target-batch-009.json')
 
 
 def git(repo, *args):

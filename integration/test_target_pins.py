@@ -23,7 +23,11 @@ class TargetPins(unittest.TestCase):
         b = self.pin('platform/b.sh', '100755')
         self.put('platform/a.c', 'new')
         a2 = self.pin('platform/a.c', '100644')
-        self.batches = [self.batch([a, b]), self.batch([a2])]
+        self.put('platform/a.c', 'newest')
+        a3 = self.pin('platform/a.c', '100644')
+        self.put('platform/c.h', 'new import')
+        c = self.pin('platform/c.h', '100644')
+        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c])]
         for path, data in zip(LEDGERS, self.batches):
             self.put(path, json.dumps(data))
         self.commit()
@@ -50,7 +54,7 @@ class TargetPins(unittest.TestCase):
     def test_latest_import_wins_and_worktree_is_not_authority(self):
         self.put('platform/a.c', 'uncommitted')
         result = check(self.root, 'HEAD')
-        self.assertEqual(result['imported_paths'], 2)
+        self.assertEqual(result['imported_paths'], 3)
         self.assertEqual(result['mismatches'], [])
 
     def test_committed_blob_drift(self):
