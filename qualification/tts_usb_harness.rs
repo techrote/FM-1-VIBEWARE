@@ -172,6 +172,12 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
 
     let mut evolution:Option<Vec<i16>>=None;
     let (first,second,third)=if gloss{
+        // The physical GLO button must reach all four semantic inventory values.
+        for expected in [42u8,85u8,127u8,0u8] {
+            panel_press(&mut m,"GLO");
+            seq+=1;let state=request(&mut m,3,SESSION,seq,&[],4);assert_eq!(state[23],expected);
+        }
+        panic_silence(&mut m,&mut seq,SESSION);
         // Actual on-target grammar generation with the requested seed/inventory/scale controls.
         seq+=1;let s=request(&mut m,5,SESSION,seq,&[6,37],4);assert_eq!(s[22],37);
         seq+=1;let s=request(&mut m,5,SESSION,seq,&[7,127],4);assert_eq!(s[23],127);
