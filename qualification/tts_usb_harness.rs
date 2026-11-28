@@ -163,7 +163,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     assert_eq!(&identity[14..20],&[instrument_id,1,0,31,1,2]);
     let mut seq=1u16;
     seq+=1;let malformed=request(&mut m,10,SESSION,seq,&[0,0,0,2,b'A',b'\n'],9);assert_eq!(malformed[14],1);
-    let initial=request(&mut m,3,SESSION,seq,&[],4);
+    seq+=1;let initial=request(&mut m,3,SESSION,seq,&[],4);
     assert!(initial[29]>0,"simultaneous standalone edges did not exercise FIFO overflow telemetry");
     panic_restart(&mut m,&mut seq,SESSION,if gloss{"HELLO LANGUAGE"}else{"HELLO VOICE"});
     panic_silence(&mut m,&mut seq,SESSION);
