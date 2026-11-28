@@ -10,18 +10,18 @@ import sys
 import tempfile
 import zipfile
 
-QA_REF = 'e6a3a79461c7f2672b266685c1ed3081f384c17c'
+QA_REF = '5029113637d8379751c6592e840877743c0f4099'
 QA_FILES = {
     'selector.py': '11a8841289b54601bf8ab0316e93fe3040b0bc06',
-    'native-packages.json': '7b170ae24ecc120aff51bac6447299476d293115',
+    'native-packages.json': '81d5bcddfa6a9c5eab62afe22dafca9db7fb5e01',
     'SELECTOR.md': '240f0c783c08b8e0ed4e7dd4cc0226ff96582f2c',
 }
 # source, author run, artifact, original archive SHA256, entrypoint, DLL
 PINS = {
-    'chronomorph': ('e57e0ca4ddc3070315a78d8835010b9488c3d176', 46130204509, 15257079145, 'df06eeeae7ddbc47454b209213d2f17960ee1a84d4b64c723e63a2fa18b8202c', 'live.py', 'chronomorph-live.dll'),
-    'ecophon': ('eaf276c015fc81185076647762ddf1fd97aa7960', 46126318152, 15256006594, '51d547b3368998380b362b812ea371167bac528045d20ab158e47df4c4c4e6e1', 'live.py', 'ecof.dll'),
-    'xenoresonator': ('571da84e6fd7d47efb6341cf836ede6367ad4fc8', 46101786743, 15246065654, 'c2357be924e5e6070c587976e9e9a2edcd03b978e62264f1f37a90ec543e8256', 'live.py', 'live.dll'),
-    'grimoire': ('7cc0999c5fe7a110dd9988636ea573a282170e8a', 46104126354, 15245854227, '3d9b56c57aa1a4bc3378d287baf11570208b2b5c85855a28d44ed029defe5adb', 'host.py', 'orbit.dll'),
+    'chronomorph': ('d72ae0401464a7fc6df68ec9c7a28e96996f8998', 46170769010, 15273508419, 'd1a70f9da67b26d849039b39c1978bc6892678456c25d11109266d535aa0dbe9', 'live.py', 'chronomorph-live.dll'),
+    'ecophon': ('ecf166211f4d65b3ff4d198dde8638f65fc867a2', 46169353302, 15273182013, '03b6a6753449bdf3401b0d6a66d906fb5122a925ef3c6deb432454de5a100440', 'live.py', 'ecof.dll'),
+    'xenoresonator': ('b2c9ef01e0abcadcd773b6a29a391abe2f13b74d', 46175271418, 15274799027, '2ea3f6c94bb2dc1feab633782e7e91e510b43e1687fc9ad9d66bd4e7f20ccc2f', 'live.py', 'live.dll'),
+    'grimoire': ('95663974c6091bd96eb000b09449c6904d3c022e', 46175471204, 15275232888, '493aedbb91d8af1793ecb797357fece07c4516f353eea2c4f16dd3e3d49bc071', 'host.py', 'orbit.dll'),
 }
 LIMIT = 50_000_000
 
