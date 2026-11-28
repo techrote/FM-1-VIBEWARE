@@ -34,18 +34,25 @@ build(){
   "$TC/llvm-size" -A "$TMP/$name.elf" > "$RES/$name-size.txt"
   "$TC/llvm-readelf" -h -l "$TMP/$name.elf" > "$RES/$name-elf.txt"
   python3 "$PLATFORM/elf_xip.py" "$TMP/$name.elf" "$TMP/$name.xip.bin" > "$RES/$name-xip.json"
+  cp "$TMP/$name.elf" "$RES/$name-target.elf"
+  cp "$TMP/$name.xip.bin" "$RES/$name-emulator.xip.bin"
 }
 build voxform "$ROOT/instruments/voxform/fm1_app.c"
 build glossolalia "$ROOT/instruments/glossolalia/fm1_app.c"
+cat > "$RES/TARGET-ARTIFACTS.txt" <<'EOF'
+The *.xip.bin files are raw emulator XIP evaluators produced by the pinned PLATFORM route.
+Per docs/ARCHITECTURE.md, raw emulator XIP is not a flashable FM-1 firmware package.
+The *.elf files are qualification/link artifacts. No physical flashing is authorized by this PR.
+EOF
 
 rustup toolchain install 1.95.0 --profile minimal
 rustup run 1.95.0 cargo build --release --locked -p fm1-emu --manifest-path "$TMP/emu/Cargo.toml"
 EXE="$TMP/emu/target/release/fm1-emu"
 run_case(){ local name="$1" image="$2" keys="$3"; local d="$TMP/run-$name"; mkdir "$d"; (cd "$d"; FM1_LCD_TIMED=1 timeout 300 "$EXE" --bin "$image" --entry 0x02000120 --ms 4500 --keys "$keys" --flash-chip p25q80 --wav "$RES/$name.wav" --quiet) > "$RES/$name.log" 2>&1; }
-run_case voxform "$TMP/voxform.xip.bin" '600-700:N3,1600-1700:PLAY,3600-3700:HOME'
-run_case voxform-repeat "$TMP/voxform.xip.bin" '600-700:N3,1600-1700:PLAY,3600-3700:HOME'
-run_case glossolalia "$TMP/glossolalia.xip.bin" '600-700:N8,1600-1700:SCL,2200-2300:PLAY,3600-3700:HOME'
-run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-700:N8,1600-1700:SCL,2200-2300:PLAY,3600-3700:HOME'
+run_case voxform "$TMP/voxform.xip.bin" '600-700:N3,1200:midi:904064,1800-1900:PLAY,3600-3700:HOME'
+run_case voxform-repeat "$TMP/voxform.xip.bin" '600-700:N3,1200:midi:904064,1800-1900:PLAY,3600-3700:HOME'
+run_case glossolalia "$TMP/glossolalia.xip.bin" '600-700:N8,1200:midi:904364,1800-1900:SCL,2400-2500:PLAY,3600-3700:HOME'
+run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-700:N8,1200:midi:904364,1800-1900:SCL,2400-2500:PLAY,3600-3700:HOME'
 cmp "$RES/voxform.wav" "$RES/voxform-repeat.wav"
 cmp "$RES/glossolalia.wav" "$RES/glossolalia-repeat.wav"
 if cmp -s "$RES/voxform.wav" "$RES/glossolalia.wav"; then echo 'FAIL: target instruments aliased' >&2; exit 1; fi
