@@ -33,7 +33,7 @@ The target adapters no longer communicate attacks through parity-sensitive one-b
 
 ### VOXFORM
 
-Target functionality now includes bounded arbitrary supported text, explicit phonetic submission, four phrase banks, pronunciation override through explicit phonetics, pitch/rate/formant/whisper/articulation controls, cancellation/panic and applied-state telemetry. Standalone `SCL` selects deterministic phrase looping; phrase plans can run one-shot or repeat at phrase boundaries while note/MIDI phoneme triggers remain one-shot.
+Target functionality now includes bounded arbitrary supported text, explicit phonetic submission, four phrase banks, pronunciation override through explicit phonetics, pitch/rate/formant/whisper/articulation controls, cancellation/panic and applied-state telemetry. Standalone `GLO` selects deterministic phrase looping; phrase plans can run one-shot or repeat at phrase boundaries while note/MIDI phoneme triggers remain one-shot.
 
 The speech core preserves the TTS-001 independent-formant-carrier renderer as comparative mode 0. Default mode 1 uses harmonic excitation shaped by a bounded formant spectral envelope plus noise-dominant unvoiced articulation. Explicit stress `0` is retained, supplied plans are validated before rendering, and `AY EY OY AW ER` expand into two-segment transitions. Formant controls are sampled at the next phonetic boundary rather than remaining stale until another phrase event.
 
