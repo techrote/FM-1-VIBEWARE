@@ -81,6 +81,14 @@ static void test(void) {
     assert(diff>256);
     vf_cancel(&x);
     assert(vf_trigger_phoneme(&x,VF_PH_AA,2)); vf_render(&x,xa,257); assert(vf_busy(&x)); vf_cancel(&x);
+    /* Phrase repeat is explicit and bounded; disabling it lets the current pass finish. */
+    vf_init(&x,VF_RATE,13); assert(vf_set_controls(&x,57,100,0,128,128,180));
+    assert(vf_set_repeat(&x,1) && vf_start(&x,&a));
+    for(unsigned k=0;k<500;k++)vf_render(&x,xa,257);
+    assert(vf_busy(&x));
+    assert(vf_set_repeat(&x,0));
+    {unsigned guard=0;while(vf_busy(&x)&&guard++<1000u)vf_render(&x,xa,257);assert(!vf_busy(&x));}
+    assert(!vf_set_repeat(&x,2));
     assert(!vf_set_controls(&x,20,100,0,0,0,0));
     printf("VOXFORM deterministic partition/nonzero PASS: segments=%u peak=%d nonzero=%llu contrast=%llu state=%zu plan=%zu\n",
            a.count,peak,(unsigned long long)nonzero,(unsigned long long)diff,sizeof x,sizeof a);
