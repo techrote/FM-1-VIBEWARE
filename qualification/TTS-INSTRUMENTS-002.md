@@ -24,8 +24,9 @@ The target adapters no longer communicate attacks through parity-sensitive one-b
 - At most one admitted event is consumed at an audio-block boundary.
 - Consuming an event replaces the currently sounding plan; queued events preserve admission order.
 - A full FIFO rejects the newest event, increments explicit overflow telemetry and returns CY1 error 7 to a remote submitter.
-- Panic has a separate monotonically changing serial; it cannot disappear through event parity and clears active and pending speech before restart.
+- Panic has a separate monotonically changing serial plus a command-snapshotted FIFO cutoff; it cannot disappear through event parity, cancels active/pre-panic speech, and preserves a later restart admitted before the next audio block.
 - Plan construction, grammar generation, text parsing and USB/session service execute outside the audio callback.
+- CY1 applied-state replies are withheld until the command snapshot has been audio-applied and the newest admitted speech event has crossed the FIFO/audio boundary.
 
 ### VOXFORM
 
@@ -69,7 +70,7 @@ The final candidate must pass all of the following before this receipt can recor
 - existing deterministic pinned virtual-target campaign;
 - pinned fm1-soc USB execution of the actual pi32v2 target, including target-generated PCM;
 - simultaneous input pressure and observed bounded overflow;
-- panic, restart, lease expiry, standalone recovery and reconnect;
+- panic, delayed restart, same-boundary panic→restart, lease expiry, standalone recovery and reconnect;
 - all three GLOSS modes and VOXFORM vowel-space PCM contrast;
 - modeled audio-callback deadline, static target size and stack-reserve evidence.
 
