@@ -51,6 +51,7 @@ typedef struct {
     uint8_t spectral_tilt;
     uint8_t articulation;
     uint8_t synthesis_mode;
+    uint8_t repeat;
     uint8_t playing;
 } vf_synth;
 
