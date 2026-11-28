@@ -63,6 +63,7 @@ python3 "$HERE/elf_xip.py" "$TMP/grimoire.elf" "$TMP/grimoire.xip.bin" | tee "$R
 rustup toolchain install 1.95.0 --profile minimal
 rustup run 1.95.0 cargo build --release --locked -p fm1-emu --manifest-path "$TMP/emu/Cargo.toml"
 EXE="$TMP/emu/target/release/fm1-emu"
+python3 "$HERE/case_budget.py" --test
 run_case() {
   local image="$1" name="$2" part="$3" note="$4"
   local keys="${5:-600-700:N$note,900-1000:PLAY,3600-3700:HOME}"
@@ -73,10 +74,15 @@ run_case() {
     eco-*|chrono-*) snapshots=(--snap 1200,2400) ;;
   esac
   mkdir -p "$dir/work"
+  local budget started rc=0
+  budget=$(python3 "$HERE/case_budget.py" "$ms")
+  started=$SECONDS
   (
     cd "$dir"
-    FM1_LCD_TIMED=1 timeout 300 "$EXE" --bin "$image" --entry 0x02000120 --ms "$ms" --keys "$keys" --flash-chip "$part" --wav "$RES/$name.wav" "${snapshots[@]}" --quiet
-  ) > "$RES/$name.log" 2>&1
+    FM1_LCD_TIMED=1 timeout "$budget" "$EXE" --bin "$image" --entry 0x02000120 --ms "$ms" --keys "$keys" --flash-chip "$part" --wav "$RES/$name.wav" "${snapshots[@]}" --quiet
+  ) > "$RES/$name.log" 2>&1 || rc=$?
+  printf '{"emulated_ms":%s,"timeout_s":%s,"elapsed_s":%s,"exit_code":%s}\n' "$ms" "$budget" "$((SECONDS-started))" "$rc" > "$RES/$name-watchdog.json"
+  if (( rc != 0 )); then return "$rc"; fi
   python3 "$TMP/mhac/emulator-qualification-001/analyze_wav.py" "$RES/$name.wav" --require-audio --silent-tail-ms 500 | tee "$RES/$name.json"
   # Ensure a substantial capture, not a truncated file that happens to end in silence.
   python3 -c 'import sys,wave; w=wave.open(sys.argv[1]); assert w.getnframes() >= 44100*(int(sys.argv[2])-500)//1000' "$RES/$name.wav" "$ms"
