@@ -4,6 +4,8 @@ on:
     paths:
       - 'instruments/voxform/**'
       - 'instruments/glossolalia/**'
+      - 'platform/companion/cyd_endpoint.c'
+      - 'platform/companion/cyd_endpoint.h'
       - 'qualification/tts_target.sh'
       - 'qualification/analyze_tts_target.py'
       - '.github/workflows/tts-target.yml'
