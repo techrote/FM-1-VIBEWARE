@@ -72,14 +72,22 @@ static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(
 static int apply(void *ctx,uint8_t op,const uint8_t *p){
     (void)ctx;
     if(op==CYD_SET_PARAMETER){
+        GlossCommand next=desired;vf_plan plan;int evolve=0;
         switch(p[0]){
-        case 0:desired.syllables=p[1];break;case 1:desired.complexity=p[1];break;
-        case 2:desired.mutation=p[1];break;case 3:desired.density=p[1];break;
-        case 4:desired.bpm=p[1];break;case 5:desired.scale=p[1];break;
-        case 6:desired.seed=p[1];break;case 7:desired.inventory=p[1];break;
+        case 0:next.syllables=p[1];break;case 1:next.complexity=p[1];break;
+        case 2:next.mutation=p[1];break;case 3:next.density=p[1];break;
+        case 4:next.bpm=p[1];break;case 5:next.scale=p[1];break;
+        case 6:next.seed=p[1];break;case 7:next.inventory=p[1];break;
         default:return 0;
         }
-        desired.version++;publish();return 1;
+        if(p[0]==6u&&next.preset==0u&&!next.panic){
+            if(!event_space()){event_overflow++;return 2;}
+            if(!plan_for(&next,&plan))return 0;
+            evolve=1;
+        }
+        desired=next;desired.version++;publish();
+        if(evolve)return event_push(&plan)?1:2;
+        return 1;
     }
     if(op==CYD_SET_PRESET){
         GlossCommand next=desired;vf_plan plan;if(p[0]>=3u)return 0;next.preset=p[0];
@@ -167,7 +175,7 @@ static void app_main(void){
         }
         int32_t d=fm1_enc_take(ENC_KNOB1);if(d){int32_t x=(int32_t)desired.mutation+d;desired.mutation=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.complexity+d;desired.complexity=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
-        d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;desired.seed=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
+        d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;const uint8_t p[2]={6,(uint8_t)(x<0?0:x>127?127:x)};(void)apply(0,CYD_SET_PARAMETER,p);}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%3u);desired.version++;publish();}
         if(buttons&(1u<<BTN_GLO)){desired.inventory=(uint8_t)((desired.inventory+43u)&127u);wake();(void)plan_current();}
         if(buttons&(1u<<BTN_PLAY)){wake();(void)plan_current();}
@@ -176,6 +184,6 @@ static void app_main(void){
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"GLOSSOLALIA",C_WHITE,1);
             draw_text_box(0,58,240,&FONT_S,desired.preset==0?"GENERATIVE":desired.preset==1?"TEXT-DERIVED":"PHONETIC",C_WHITE,1);
             draw_text_box(0,100,240,&FONT_S,desired.panic?"MUTED":"GRAMMAR ACTIVE",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"NOTE ROOT / PLAY REGENERATE",C_WHITE,1);
-            draw_text_box(0,178,240,&FONT_S,"K1 MUT K2 CPLX K3 SEED / GLO INV",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
+            draw_text_box(0,178,240,&FONT_S,"K1 MUT K2 CPLX K3 SEED+EVOLVE",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
     }
 }
