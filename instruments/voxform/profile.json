@@ -26,9 +26,9 @@
     "knob1": "morph",
     "knob2": "whisper",
     "knob3": "rate",
-    "play": "selected phrase bank one-shot or loop according to SCL repeat",
+    "play": "selected phrase bank one-shot or loop according to GLO repeat",
     "home": "panic",
-    "scl": "toggle phrase repeat; phoneme triggers remain one-shot"
+    "glo": "toggle phrase repeat; phoneme triggers remain one-shot"
   },
   "replacementSemantics": "vf_start rejects while busy; caller must cancel explicitly before replacement",
   "intelligibility": "not independently assessed",
