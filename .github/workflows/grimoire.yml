@@ -127,3 +127,17 @@ jobs:
         with:
           name: grimoire-sample-ribbon-${{ matrix.os }}
           path: sample-ribbon-out/
+      - name: Standalone panel performance actual-core oracle
+        run: |
+          mkdir -p panel-performance-out
+          if [ "$RUNNER_OS" = Windows ]; then flags=""; else flags="-fsanitize=undefined -fno-sanitize-recover=all"; fi
+          gcc -std=c11 -Wall -Wextra -Werror -O2 $flags instruments/grimoire/orbit.c instruments/grimoire/test_panel_performance.c -o out/panel-performance-test
+          ./out/panel-performance-test > panel-performance-out/receipt.txt
+          cat panel-performance-out/receipt.txt
+          grep -F 'PASS 216 cases, 9558 exact PCM/state blocks, trace 6b605e7d' panel-performance-out/receipt.txt
+          cp instruments/grimoire/{orbit.c,orbit.h,sample_ribbon.h,panel_performance.h,test_panel_performance.c} panel-performance-out/
+          rm out/panel-performance-test*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grimoire-panel-performance-${{ matrix.os }}
+          path: panel-performance-out/
