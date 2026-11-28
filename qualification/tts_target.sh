@@ -87,7 +87,7 @@ done
 run_case(){ local name="$1" image="$2" keys="$3"; local d="$TMP/run-$name"; mkdir "$d"; (cd "$d"; FM1_LCD_TIMED=1 timeout 300 "$EXE" --bin "$image" --entry 0x02000120 --ms 4500 --keys "$keys" --flash-chip p25q80 --wav "$RES/$name.wav" --quiet) > "$RES/$name.log" 2>&1; }
 run_case voxform "$TMP/voxform.xip.bin" '600-650:N3,600-650:N4,760-810:N5,900:midi:904064,1300-1350:PLAY,2600-2650:HOME,2900-2950:N6,3900-3950:HOME'
 run_case voxform-repeat "$TMP/voxform.xip.bin" '600-650:N3,600-650:N4,760-810:N5,900:midi:904064,1300-1350:PLAY,2600-2650:HOME,2900-2950:N6,3900-3950:HOME'
-run_case glossolalia "$TMP/glossolalia.xip.bin" '600-650:N8,600-650:N9,900:midi:904364,1500-1550:SCL,1700-1750:PLAY,2600-2650:HOME,2900-2950:N10,3900-3950:HOME'
+run_case glossolalia "$TMP/glossolalia.xip.bin" '600-650:N8,600-650:N9,900:midi:904364,1500-1550:GLO,1700-1750:PLAY,2600-2650:HOME,2900-2950:N10,3900-3950:HOME'
 run_case glossolalia-repeat "$TMP/glossolalia.xip.bin" '600-650:N8,600-650:N9,900:midi:904364,1500-1550:SCL,1700-1750:PLAY,2600-2650:HOME,2900-2950:N10,3900-3950:HOME'
 cmp "$RES/voxform.wav" "$RES/voxform-repeat.wav"
 cmp "$RES/glossolalia.wav" "$RES/glossolalia-repeat.wav"
