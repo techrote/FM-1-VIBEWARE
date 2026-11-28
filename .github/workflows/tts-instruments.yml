@@ -13,6 +13,7 @@ on:
       - 'instruments/voxform/**'
       - 'instruments/glossolalia/**'
       - 'companion/tts/**'
+      - 'qualification/tts_common_corpus.c'
       - '.github/workflows/tts-instruments.yml'
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
