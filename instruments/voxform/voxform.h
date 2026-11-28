@@ -36,8 +36,8 @@ typedef struct {
     uint32_t rng;
     uint32_t pitch_phase;
     uint32_t formant_phase[3];
-    int64_t formant_inc_q16[3];
-    int64_t formant_step_q16[3];
+    uint32_t formant_inc[3];
+    int32_t formant_step[3];
     uint32_t segment_samples;
     uint32_t segment_pos;
     uint16_t segment_index;
