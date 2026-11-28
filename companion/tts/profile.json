@@ -58,7 +58,7 @@
         {"index":7,"id":"inventory","wireRange":[0,127],"values":["balanced","sonorant","fricative","plosive"]}
       ],
       "functions": ["actual on-target seeded grammar", "text-derived planning", "explicit phonetic planning", "deterministic regeneration", "live seed/mutation/complexity/density/scale/inventory control", "panic/cancel", "applied-state telemetry"],
-      "standalone": ["note keys root+regenerate", "PLAY regenerate", "SEL mode", "SCL inventory", "K1 mutation", "K2 complexity", "K3 seed", "HOME panic", "MIDI note/CC/program control"]
+      "standalone": ["note keys root+regenerate", "PLAY regenerate", "SEL mode", "GLO inventory", "K1 mutation", "K2 complexity", "K3 seed", "HOME panic", "MIDI note/CC/program control"]
     }
   ],
   "telemetry": {
