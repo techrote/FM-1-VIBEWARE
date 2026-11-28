@@ -378,6 +378,12 @@ int vf_set_synthesis_mode(vf_synth *s, unsigned mode) {
     return 1;
 }
 
+int vf_set_repeat(vf_synth *s, unsigned enabled) {
+    if (!s || enabled > 1u) return 0;
+    s->repeat = (uint8_t)enabled;
+    return 1;
+}
+
 static uint32_t scaled_formant(const vf_synth *s, uint32_t hz, unsigned index) {
     int scale = 85 + (int)s->morph * 30 / 255;
     if (index == 1u) scale += ((int)s->morph - 128) / 16;
@@ -529,8 +535,14 @@ void vf_render(vf_synth *s, int16_t *out, unsigned frames) {
         if (s->segment_pos >= s->segment_samples) {
             ++s->segment_index;
             if (s->segment_index >= s->plan.count) {
-                s->playing = 0;
-                s->segment_pos = s->segment_samples = 0;
+                if (s->repeat) {
+                    s->segment_index = 0;
+                    s->pitch_phase = 0;
+                    begin_segment(s);
+                } else {
+                    s->playing = 0;
+                    s->segment_pos = s->segment_samples = 0;
+                }
             } else begin_segment(s);
         }
     }
