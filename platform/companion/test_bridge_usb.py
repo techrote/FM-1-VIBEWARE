@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from unittest.mock import patch
+from sequence_witness import qualify_sequence
 
 CYD, SIM, EMU, XIP, OUTPUT = map(Path, sys.argv[1:6])
 INSTRUMENT = sys.argv[6] if len(sys.argv) == 7 else "xeno"
@@ -528,6 +529,7 @@ def main():
                                  "pcm": pcm, "panic_tail": silence})
         assert performances[0]["pcm"]["hash"] != performances[1]["pcm"]["hash"], performances
         witnesses["touch_performance"] = performances
+        witnesses["local_sequence"] = qualify_sequence(route, endpoint, GRIMOIRE)
         witnesses["bridge_refusals"] = ["protocol", "token", "preauth MIDI",
                                         "unknown profile", "out-of-range MIDI"]
         report = {"status": "PASS", "route": "shared controller / authenticated localhost TCP / actual emulated USB / actual firmware CPU",
