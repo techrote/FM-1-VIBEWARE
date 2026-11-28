@@ -90,9 +90,70 @@ static void edits(unsigned preset) {
     for(unsigned i=0;i<2401u;++i){int16_t x; eco_render(&expected,&x,1); equal_sample(eco_target_next(&t),x);}
     assert(!memcmp(e,&expected,sizeof expected));
 }
+static unsigned long automation_cases;
+static void pair(EcoTargetPerformance *t,VwRate *rate,EcoTargetPerformance *ref,VwRate *rr,unsigned frames) {
+    for(unsigned i=0;i<frames;++i)
+        equal_sample(vw_rate_step(rate,eco_target_next,t),vw_rate_step(rr,eco_target_next,ref));
+    assert(!memcmp(t,ref,sizeof *t)&&!memcmp(rate,rr,sizeof *rate));
+    EcoTargetView v=eco_target_view(t); const Eco *e=&ref->tide.perf.core;
+    unsigned living=0; for(unsigned i=0;i<ECO_AGENTS;++i)living+=e->a[i].alive!=0;
+    assert(v.ticks==e->ticks&&v.living==living&&v.fertility==e->fertility&&v.sharing==e->sharing&&v.pressure==e->pressure);
+    assert(v.frozen==e->ablation&&v.playing==ref->playing&&v.running==ref->tide.perf.memory.running);
+    assert(!memcmp(v.resource,e->resource,sizeof v.resource));
+    ++automation_cases;
+}
+static void automation(unsigned preset,unsigned phase) {
+    EcoTargetPerformance t={0},ref={0}; VwRate rate={0},rr={0};
+    assert(eco_target_reset(&t,42,preset)&&eco_target_reset(&ref,42,preset));
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED&&eco_target_play(&ref,1)==ECO_EDIT_CHANGED);
+    pair(&t,&rate,&ref,&rr,phase+1u);
+    assert(eco_target_automation(&t,ECO_AUTO_LIVE,5)==ECO_EDIT_CHANGED&&eco_tide_start(&ref.tide,5));
+    pair(&t,&rate,&ref,&rr,4511u);
+    EcoTargetView v=eco_target_view(&t); assert(v.mode==ECO_AUTO_LIVE&&v.goal==5&&v.remaining==ref.tide.remaining);
+    assert(eco_target_automation(&t,ECO_AUTO_LIVE,5)==ECO_EDIT_UNCHANGED);
+    assert(eco_target_automation(&t,ECO_AUTO_LIVE,0)==ECO_EDIT_INVALID);
+    assert(eco_target_automation(&t,ECO_AUTO_MEMORY,0)==ECO_EDIT_INVALID);
+    pair(&t,&rate,&ref,&rr,17u);
+    assert(eco_target_automation(&t,ECO_AUTO_LIVE,2)==ECO_EDIT_CHANGED&&eco_tide_start(&ref.tide,2));
+    pair(&t,&rate,&ref,&rr,4501u);
+    assert(eco_target_automation(&t,ECO_AUTO_SCORE,0)==ECO_EDIT_CHANGED&&eco_tide_score(&ref.tide));
+    pair(&t,&rate,&ref,&rr,4511u);
+    assert(eco_target_automation(&t,ECO_AUTO_SCORE,0)==ECO_EDIT_UNCHANGED);
+    assert(eco_target_automation(&t,ECO_AUTO_SCORE,1)==ECO_EDIT_INVALID);
+    pair(&t,&rate,&ref,&rr,31u);
+    assert(eco_target_automation(&t,ECO_AUTO_ARC,0)==ECO_EDIT_CHANGED&&eco_tide_arc(&ref.tide));
+    pair(&t,&rate,&ref,&rr,4511u);
+    assert(eco_target_view(&t).mode==ECO_AUTO_ARC&&eco_target_view(&t).completed==ref.tide.perf.arc.completed);
+    assert(eco_target_automation(&t,ECO_AUTO_ARC,0)==ECO_EDIT_UNCHANGED);
+    assert(eco_target_automation(&t,ECO_AUTO_HOLD,0)==ECO_EDIT_CHANGED);
+    eco_tide_stop(&ref.tide); eco_perf_cancel(&ref.tide.perf);
+    assert(eco_target_automation(&t,ECO_AUTO_HOLD,0)==ECO_EDIT_UNCHANGED);
+    pair(&t,&rate,&ref,&rr,4511u);
+    assert(eco_target_view(&t).mode==ECO_AUTO_HOLD&&eco_target_view(&t).playing);
+    assert(eco_target_automation(&t,ECO_AUTO_SCORE,0)==ECO_EDIT_CHANGED&&eco_tide_score(&ref.tide));
+    assert(eco_target_play(&t,0)==ECO_EDIT_CHANGED&&eco_target_play(&ref,0)==ECO_EDIT_CHANGED);
+    vw_rate_clear(&rate); vw_rate_clear(&rr); pair(&t,&rate,&ref,&rr,317u);
+    assert(eco_target_view(&t).mode==ECO_AUTO_SCORE&&!eco_target_view(&t).playing);
+    assert(eco_target_play(&t,1)==ECO_EDIT_CHANGED&&eco_target_play(&ref,1)==ECO_EDIT_CHANGED);
+    vw_rate_clear(&rate); vw_rate_clear(&rr); pair(&t,&rate,&ref,&rr,517u);
+    eco_target_panic(&t); eco_target_panic(&ref); vw_rate_clear(&rate); vw_rate_clear(&rr);
+    assert(eco_target_automation(&t,ECO_AUTO_LIVE,5)==ECO_EDIT_INVALID);
+    assert(eco_target_automation(&t,ECO_AUTO_HOLD,0)==ECO_EDIT_INVALID);
+    pair(&t,&rate,&ref,&rr,317u);
+    assert(!eco_target_view(&t).running&&!eco_target_view(&t).playing);
+    assert(eco_target_reset(&t,42,3)&&eco_target_reset(&ref,42,3));
+    assert(eco_target_automation(&t,ECO_AUTO_LIVE,5)==ECO_EDIT_INVALID);
+    assert(eco_target_automation(&t,ECO_AUTO_ARC,0)==ECO_EDIT_INVALID);
+    assert(eco_target_automation(&t,ECO_AUTO_SCORE,0)==ECO_EDIT_INVALID);
+    assert(eco_target_view(&t).frozen);
+    pair(&t,&rate,&ref,&rr,17u);
+}
 int main(void) {
     for(unsigned p=0;p<4;++p)baseline(p);
     for(unsigned p=0;p<3;++p){score(p); edits(p);}
     for(unsigned p=0;p<147;++p)boundary(p);
     printf("PASS %lu exact PCM frames; 3 full target-rate scores, 4 baseline presets, 147 gate/cache phases, applied edits; trace %08x; extra state %zu B\n",comparisons,(unsigned)trace,sizeof(EcoTargetPerformance)-sizeof(EcoTide));
+    comparisons=0; trace=2166136261u;
+    for(unsigned p=0;p<3u;++p) for(unsigned phase=0;phase<147u;++phase) automation(p,phase);
+    printf("PASS %lu automation/readback cases, %lu exact PCM frames; trace %08x; view %zu B\n",automation_cases,comparisons,(unsigned)trace,sizeof(EcoTargetView));
 }
