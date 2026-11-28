@@ -10,10 +10,10 @@ import sys
 import tempfile
 import zipfile
 
-QA_REF = '1fc8e1e477c81d77722489c597101c2a66a4c1d8'
+QA_REF = '53eedad2fac561e0ce17d3dec1aee0a5780d4e76'
 QA_FILES = {
     'selector.py': '11a8841289b54601bf8ab0316e93fe3040b0bc06',
-    'native-packages.json': '921c51e48bb5935d41a5b2259cffb5c15d547049',
+    'native-packages.json': 'e6c5b58c69daa897ba42786e9ca7628198f4b17a',
     'SELECTOR.md': '240f0c783c08b8e0ed4e7dd4cc0226ff96582f2c',
 }
 # source, author run, artifact, original archive SHA256, entrypoint, DLL
@@ -21,7 +21,7 @@ PINS = {
     'chronomorph': ('f195c8716c51fc347649b918ff24d28ed46cc34b', 46186260720, 15279473591, '7eab24bb1560520cbdf3ab2096d049e13ad905d4f8d4a9a3846fdd4bf6746df3', 'live.py', 'chronomorph-live.dll'),
     'ecophon': ('2cc975334d30a6517b43efa26b9ca86e52b46fb8', 46180301532, 15277437134, 'fef2f28283b53dc4903bc7110eb41893b4c3824ab9d19af9d46e9c3964d1b81f', 'live.py', 'ecof.dll'),
     'xenoresonator': ('487c38cb5f08b0dee8af762dfd0d2deb1089e95b', 46185552898, 15279029719, 'fb688633164e6d497ce511633fc473ef824d972ef5b65431c2dd93f1b607dacf', 'live.py', 'live.dll'),
-    'grimoire': ('95663974c6091bd96eb000b09449c6904d3c022e', 46175471204, 15275232888, '493aedbb91d8af1793ecb797357fece07c4516f353eea2c4f16dd3e3d49bc071', 'host.py', 'orbit.dll'),
+    'grimoire': ('a08c66afd7471f0c320d415cde730a0abf422c36', 46191928057, 15282500863, 'b5f0b77882f544a5a4794fa34d34a6c1dea2136704d48ed4307e663882318ce3', 'host.py', 'orbit.dll'),
 }
 LIMIT = 50_000_000
 

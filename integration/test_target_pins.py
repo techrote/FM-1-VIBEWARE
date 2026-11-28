@@ -27,7 +27,9 @@ class TargetPins(unittest.TestCase):
         a3 = self.pin('platform/a.c', '100644')
         self.put('platform/c.h', 'new import')
         c = self.pin('platform/c.h', '100644')
-        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c])]
+        self.put('platform/a.c', 'final')
+        a4 = self.pin('platform/a.c', '100644')
+        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c]), self.batch([a4])]
         for path, data in zip(LEDGERS, self.batches):
             self.put(path, json.dumps(data))
         self.commit()

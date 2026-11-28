@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 1fc8e1e477c81d77722489c597101c2a66a4c1d8
+          ref: 53eedad2fac561e0ce17d3dec1aee0a5780d4e76
           path: qa-pinned
           persist-credentials: false
       - uses: actions/setup-python@v5

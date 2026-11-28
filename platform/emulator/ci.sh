@@ -166,7 +166,7 @@ run_chronomorph() (
 trap - EXIT
 set -e
 # Third consumer. Preserve all gates while collecting independent evidence.
-CHRONO=b637b5a797689b3f0853e7b6727e87524462e000
+CHRONO=d72ae0401464a7fc6df68ec9c7a28e96996f8998
 checkout https://github.com/techrote/FM-1-VIBEWARE.git "$TMP/chrono-core" "$CHRONO"
 ENGINE="$TMP/chrono-core/instruments/chronomorph"
 printf 'chronomorph_core=%s\n' "$CHRONO" >> "$RES/pins.txt"
@@ -181,6 +181,8 @@ for cc in gcc clang; do
   "$TMP/test-chrono-ingress" | tee "$RES/chronomorph-ingress-$cc.txt"
   "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_panel_events.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-panel-events"
   "$TMP/test-chrono-panel-events" | tee "$RES/chronomorph-panel-events-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_edit_ingress.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-edit-ingress"
+  "$TMP/test-chrono-edit-ingress" | tee "$RES/chronomorph-edit-ingress-$cc.txt"
 done
 cp "$HERE/chrono_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/chrono-app.o"
