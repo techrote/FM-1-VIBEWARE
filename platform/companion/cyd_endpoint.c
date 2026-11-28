@@ -99,7 +99,7 @@ size_t cyd_endpoint_reply(CydEndpoint *s,uint8_t out[CYD_ENDPOINT_MAX_FRAME]) {
     for(i=0;i<8;i++)if(state.values[i]>127)return 0;
     for(i=0;i<6;i++)if(state.meters[i]>127)return 0;
     n=frame(out,CYD_STATE,s->session,s->reply_sequence,23);
-    out[14]=p->mask;out[15]=0;
+    out[14]=(uint8_t)(p->mask&127u);out[15]=(uint8_t)((p->mask>>7)&127u);
     for(i=0;i<8;i++)out[16+i]=(p->mask&(1u<<i))?state.values[i]:0;
     out[24]=state.preset;out[25]=state.note;out[26]=state.gate;out[27]=p->meters;
     for(i=0;i<6;i++)out[28+i]=i<p->meters?state.meters[i]:0;
