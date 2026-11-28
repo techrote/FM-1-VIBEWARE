@@ -255,7 +255,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     metrics.push_str(&format!("emulated_main_stack_used={main_stack}\nemulated_supervisor_stack_used={supervisor_stack}\n"));
     fs::write(out.join("target-metrics.txt"),&metrics).unwrap();
     let report=format!(
-        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"callback deadline\",\"stack reserve\"]}}\n",
+        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"callback deadline\",\"stack reserve\"]}}\n",
         instrument,if strict{"strict"}else{"instruction"},start.elapsed().as_secs_f64(),m.soc.periph.ms(),
         m.soc.periph.audio.len(),m.soc.usb.audio.len());
     fs::write(out.join("qualification.json"),&report).unwrap();
