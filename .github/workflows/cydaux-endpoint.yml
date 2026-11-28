@@ -1,3 +1,4 @@
+# TTS-INSTRUMENTS-002 exact-head compatibility refresh: corpus-regression-repaired candidate.
 name: CYDaux actual USB target endpoint
 on:
   workflow_dispatch:
@@ -10,6 +11,10 @@ on:
     paths:
       - 'platform/companion/**'
       - '.github/workflows/cydaux-endpoint.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:

@@ -1,0 +1,88 @@
+# TTS-INSTRUMENTS-002 exact-head qualification freeze: corpus-regression-repaired candidate.
+name: TTS instruments native qualification
+on:
+  push:
+    paths:
+      - 'instruments/voxform/**'
+      - 'instruments/glossolalia/**'
+      - 'companion/tts/**'
+      - 'qualification/tts_common_corpus.c'
+      - '.github/workflows/tts-instruments.yml'
+  pull_request:
+    paths:
+      - 'instruments/voxform/**'
+      - 'instruments/glossolalia/**'
+      - 'companion/tts/**'
+      - 'qualification/tts_common_corpus.c'
+      - '.github/workflows/tts-instruments.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact source revision
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test -n "$EXPECTED_REVISION" && test "$(git rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - name: Build strict native auditions
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/voxform/audition.c -o voxform.exe
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/glossolalia/audition.c -o glossolalia.exe
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c qualification/tts_common_corpus.c -o tts-common-corpus.exe
+      - name: Core regression and resource witnesses
+        run: |
+          ./voxform.exe --test
+          ./voxform.exe --bench | tee voxform-benchmark.txt
+          ./glossolalia.exe --test
+          ./glossolalia.exe --bench | tee glossolalia-benchmark.txt
+          ./tts-common-corpus.exe | tee tts-common-corpus.txt
+      - name: Linux UBSan
+        if: runner.os == 'Linux'
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/voxform/voxform.c instruments/voxform/audition.c -o voxform-sanitized
+          ./voxform-sanitized --test
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/glossolalia/audition.c -o glossolalia-sanitized
+          ./glossolalia-sanitized --test
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/voxform/voxform.c instruments/glossolalia/gloss.c qualification/tts_common_corpus.c -o tts-common-corpus-sanitized
+          ./tts-common-corpus-sanitized
+      - name: Render original specimen gallery
+        run: |
+          mkdir -p tts-evidence
+          ./voxform.exe --text tts-evidence/voxform-intelligible.wav 'hello machine voice' 57 100 0 128 150 190
+          ./voxform.exe --phonemes tts-evidence/voxform-whisper.wav 'HH EH1 L OW2 SIL M AH SH IY N' 55 115 225 128 180 100
+          ./voxform.exe --text tts-evidence/voxform-morph.wav 'formant vocal instrument' 62 92 48 235 230 220
+          ./glossolalia.exe --generate tts-evidence/glossolalia-generated.wav 12345 16 128 52 80 180 35 165
+          ./glossolalia.exe --text tts-evidence/glossolalia-melodic-speech.wav 'hello machine voice' 54321 112 55 18 170 20 150
+          ./glossolalia.exe --phonemes tts-evidence/glossolalia-phonetic-morph.wav 'M AE1 SH IY N SIL V OW K AH L' 24680 136 48 160 210 130 220
+          ./voxform.exe --text /tmp/voxform-repeat.wav 'hello machine voice' 57 100 0 128 150 190
+          cmp tts-evidence/voxform-intelligible.wav /tmp/voxform-repeat.wav
+          ./glossolalia.exe --generate /tmp/glossolalia-repeat.wav 12345 16 128 52 80 180 35 165
+          cmp tts-evidence/glossolalia-generated.wav /tmp/glossolalia-repeat.wav
+          python qualification/tts_native.py tts-evidence
+          cp voxform.exe glossolalia.exe voxform-benchmark.txt glossolalia-benchmark.txt tts-common-corpus.txt tts-evidence/
+          cp instruments/voxform/README.md tts-evidence/voxform-readme.md
+          cp instruments/voxform/profile.json tts-evidence/voxform-profile.json
+          cp instruments/glossolalia/README.md tts-evidence/glossolalia-readme.md
+          cp instruments/glossolalia/profile.json tts-evidence/glossolalia-profile.json
+          cp companion/tts/profile.json tts-evidence/companion-profile.json
+          cp instruments/voxform/PROVENANCE.md tts-evidence/provenance.md
+          git rev-parse HEAD > tts-evidence/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tts-native-${{ runner.os }}
+          path: tts-evidence/
+          if-no-files-found: error
