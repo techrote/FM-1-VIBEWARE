@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "disposition": "Draft/HOLD",
+  "qa_run": 46178459751,
+  "qa_ref": "f886d9c669bcbe1ffa71363a67ba33e77c3c345a",
+  "note": "Prospective transition only; QA-owned catalogue still contains predecessor pins. No active launcher pin changes.",
+  "packages": [
+    {"id":"chronomorph","source":"d72ae0401464a7fc6df68ec9c7a28e96996f8998","run":46170769010,"artifact":15273508419,"sha256":"d1a70f9da67b26d849039b39c1978bc6892678456c25d11109266d535aa0dbe9","entry":"live.py","library":"chronomorph-live.dll","qa_artifact":15276851422},
+    {"id":"ecophon","source":"ecf166211f4d65b3ff4d198dde8638f65fc867a2","run":46169353302,"artifact":15273182013,"sha256":"03b6a6753449bdf3401b0d6a66d906fb5122a925ef3c6deb432454de5a100440","entry":"live.py","library":"ecof.dll","ecophon_live_arc":true,"qa_artifact":15276806882},
+    {"id":"xenoresonator","source":"b2c9ef01e0abcadcd773b6a29a391abe2f13b74d","run":46175271418,"artifact":15274799027,"sha256":"2ea3f6c94bb2dc1feab633782e7e91e510b43e1687fc9ad9d66bd4e7f20ccc2f","entry":"live.py","library":"live.dll","qa_artifact":15276358701},
+    {"id":"grimoire","source":"95663974c6091bd96eb000b09449c6904d3c022e","run":46175471204,"artifact":15275232888,"sha256":"493aedbb91d8af1793ecb797357fece07c4516f353eea2c4f16dd3e3d49bc071","entry":"host.py","library":"orbit.dll","qa_artifact":15276672568}
+  ]
+}
