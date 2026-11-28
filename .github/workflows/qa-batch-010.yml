@@ -75,7 +75,8 @@ jobs:
               for cc in ('gcc','clang'):
                   n='chronomorph-panel-events-'+cc+'.txt'
                   actual=(root/n).read_bytes()
-                  assert b'2ed3c7b1' in actual and b'20338' in actual.replace(b',',b'')
+                  # Frozen af4f208a adds three ordered pattern/HOME oracle blocks; batch 010 originally failed at the stale predecessor receipt.
+                  assert actual.strip()==b'Chronomorph event boundary PASS: 20341 exact PCM/state blocks (7794 sounding/12547 silent), trace 9ec84915, panel queue 164 bytes'
                   assert actual==z.read(n)
                   n='chronomorph-edit-ingress-'+cc+'.txt'
                   actual=(root/n).read_bytes()
