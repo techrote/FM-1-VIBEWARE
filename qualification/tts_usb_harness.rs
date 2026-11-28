@@ -135,13 +135,19 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
     assert!(m.soc.usb.product().is_some(),"actual USB enumeration failed");
 
-    // Panic and restart are queued back-to-back before target execution resumes.
-    // The panic retires only pre-panic speech; the later Note-On must survive.
-    let immediate_restart=capture_after(&mut m,450,|m|{
-        m.soc.usb.midi_send(&[0xb0,120,0]);
-        m.soc.usb.midi_send(&[0x90,60,100]);
-    });
-    assert!(audible(&immediate_restart)>256,"back-to-back MIDI panic/restart was lost at the audio boundary");
+    // Fill the FIFO, then queue Panic and restart before target execution resumes.
+    // Panic must make the pre-panic slots reusable immediately; the later Note-On
+    // must survive even though the audio callback has not yet advanced event_read.
+    let begin=m.soc.periph.audio.len();
+    let pressure_names=["N1","N2","N3","N4","N5","N6","N7","N8","N9","N10","N11","N12"];
+    for name in pressure_names {let id=key_id(name).expect("note key");m.soc.periph.apply(&Action::Key{id,down:true});}
+    m.soc.usb.midi_send(&[0xb0,120,0]);
+    m.soc.usb.midi_send(&[0x90,60,100]);
+    let until=m.soc.periph.ms()+35;run_to(&mut m,until);
+    for name in pressure_names {let id=key_id(name).expect("note key");m.soc.periph.apply(&Action::Key{id,down:false});}
+    let until=m.soc.periph.ms()+415;run_to(&mut m,until);
+    let immediate_restart=m.soc.periph.audio[begin..].to_vec();
+    assert!(audible(&immediate_restart)>256,"full-queue same-boundary MIDI panic/restart was lost");
     panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
 
     let wrong=request(&mut m,1,SESSION,0,&[if gloss{4}else{5}],9);assert_eq!(wrong[14],4);
