@@ -1,0 +1,10 @@
+{
+  "instrument": "glossolalia",
+  "profileVersion": 1,
+  "sampleRate": 24000,
+  "modes": ["text","phonemes","generated"],
+  "grammar": "bounded seeded onset-vowel[-coda] syllables",
+  "quantisation": "16th-note base grid at 40..240 BPM",
+  "limits": {"syllables":32,"segments":192},
+  "semanticClaim": "none; generated pseudo-language is musical material"
+}
