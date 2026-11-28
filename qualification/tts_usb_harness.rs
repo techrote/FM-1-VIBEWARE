@@ -67,13 +67,9 @@ fn panel_press(m:&mut Machine,name:&str){
     m.soc.periph.apply(&Action::Key{id,down:true});let until=m.soc.periph.ms()+80;run_to(m,until);
     m.soc.periph.apply(&Action::Key{id,down:false});let until=m.soc.periph.ms()+80;run_to(m,until);
 }
-fn pressure(m:&mut Machine,gloss:bool){
+fn pressure(m:&mut Machine){
     run_to(m,1100);
-    let names=if gloss{
-        ["N1","N2","N3","N4","N5","N6","N7","N8","N9","N10","N11","N12"]
-    }else{
-        ["N1","N2","N3","N4","N5","N6","N7","N8","N9","N10","N11","N12"]
-    };
+    let names=["N1","N2","N3","N4","N5","N6","N7","N8","N9","N10","N11","N12"];
     for name in names {let id=key_id(name).expect("note key");m.soc.periph.apply(&Action::Key{id,down:true});}
     let until=m.soc.periph.ms()+35;run_to(m,until);
     for name in names {let id=key_id(name).expect("note key");m.soc.periph.apply(&Action::Key{id,down:false});}
@@ -113,7 +109,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     for (lo,hi) in STACKS {for addr in (lo..hi).step_by(4){m.soc.write32(addr,STACK_CANARY);}}
 
     // Force more simultaneous input edges than the four-event target FIFO can admit.
-    pressure(&mut m,gloss);
+    pressure(&mut m);
     panel_press(&mut m,"HOME");
     let until=m.soc.periph.ms()+150;run_to(&mut m,until);
     let a=&m.soc.periph.audio;assert!(a[a.len()-4410..].iter().all(|v|*v==0),"standalone panic tail");
@@ -188,7 +184,9 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     let recovered=capture_after(&mut m,450,|m|panel_press(m,"PLAY"));
     assert!(audible(&recovered)>256,"standalone control did not recover after companion lease loss");
     let identity=request(&mut m,1,43,0,&[instrument_id],2);assert_eq!(identity[14],instrument_id);
-    let state=request(&mut m,3,43,1,&[],4);assert!(state[14]==if gloss{255}else{31});
+    let state=request(&mut m,3,43,1,&[],4);
+    let mask=state[14] as u16|((state[15] as u16)<<7);
+    assert_eq!(mask,if gloss{255}else{31});
 
     fs::create_dir_all(out).unwrap();
     wav(&out.join(format!("{instrument}-standalone.wav")),&standalone);
