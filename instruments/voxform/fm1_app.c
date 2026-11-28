@@ -26,7 +26,7 @@ static VoxCommand commands[2]={
 };
 static volatile uint32_t command_slot,applied_version;
 static VoxEvent events[VOX_EVENT_CAP];
-static volatile uint32_t event_read,event_write,event_overflow,event_floor;
+static volatile uint32_t event_read,event_write,event_overflow;
 static uint32_t seen_panic_serial;
 static CydState observations[2];
 static volatile uint32_t observation_slot,observation_generation,telemetry_consumed;
@@ -70,8 +70,8 @@ static int queue_bank(unsigned preset){
     return queue_plan(&plan);
 }
 static void wake(void){desired.panic=0;desired.version++;publish();}
-static void panic_now(void){event_floor=event_write;RING_PUBLISH();desired.panic=1;desired.panic_serial++;desired.version++;publish();}
-static void retire_prepanic(void){uint32_t floor=event_floor,r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
+static void panic_now(void){desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
+static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
 static int apply(void *ctx,uint8_t op,const uint8_t *p){
     (void)ctx;
@@ -134,9 +134,9 @@ static void app_audio(int32_t *out,uint32_t n){
     if(!vox.sample_rate){vf_init(&vox,VF_RATE,0x13579bdu);vw_rate_clear(&rate_state);}
     (void)vf_set_controls(&vox,c.midi,c.rate,c.whisper,c.morph,c.tilt,c.articulation);
     if(c.panic){
-        vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic();
+        vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);
     } else {
-        if(seen_panic_serial!=c.panic_serial){vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic();}
+        if(seen_panic_serial!=c.panic_serial){vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);}
         if(event_read!=event_write){
         RING_PUBLISH();VoxEvent e=events[event_read%VOX_EVENT_CAP];event_read++;
         vf_cancel(&vox);vw_rate_clear(&rate_state);
