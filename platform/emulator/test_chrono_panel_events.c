@@ -87,8 +87,31 @@ static void natural(void) {
     }
     assert(!r.core.playing&&!r.retiring&&!r.rate.valid&&r.owner==CM_OWNER_NONE);
 }
+static void pattern_boundary(void) {
+    CmPanelQueue p={0};CmIngress q={0};CmRuntime r={0},o={0};
+    assert(cm_runtime_reset(&r,0,42)==3&&cm_runtime_reset(&o,0,42)==3);
+    assert(cm_runtime_transport(&r,CM_ORIGIN_PANEL,CM_TRANSPORT_START)==1);
+    assert(cm_runtime_transport(&o,CM_ORIGIN_PANEL,CM_TRANSPORT_START)==1);
+    uint32_t g=cm_ingress_open(&q,CM_PERFORMANCE_VERSION);assert(g);
+    compare(&p,&q,&r,&o,37);
+    CmIngressEvent edit={.kind=CM_INGRESS_PATTERN,.index=0,.length=5,.mask=0x15,.request=1};
+    assert(cm_ingress_submit(&q,g,&edit));
+    CmPanelEvent toggle={.pattern_lane=0,.pattern_toggle=0x8003};
+    assert(cm_panel_event_submit(&p,&q,&toggle));
+    assert(cm_pattern(&o.core,0,5,0x16));cm_sample_score_cancel(&o.score);
+    compare(&p,&q,&r,&o,257);
+    assert(r.owner==CM_OWNER_PANEL&&r.core.lane[0].mask==0x16);
+    CmIngressEditReceipt receipt;
+    assert(cm_ingress_take_edit(&q,g,&receipt)&&receipt.mask==0x15&&receipt.length==5);
+    toggle.pattern_lane=CM_LANES;assert(!cm_panel_event_submit(&p,&q,&toggle));
+    toggle.pattern_lane=0;assert(cm_panel_event_submit(&p,&q,&toggle));
+    submit(&p,&q,CM_PANEL_HOME,0,0,0,0);
+    assert(cm_runtime_transport(&o,CM_ORIGIN_PANEL,CM_TRANSPORT_PANIC)==3);
+    compare(&p,&q,&r,&o,257);
+    assert(r.core.lane[0].mask==0x16&&!r.rate.valid&&!r.core.playing);
+}
 int main(void) {
     for(unsigned p=0;p<3;p++)for(unsigned s=1;s<=3;s++)for(unsigned ph=0;ph<147;ph++)run(p,s,ph);
-    natural();assert(sounding&&silent);
+    natural();pattern_boundary();assert(sounding&&silent);
     printf("Chronomorph event boundary PASS: %u exact PCM/state blocks (%u sounding/%u silent), trace %08x, panel queue %zu bytes\n",blocks,sounding,silent,trace,sizeof(CmPanelQueue));
 }
