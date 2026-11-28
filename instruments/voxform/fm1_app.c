@@ -13,16 +13,16 @@
 enum { VOX_EVENT_CAP=4, EV_PHONEME=1, EV_PLAN=2 };
 typedef struct {
     uint32_t version,panic_serial,panic_cutoff;
-    uint8_t phoneme,midi,rate,morph,whisper,tilt,articulation,preset,panic;
+    uint8_t phoneme,midi,rate,morph,whisper,tilt,articulation,preset,panic,repeat;
 } VoxCommand;
 typedef struct { uint8_t type,phoneme,stress; vf_plan plan; } VoxEvent;
 
 static vf_synth vox;
 static VwRate rate_state;
-static VoxCommand desired={0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1};
+static VoxCommand desired={0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1,0};
 static VoxCommand commands[2]={
-    {0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1},
-    {0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1}
+    {0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1,0},
+    {0,0,0,VF_PH_AA,57,100,128,0,170,190,0,1,0}
 };
 static volatile uint32_t command_slot,applied_version;
 static VoxEvent events[VOX_EVENT_CAP];
@@ -31,6 +31,7 @@ static uint32_t seen_panic_serial;
 static CydState observations[2];
 static volatile uint32_t observation_slot,observation_generation,telemetry_consumed;
 static uint32_t telemetry_ack;
+static uint8_t active_phrase_event;
 static CydEndpoint endpoint;
 static uint8_t queued_reply[CYD_ENDPOINT_MAX_FRAME];
 static size_t queued_size;
@@ -134,15 +135,16 @@ static void app_audio(int32_t *out,uint32_t n){
     if(telemetry_ack!=telemetry_consumed){telemetry_ack=telemetry_consumed;}
     if(!vox.sample_rate){vf_init(&vox,VF_RATE,0x13579bdu);vw_rate_clear(&rate_state);}
     (void)vf_set_controls(&vox,c.midi,c.rate,c.whisper,c.morph,c.tilt,c.articulation);
+    (void)vf_set_repeat(&vox,active_phrase_event?c.repeat:0u);
     if(c.panic){
-        vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);
+        active_phrase_event=0;vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);
     } else {
         if(seen_panic_serial!=c.panic_serial){vf_cancel(&vox);vw_rate_clear(&rate_state);seen_panic_serial=c.panic_serial;retire_prepanic(c.panic_cutoff);}
         if(event_read!=event_write){
         RING_PUBLISH();VoxEvent e=events[event_read%VOX_EVENT_CAP];event_read++;
         vf_cancel(&vox);vw_rate_clear(&rate_state);
-        if(e.type==EV_PLAN)(void)vf_start(&vox,&e.plan);
-        else if(e.type==EV_PHONEME)(void)vf_trigger_phoneme(&vox,(vf_phoneme)e.phoneme,e.stress);
+        if(e.type==EV_PLAN){active_phrase_event=1;(void)vf_set_repeat(&vox,c.repeat);(void)vf_start(&vox,&e.plan);}
+        else if(e.type==EV_PHONEME){active_phrase_event=0;(void)vf_set_repeat(&vox,0);(void)vf_trigger_phoneme(&vox,(vf_phoneme)e.phoneme,e.stress);}
         }
     }
     if(!c.panic)for(uint32_t i=0;i<n;i++){
@@ -192,11 +194,12 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.whisper+d*2;desired.whisper=(uint8_t)(x<0?0:x>255?255:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.rate+d;desired.rate=(uint8_t)(x<50?50:x>200?200:x);desired.version++;publish();}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%4u);desired.version++;publish();}
+        if(buttons&(1u<<BTN_SCL)){desired.repeat^=1u;desired.version++;publish();}
         if(buttons&(1u<<BTN_PLAY)){wake();(void)queue_bank(desired.preset);}
         if(buttons&(1u<<BTN_HOME))panic_now();
-        uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((event_overflow&127u)<<8);
+        uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((uint32_t)desired.repeat<<5)|((event_overflow&127u)<<8);
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"VOXFORM",C_WHITE,1);draw_text_box(0,58,240,&FONT_S,phrase_bank[desired.preset],C_WHITE,1);
             draw_text_box(0,100,240,&FONT_S,desired.panic?"MUTED":"VOICE ACTIVE",C_WHITE,1);draw_text_box(0,144,240,&FONT_S,"KEY/MIDI PHONEMES - PLAY BANK",C_WHITE,1);
-            draw_text_box(0,178,240,&FONT_S,"K1 MORPH K2 WHISPER K3 RATE",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":"CY1 TEXT/PHONETIC READY",C_WHITE,1);shown=display;}
+            draw_text_box(0,178,240,&FONT_S,"K1 MORPH K2 WHISPER K3 RATE",C_WHITE,1);draw_text_box(0,204,240,&FONT_S,event_overflow?"QUEUE FULL SEEN":desired.repeat?"SCL REPEAT ON / CY1 READY":"SCL REPEAT OFF / CY1 READY",C_WHITE,1);shown=display;}
     }
 }
