@@ -170,6 +170,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     panic_restart(&mut m,&mut seq,SESSION,"The word becomes music.");
     panic_silence(&mut m,&mut seq,SESSION);
 
+    let mut evolution:Option<Vec<i16>>=None;
     let (first,second,third)=if gloss{
         // Actual on-target grammar generation with the requested seed/inventory/scale controls.
         seq+=1;let s=request(&mut m,5,SESSION,seq,&[6,37],4);assert_eq!(s[22],37);
@@ -180,6 +181,13 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
             seq+=1;let state=request(m,6,SESSION,seq,&[0],4);assert_eq!(state[24],0);assert_eq!(state[26],1);
         });
         assert!(audible(&generated)>512,"actual target grammar output silent");
+        let evolved=capture_after(&mut m,450,|m|{
+            seq+=1;let state=request(m,5,SESSION,seq,&[6,38],4);
+            assert_eq!(state[22],38);assert_eq!(state[26],1);
+        });
+        assert!(audible(&evolved)>512,"live seed evolution produced no target speech");
+        assert_ne!(audible_prefix(&generated),audible_prefix(&evolved),"seed evolution did not change generated target PCM");
+        evolution=Some(evolved);
         panic_silence(&mut m,&mut seq,SESSION);
         let text=capture_after(&mut m,550,|m|{
             let state=text_submit(m,&mut seq,SESSION,0,"The machine has found its voice.");
@@ -239,6 +247,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     fs::create_dir_all(out).unwrap();
     wav(&out.join(format!("{instrument}-standalone.wav")),&standalone);
     if let Some(ref looped)=repeated {wav(&out.join("voxform-repeat-loop.wav"),looped);}
+    if let Some(ref evolved)=evolution {wav(&out.join("glossolalia-live-evolution.wav"),evolved);}
     wav(&out.join(format!("{instrument}-midi-panic-restart.wav")),&immediate_restart);
     wav(&out.join(format!("{instrument}-mode-a.wav")),&first);
     wav(&out.join(format!("{instrument}-mode-b.wav")),&second);
