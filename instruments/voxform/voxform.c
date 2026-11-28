@@ -298,7 +298,8 @@ int vf_plan_text(vf_plan *plan, const char *text) {
             if (plan->truncated) return 1;
         }
         if (!text[i]) break;
-        if (vf_isspace(uc) || vf_find(".,!?;:", text[i])) {
+        if (vf_isspace(uc)) continue;
+        if (vf_find(".,!?;:", text[i])) {
             if (saw_word && plan->count && plan->segments[plan->count - 1u].phoneme != VF_PH_SIL) {
                 unsigned pause = vf_find(".!?", text[i]) ? 130u : 65u;
                 if (!vf_plan_append(plan, VF_PH_SIL, pause, 0, 0)) return 1;
