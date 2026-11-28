@@ -1,4 +1,4 @@
-# TTS-INSTRUMENTS-002 exact-head qualification freeze: lifecycle-hardened candidate.
+# TTS-INSTRUMENTS-002 exact-head qualification freeze: session-isolated candidate.
 name: TTS instruments native qualification
 on:
   push:
