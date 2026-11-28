@@ -28,7 +28,9 @@ static inline cm_knob_result cm_score_edit_apply(cm_sample_score *score,
     cm_score_edit_readback v={0};
     cm_knob_result result;
     if(e->kind==CM_SCORE_EDIT_KNOB) {
-        cm_knob_readback k;
+        /* Successful edits always populate this via cm_knob_read: the
+         * core accepts only in-range values. Initialize for strict GCC. */
+        cm_knob_readback k={0};
         result=cm_score_knob_edit(score,core,(cm_knob)e->index,e->value,&k);
         if(result==CM_KNOB_REJECT)return result;
         v.applied=k.applied;v.canonical=k.canonical;
