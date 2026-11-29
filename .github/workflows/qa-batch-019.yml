@@ -1,0 +1,409 @@
+name: QA independent batch 019 frozen memory and cumulative delivery
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-019.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: xeno-memory
+            ref: ce3849e4e4fcb66e0eaed41ac990816e0786a635
+            artifact: 15303975592
+            digest: 323f0e38571dad8f7ef13a45e23e3222e22f7ee4788511cc8568f5f0a80317d6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: frozen
+          persist-credentials: false
+      - name: Independently build and run actual pinned target
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          bash frozen/platform/emulator/ci.sh
+      - name: Compare independent PCM and executable identities against immutable author evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.ref }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+          CANDIDATE: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > author.zip
+          echo "$DIGEST  author.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, wave, zipfile
+          root=pathlib.Path('frozen/platform-results')
+          e=os.environ
+          def pcm(raw):
+              with wave.open(io.BytesIO(raw)) as w:
+                  assert (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getcomptype())==(44100,2,2,'NONE')
+                  n=w.getnframes(); frames=w.readframes(n)
+                  assert n>=132300 and len(frames)==n*4 and any(frames)
+                  assert not any(frames[-22050*4:])
+                  return n,hashlib.sha256(raw).hexdigest(),hashlib.sha256(frames).hexdigest()
+          with zipfile.ZipFile('author.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              names=set(z.namelist())
+              pins=dict(line.split('=',1) for line in z.read('pins.txt').decode().splitlines())
+              assert pins['platform']==e['REF'] and pins['emu']=='736aded65c8e2e9d652cf595fca248734483a877'
+              assert pins['mhac']=='cc132a43b27c1d9f23bf50bca224567af49e208e'
+              assert pins==dict(line.split('=',1) for line in (root/'pins.txt').read_text().splitlines())
+              wavs={n for n in names if n.endswith('.wav')}
+              assert wavs=={str(p.relative_to(root)) for p in root.rglob('*.wav')}
+              required={'chrono-low.wav','chrono-pattern.wav','eco-low.wav','orbit-n3.wav','orbit-n9.wav','chrono-score-natural.wav','xeno-memory-empty.wav','xeno-memory-empty-repeat.wav','xeno-memory-recall.wav','xeno-memory-recall-repeat.wav'}
+              if e['CANDIDATE']=='xeno-memory':
+                  required.update({'xeno-idle-base.wav','xeno-idle-journey.wav','xeno-idle-journey-repeat.wav'})
+              assert required<=wavs
+              audio={}
+              for n in sorted(wavs):
+                  raw=z.read(n)
+                  assert raw==(root/n).read_bytes(),n
+                  audio[n]=pcm(raw)
+              for n in wavs:
+                  if n.endswith('-repeat.wav'):
+                      assert audio[n]==audio[n.replace('-repeat.wav','.wav')],n
+              xips={}
+              for n in sorted(names):
+                  if n.endswith('-xip.json'):
+                      a=json.loads(z.read(n)); b=json.loads((root/n).read_bytes())
+                      if n=='reference-xip.json':
+                          # MHAC's legacy reference converter records temporary absolute paths.
+                          # Compare every substantive field, not runner-local filenames.
+                          assert {k:v for k,v in a.items() if k not in ('elf','out')}=={k:v for k,v in b.items() if k not in ('elf','out')},n
+                          assert a['sha256']=='60fa8c6d003c15ea9bbeeb4adc2800b3a896dbc597a1b748d0f2cd747832323e'
+                      else:
+                          assert a==b and a['purpose']=='emulator-only',n
+                          xips[n]=a
+              assert {'chronomorph-xip.json','ecophon-xip.json','grimoire-xip.json'}<=set(xips)
+              for n in names:
+                  if n.endswith('.map') or n.endswith('-size.txt'):
+                      assert z.read(n).strip() and (root/n).read_bytes().strip(),n
+              if e['CANDIDATE']=='xeno-memory':
+                  assert audio['xeno-idle-base.wav']!=audio['xeno-idle-journey.wav']
+                  for cc in ('gcc','clang'):
+                      candidates=[n for n in names if 'xeno' in n and cc in n and n.endswith('.txt')]
+                      assert candidates
+                      n='xeno-idle-'+cc+'.txt'
+                      assert n in candidates and (root/n).read_bytes()==z.read(n)
+                      assert b'1132272 comparisons, 0 different, trace cd6f790f' in (root/n).read_bytes()
+                  assert 'xenoresonator-xip.json' in xips
+                  assert audio['xeno-memory-empty.wav'] != audio['xeno-memory-recall.wav']
+                  for cc in ('gcc','clang'):
+                      for kind, count in (('memory','341000'),('producer','282000')):
+                          candidates=[n for n in names if 'xeno' in n and cc in n and n.endswith('.txt') and count.encode() in z.read(n)]
+                          assert candidates, (cc,kind,count)
+                          for n in candidates:
+                              assert (root/n).read_bytes()==z.read(n),n
+              receipt=dict(candidate=e['CANDIDATE'],source=e['REF'],author_artifact=int(e['ARTIFACT']),author_digest=e['DIGEST'],pins=pins,audio=audio,xips=xips)
+              (root/'qa019-linux.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+              print('PASS exact author/independent WAV and XIP identities:',len(audio),len(xips))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa019-linux-${{ matrix.candidate }}
+          path: frozen/platform-results/
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: xeno-memory
+            ref: ce3849e4e4fcb66e0eaed41ac990816e0786a635
+            artifact: 15305502557
+            digest: 14aa6864c04740e9e47a8e4c38c4034f954299b23a7a45c945acc92eddf4df2e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa019-linux-${{ matrix.candidate }}
+          path: QA Linux evidence
+      - name: Independently rebuild and execute native Windows virtual target
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:REF) { throw 'Wrong frozen source' }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py "QA Linux evidence" "QA Windows results"
+          exit $LASTEXITCODE
+      - name: Compare author and independent actual Windows replay receipts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.ref }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > author.zip
+          echo "$DIGEST  author.zip" | sha256sum -c -
+          python - <<'PY'
+          import hashlib,json,os,pathlib,zipfile
+          root=pathlib.Path('QA Windows results')
+          linux=pathlib.Path('QA Linux evidence')
+          e=os.environ
+          independent=json.loads((linux/'qa019-linux.json').read_bytes())
+          assert independent['source']==e['REF']
+          with zipfile.ZipFile('author.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              names=set(z.namelist())
+              expected={n for n in names if n.endswith('.wav') and not n.endswith('-live.wav')}
+              actual={str(p.relative_to(root)).replace('\\','/') for p in root.rglob('*.wav') if not p.name.endswith('-live.wav')}
+              assert actual==expected and len(actual)>=20
+              hashes={}
+              for n in sorted(expected):
+                  raw=(root/n).read_bytes()
+                  assert raw==z.read(n)==(linux/n).read_bytes(),n
+                  hashes[n]=hashlib.sha256(raw).hexdigest()
+              xips={}
+              for n in sorted(names):
+                  if n.endswith('-xip.json'):
+                      a=json.loads(z.read(n)); b=json.loads((root/n).read_bytes())
+                      assert a==b==json.loads((linux/n).read_bytes()) and a['purpose']=='emulator-only',n
+                      xips[n]=a
+              assert len(xips)==4
+              receipt=dict(source=e['REF'],author_artifact=int(e['ARTIFACT']),author_digest=e['DIGEST'],matched_wavs=hashes,xips=xips)
+              (root/'qa019-windows.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+              print('PASS exact author/Linux/Windows replay WAVs and XIPs:',len(hashes),len(xips))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa019-windows-${{ matrix.candidate }}
+          path: QA Windows results/
+  windows-collection:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a7aeb640a94fe381ad15c73d6990e855e336296
+          path: frozen-integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f04306e7553e8b1e549e0dd840c4eaeca4eabf0
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify author source-only delivery and independently download original archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-integration rev-parse HEAD)" = 7a7aeb640a94fe381ad15c73d6990e855e336296
+          test "$(git -C frozen-qa rev-parse HEAD)" = 3f04306e7553e8b1e549e0dd840c4eaeca4eabf0
+          mkdir -p 'QA originals' 'QA selector' receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15306139583/zip" > author.zip
+          echo 'b2432283471e50cd4c713f79ab74b3cbb8970815bdf029a1c9317d2d246c5946  author.zip' | sha256sum -c -
+          for f in selector.py native-packages.json SELECTOR.md; do
+            git -C frozen-qa show HEAD:catalogue/$f > "QA selector/$f"
+            git -C frozen-integration show HEAD:catalogue/$f | cmp - "QA selector/$f"
+          done
+          git -C frozen-integration show HEAD:integration/collection.py > collection.py
+          git -C frozen-integration show HEAD:integration/README.md > integration-readme.md
+          for f in audition.py Audition.cmd test_audition.py; do
+            git -C frozen-integration show HEAD:integration/$f > "$f"
+          done
+          python - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('author.zip') as z:
+              expected={'collection.py':'collection.py','README.md':'integration-readme.md',
+                        **{n:n for n in ('audition.py','Audition.cmd','test_audition.py')},
+                        **{'qa-selector/'+n:'QA selector/'+n for n in ('selector.py','native-packages.json','SELECTOR.md')}}
+              assert len(z.namelist())==10 and z.testzip() is None
+              assert set(z.namelist())==set(expected)|{'collection.json','integration-revision.txt'}
+              for a,b in expected.items():
+                  if a.startswith('qa-selector/'):
+                      assert z.read(a)==pathlib.Path(b).read_bytes(),a
+                  else:
+                      # Author stages integration scripts from a Windows checkout.
+                      assert z.read(a).replace(b'\r\n',b'\n')==pathlib.Path(b).read_bytes().replace(b'\r\n',b'\n'),a
+              assert z.read('integration-revision.txt').strip()==b'7a7aeb640a94fe381ad15c73d6990e855e336296'
+              pathlib.Path('author-collection.json').write_bytes(z.read('collection.json'))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15292924985/zip" > 'QA originals/chronomorph.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15294863658/zip" > 'QA originals/ecophon.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15284191639/zip" > 'QA originals/xenoresonator.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15295168809/zip" > 'QA originals/grimoire.zip'
+      - name: Actual independent fetch, manual assembly and extracted native probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python collection.py prepare 'QA originals' --out 'QA owner audition'
+          python collection.py fetch 'QA repeat audition' --selector 'QA selector'
+          for name in chronomorph ecophon xenoresonator grimoire; do
+            cmp "QA originals/$name.zip" "QA repeat audition/$name.zip"
+          done
+          cmp 'QA owner audition/collection.json' 'QA repeat audition/collection.json'
+          cmp author-collection.json 'QA owner audition/collection.json'
+          python collection.py probe 'QA repeat audition' --selector 'QA selector' | tee receipts/probe.txt
+          cp 'QA owner audition/collection.json' receipts/
+          # Exercise the actual distributed menu, not merely its mock routing tests.
+          mkdir -p qa-selector
+          cp 'QA selector/'* qa-selector/
+          python - <<'PY' | tee receipts/menu.txt
+          import subprocess, sys, pathlib
+          root=pathlib.Path('QA repeat audition').resolve()
+          for i,name in enumerate(('chronomorph','ecophon','xenoresonator','grimoire'),1):
+              p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input=f'{i}\n',text=True,capture_output=True,timeout=60)
+              print(p.stdout,p.stderr,sep='\n')
+              assert p.returncode==0 and p.stdout.count('actual local native server ready:')==1 and any(name in line.lower() and 'actual local native server ready:' in line for line in p.stdout.splitlines())
+          # Cancel must not launch any process, and a corrupted original must fail closed.
+          p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input='q\n',text=True,capture_output=True,timeout=10)
+          assert p.returncode==0 and 'actual local native server ready:' not in p.stdout
+          f=root/'chronomorph.zip'; f.write_bytes(f.read_bytes()+b'bad')
+          p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input='1\n',text=True,capture_output=True,timeout=10)
+          assert p.returncode!=0 and 'SHA-256 mismatch' in p.stderr and 'actual local native server ready:' not in p.stdout
+          print('PASS four real menu routes, cancel, corrupt archive refusal')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-batch-019-windows-collection
+          path: receipts/
+  companion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - instrument: xeno
+            artifact: 15306778577
+            digest: 6f8f81c53e16ad9589b86087a5436ff087db36b4e6b383d841c5c85520c45cb4
+            engine: fa27a317bb116f2afb62a710876f96314756f814
+          - instrument: grimoire
+            artifact: 15306299388
+            digest: 697427e32847aad04d8ec30761e915da5ae1a71986d1d01e5f7d265fa44474bb
+            engine: a08c66afd7471f0c320d415cde730a0abf422c36
+    env:
+      REF: 7a7aeb640a94fe381ad15c73d6990e855e336296
+      VIBEWARE_USB_INSTRUMENT: ${{ matrix.instrument }}
+      CYDAUX_REF: 6216f961865c1645e4107e309459ffac4317f67f
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          path: frozen
+          persist-credentials: false
+      - name: Clean actual dual endpoint rebuild and execution
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          bash frozen/platform/companion/ci.sh
+      - name: Independent exact artifact, PCM, lifecycle and bridge oracle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > author.zip
+          echo "$DIGEST  author.zip" | sha256sum -c -
+          export TREE="$(git -C frozen rev-parse 'HEAD^{tree}')"
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, wave, zipfile
+          e=os.environ
+          root=pathlib.Path('frozen/companion-results')
+          inst=e['VIBEWARE_USB_INSTRUMENT']
+          def sha(raw): return hashlib.sha256(raw).hexdigest()
+          def inspect(read,names):
+              pins=dict(line.split('=',1) for line in read('pins.txt').decode().splitlines())
+              assert pins==dict(integration=e['REF'],integration_tree=e['TREE'],cydaux=e['CYDAUX_REF'],
+                                **{inst:e['ENGINE']},dinghy='92f17b28f2d05f2f78fd1b160b58475d518902c8',
+                                emulator='736aded65c8e2e9d652cf595fca248734483a877',
+                                toolchain_archive='cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990')
+              manifest=json.loads(read('sha256.json'))
+              assert names==set(manifest)|{'sha256.json'}
+              assert all(sha(read(n))==h for n,h in manifest.items())
+              xip=json.loads(read('xip.json'))
+              assert xip['purpose']=='emulator-only' and xip['bytes']>0 and read(inst+'.map').strip()
+              results={}
+              required={'USB discovery','actual readback','parameter and preset','PCM repeat','actual interval peaks',
+                        'stale session','invalid range','panic tail','lease expiry','new session recovery',
+                        'modeled callback deadline','emulated stack reserve'}
+              if inst=='grimoire':
+                  required.update({'XY contrast','profile mismatch','standalone panel PLAY/HOME',
+                                   'panel ownership across stale release and expiry','actual autonomous XY over USB',
+                                   'remote axis takeover and panel resume'})
+              else: required.add('coupling contrast')
+              for mode in ('instruction','strict'):
+                  info=json.loads(read(mode+'/qualification.json'))
+                  assert info['mode']==mode and info['status']=='PASS' and info['usb_audio_underruns']==0
+                  assert info['source']=='actual pi32v2 firmware in fm1-emu USB model'
+                  assert required<=set(info['checks'])
+                  metrics=dict(line.split('=',1) for line in read(mode+'/target-metrics.txt').decode().splitlines())
+                  assert int(metrics['target_reply_deferrals'])==0 and int(metrics['target_audio_blocks'])>0
+                  assert int(metrics['target_audio_max_ticks'])>0
+                  waves={}
+                  for n in sorted(names):
+                      if not (n.startswith(mode+'/') and n.endswith('.wav')): continue
+                      raw=read(n)
+                      with wave.open(io.BytesIO(raw)) as w:
+                          assert (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getcomptype())==(44100,2,2,'NONE')
+                          frames=w.getnframes(); pcm=w.readframes(frames)
+                          assert frames>0 and len(pcm)==frames*4
+                          waves[n]=(frames,sha(raw),sha(pcm),any(pcm))
+                  assert len(waves)>=3 and any(x[3] for x in waves.values())
+                  results[mode]=dict(waves=waves,checks=sorted(info['checks']),metrics=metrics)
+              bridge=json.loads(read('bridge-usb.json'))
+              assert bridge['status']=='PASS' and bridge['instrument']==inst and bridge['physical']=='NOT RUN'
+              assert 'actual emulated USB' in bridge['route']
+              w=bridge['witnesses']
+              for k in ('strike','malformed_recovery_strike','discovery_retry_strike','pressure_recovery_strike'):
+                  assert w[k]['samples']>0 and w[k]['nonzero']>0,k
+              for k in ('panic','socket_drop','pre_discovery_stale_forward','stale_session','version_profile_refusal',
+                        'bridge_timeout','malformed_frame','malformed_stale_replay','pressure_panic','pressure_stale_note',
+                        'pressure_recovery_panic','malformed_recovery_panic','discovery_retry_panic'):
+                  assert w[k]['samples']>0 and w[k]['nonzero']==0,k
+              q=w['pressure_queue']
+              assert 0<q['peak_bytes']<=q['limit_bytes']==16384
+              assert q['overflow_frames']>0 and q['retired_queue_bytes']==0
+              assert w['malformed_cy1_bridge_refusals']==3
+              assert set(w['bridge_refusals'])=={'protocol','token','preauth MIDI','unknown profile','out-of-range MIDI'}
+              return dict(pins=pins,xip=xip,modes=results,bridge=bridge,manifest_entries=len(manifest))
+          with zipfile.ZipFile('author.zip') as z:
+              names=z.namelist()
+              assert z.testzip() is None and len(names)==len(set(names))
+              a=inspect(z.read,set(names))
+          b=inspect(lambda n:(root/n).read_bytes(),{p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()})
+          assert a==b,'author/rebuilt PCM, target metrics, executable or bridge witnesses differ'
+          pathlib.Path('qa-companion-receipt.json').write_text(json.dumps(b,sort_keys=True,indent=2)+'\n')
+          print('PASS independent exact target PCM, lifecycle and actual bridge:',inst)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa019-companion-${{ matrix.instrument }}
+          path: |
+            frozen/companion-results/
+            qa-companion-receipt.json
