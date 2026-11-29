@@ -1,6 +1,9 @@
 """Actual local HTTP/native memory control versus explicit-control oracle."""
 import base64
 import json
+import http.client
+import select
+import socket
 import sys
 import threading
 import urllib.error
@@ -101,6 +104,56 @@ with make_server(sys.argv[1], 0) as server:
                 memory(h,'recall',1)
                 assert memory(h,'step')['controls']==list(mix(A,B,1))
         assert comparisons==294 and sounding>0
+        # On Windows a server closing with unread request bytes can reset the
+        # connection before the client receives its 403. Exercise split TCP
+        # delivery against the real native fixture, not a mocked handler.
+        def raw(path, headers, body=b'', split=False, eof=False):
+            port = server.server_address[1]
+            with socket.create_connection(('127.0.0.1', port), timeout=5) as sock:
+                request = ('POST '+path+' HTTP/1.0\r\nHost: 127.0.0.1:'+str(port)+
+                           '\r\nContent-Type: application/json\r\n'+headers+'\r\n').encode('ascii')
+                sock.sendall(request)
+                if split:
+                    assert not select.select([sock], [], [], 0.10)[0], 'premature response before framed body'
+                if body:
+                    sock.sendall(body)
+                if eof:
+                    sock.shutdown(socket.SHUT_WR)
+                response = http.client.HTTPResponse(sock)
+                response.begin()
+                with response:
+                    return response.status, json.loads(response.read())
+
+        split_count = 0
+        for preset in range(3):
+            g = reset(preset)
+            step(g, A)
+            memory(g, 'capture', 0)
+            step(g, B)
+            memory(g, 'recall', 0)
+            body = json.dumps(dict(generation=g)).encode()
+            length = 'Content-Length: '+str(len(body))+'\r\n'
+            for path in ('/memory/step', '/panic'):
+                for _ in range(2):
+                    assert raw(path,length,body,split=True)==(403,{'error':'local fixture only'})
+                    split_count += 1
+            # Malformed/ambiguous framing cannot dispatch even with a valid token.
+            token = 'X-Ecophon-Fixture: 1\r\n'
+            for framing in ('Content-Length: 10\r\nContent-Length: 10\r\n',
+                            'Transfer-Encoding: chunked\r\nContent-Length: 10\r\n',
+                            'Content-Length: 513\r\n', 'Content-Length: -1\r\n'):
+                assert raw('/panic',token+framing)[0]==400
+                assert raw('/panic',framing)[0]==403
+            assert raw('/panic',token+length,body[:-1],eof=True)[0]==400
+            assert raw('/panic',length,body[:-1],eof=True)[0]==403
+            got = memory(g, 'step')
+            h = reset(preset)
+            step(h, A)
+            step(h, B)
+            want = step(h, mix(B,A,1))
+            assert comparable(got)==comparable(want), ('framing changed native state',preset)
+        assert split_count==12
+        print(f'PASS HTTP framing: {split_count} split 403s, 30 malformed/truncated refusals, 3 exact native no-advance oracles')
         print(f'PASS HTTP/native memory: {comparisons} exact PCM/state blocks, {sounding} sounding; detached recall, manual/freeze, stale/panic and retained slot')
     finally:
         server.shutdown()

@@ -7,6 +7,7 @@ import struct
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent
 FRAMES = 2400
@@ -126,17 +127,51 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404,{"error":"not found"})
 
+    def read_body(self):
+        # Only drain an unambiguous, bounded frame. read1 plus an absolute
+        # deadline prevents a trickle sender from renewing the timeout.
+        lengths=self.headers.get_all("Content-Length",[])
+        if (self.headers.get_all("Transfer-Encoding") or len(lengths)!=1 or
+                not 1<=len(lengths[0])<=3 or not lengths[0].isascii() or
+                not lengths[0].isdigit()):
+            raise ValueError("invalid framing")
+        n=int(lengths[0])
+        if not 1<=n<=512:
+            raise ValueError("invalid length")
+        deadline=time.monotonic()+3
+        body=bytearray()
+        try:
+            while len(body)<n:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    raise TimeoutError("body deadline")
+                self.connection.settimeout(remaining)
+                chunk=self.rfile.read1(n-len(body))
+                if not chunk:
+                    raise ValueError("truncated body")
+                body.extend(chunk)
+        finally:
+            self.connection.settimeout(3)
+        return body
+
     def do_POST(self):
-        if not self.local() or self.headers.get("X-Ecophon-Fixture")!="1":
+        authorized=self.local() and self.headers.get("X-Ecophon-Fixture")=="1"
+        if not authorized:
+            # Closing with an unread valid body can abort TCP on Windows,
+            # losing the 403. Drain only the bounded frame, never dispatch it.
+            try:
+                self.read_body()
+            except (ValueError,OSError):
+                pass
             self.reply(403,{"error":"local fixture only"})
             return
         try:
-            n=int(self.headers.get("Content-Length","0"))
-            if not 1<=n<=512 or self.headers.get("Content-Type")!="application/json":
+            body=self.read_body()
+            if self.headers.get("Content-Type")!="application/json":
                 raise ValueError("invalid body")
-            d=json.loads(self.rfile.read(n))
+            d=json.loads(body)
             result=self.server.fixture.handle(self.path,d)
-        except (ValueError,TypeError,UnicodeError):
+        except (ValueError,TypeError,UnicodeError,OSError):
             self.reply(400,{"error":"invalid request"})
         except RuntimeError as e:
             self.reply(409,{"error":str(e)})
