@@ -37,7 +37,7 @@ PRESET = '600-700:N3,900-1000:PLAY,1700-1900:SCL,3600-3700:HOME'
 CASES = {
     'grimoire': [('orbit-n3', BASE), ('orbit-n3-repeat', BASE), ('orbit-n9', BASE.replace('N3', 'N9')), ('orbit-n3-uc25', BASE), *gesture.CASES],
     'ecophon': [('eco-low', BASE), ('eco-low-repeat', BASE), ('eco-high', BASE.replace('N3', 'N24')), ('eco-scarcity', PRESET), ('eco-scarcity-repeat', PRESET)],
-    'chronomorph': [('chrono-low', BASE), ('chrono-low-repeat', BASE), ('chrono-warp', BASE.replace('N3', 'N24')), ('chrono-preset', PRESET), ('chrono-preset-repeat', PRESET), ('chrono-tempo', '600-700:N3,900-1000:PLAY,1700:K1:+12,3600-3700:HOME'), ('chrono-score', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('chrono-score-natural', '900-1000:SEQ')],
+    'chronomorph': [('chrono-low', BASE), ('chrono-low-repeat', BASE), ('chrono-warp', BASE.replace('N3', 'N24')), ('chrono-preset', PRESET), ('chrono-preset-repeat', PRESET), ('chrono-tempo', '600-700:N3,900-1000:PLAY,1700:K1:+12,3600-3700:HOME'), ('chrono-score', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('chrono-pattern', '600-700:N3,900-1000:PLAY,1700-1800:EDIT,1900-2000:N0,2100-2200:N1,2300-2400:N2,3600-3700:HOME'), ('chrono-score-natural', '900-1000:SEQ')],
 }
 
 
@@ -267,7 +267,7 @@ def main(linux, results):
 CONTROLS = {
     'grimoire': gesture.CONTROLS,
     'ecophon': 'PLAY ecology, K1 fertility, K2 pressure, note keys pressure, SEL regime, HOME mute',
-    'chronomorph': 'PLAY transport, K1 tempo, K2 warp, K3 variation, SCL composition, SEQ 12-second score, HOME mute',
+    'chronomorph': 'PLAY transport, K1 tempo, K2 warp, K3 variation, SCL composition, SEQ 12-second score, EDIT pattern mode (keys 1-16 step, 25-27 lane), HOME mute',
 }
 
 

@@ -192,6 +192,8 @@ for cc in gcc clang; do
   "$TMP/test-chrono-panel-events" | tee "$RES/chronomorph-panel-events-$cc.txt"
   "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_edit_ingress.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-edit-ingress"
   "$TMP/test-chrono-edit-ingress" | tee "$RES/chronomorph-edit-ingress-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_pattern_toggle.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-pattern-toggle"
+  "$TMP/test-chrono-pattern-toggle" | tee "$RES/chronomorph-pattern-toggle-$cc.txt"
 done
 cp "$HERE/chrono_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/chrono-app.o"
@@ -212,6 +214,8 @@ run_case "$TMP/chronomorph.xip.bin" chrono-tempo p25q80 3 "600-700:N3,900-1000:P
 live_contrast chrono-low chrono-tempo | tee "$RES/chrono-tempo-intervention.json"
 run_case "$TMP/chronomorph.xip.bin" chrono-score p25q80 3 "600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME"
 live_contrast chrono-low chrono-score | tee "$RES/chrono-score-intervention.json"
+run_case "$TMP/chronomorph.xip.bin" chrono-pattern p25q80 3 "600-700:N3,900-1000:PLAY,1700-1800:EDIT,1900-2000:N0,2100-2200:N1,2300-2400:N2,3600-3700:HOME"
+live_contrast chrono-low chrono-pattern | tee "$RES/chrono-pattern-intervention.json"
 run_case "$TMP/chronomorph.xip.bin" chrono-score-natural p25q80 3 "900-1000:SEQ" 14500
 python3 - "$RES/chrono-score-natural.wav" <<'PY_SCORE' | tee "$RES/chrono-score-natural.json"
 import json, sys, wave
@@ -231,7 +235,7 @@ with wave.open(sys.argv[1], 'rb') as w:
     print(json.dumps(dict(cue_window_nonzero_frames=counts, silent_after_13s_frames=len(tail)//4)))
 PY_SCORE
 cmp "$RES/chrono-low.wav" "$RES/chrono-low-repeat.wav"
-for other in chrono-warp chrono-preset chrono-tempo chrono-score; do
+for other in chrono-warp chrono-preset chrono-tempo chrono-score chrono-pattern; do
   if cmp -s "$RES/chrono-low.wav" "$RES/$other.wav"; then
     echo "FAIL: Chronomorph panel control aliased: $other" >&2; exit 1
   fi
