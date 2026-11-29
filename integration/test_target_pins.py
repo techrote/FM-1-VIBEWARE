@@ -33,7 +33,10 @@ class TargetPins(unittest.TestCase):
         a5 = self.pin('platform/a.c', '100644')
         self.put('platform/a.c', 'ordered companion')
         a6 = self.pin('platform/a.c', '100644')
-        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c]), self.batch([a3]), self.batch([a4]), self.batch([a5]), self.batch([a6])]
+        self.put('platform/a.c', 'four-target convergence')
+        a7 = self.pin('platform/a.c', '100644')
+        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c]), self.batch([a3]), self.batch([a4]), self.batch([a5]), self.batch([a6]), self.batch([a7])]
+        self.assertEqual(len(LEDGERS), len(self.batches))
         for path, data in zip(LEDGERS, self.batches):
             self.put(path, json.dumps(data))
         self.commit()
