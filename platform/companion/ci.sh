@@ -13,7 +13,7 @@ RES="$ROOT/companion-results"
 mkdir -p "$RES"
 DINGHY=92f17b28f2d05f2f78fd1b160b58475d518902c8
 XENO=fa27a317bb116f2afb62a710876f96314756f814
-GRIMOIRE=ca1b83a5f6c8f1e87dea671f93f7e2a6d3bc432f
+GRIMOIRE=a08c66afd7471f0c320d415cde730a0abf422c36
 INSTRUMENT="${VIBEWARE_USB_INSTRUMENT:-xeno}"
 case "$INSTRUMENT" in
     xeno) ENGINE_REF="$XENO"; ENGINE_DIR=xenoresonator; CORE=xeno ;;
@@ -46,6 +46,9 @@ for CC in gcc clang; do
         "$CC" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
             -I"$ENGINE" -I"$HERE" "$HERE/test_grimoire_endpoint.c" "$TMP/engine.o" "$TMP/endpoint.o" -o "$TMP/grimoire-host"
         "$TMP/grimoire-host" | tee "$RES/grimoire-host-$CC.txt"
+        "$CC" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I"$ENGINE" -I"$HERE" -I"$ROOT/platform/emulator" "$HERE/test_grimoire_ordered.c" "$TMP/engine.o" -o "$TMP/grimoire-ordered"
+        "$TMP/grimoire-ordered" | tee "$RES/grimoire-ordered-$CC.txt"
         CONTRACT="$HERE/test_grimoire_codec.cpp"
     else
         CONTRACT="$HERE/test_contract.cpp"

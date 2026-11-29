@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "date": "2026-11-29",
+  "base_main": "805a64b215c50b94634925dc25afe245338a6e1b",
+  "parent": "5134cf14a95d61a6c58ac44209b37cc83615461f",
+  "disposition": "HOLD; no main merge authority",
+  "dependency_order": [
+    {
+      "lane": "QA catalogue",
+      "pr": 30,
+      "sha": "eca399a720633c1ffd3674e07c80c52f9ff0cf57",
+      "required": "selector + exact native package tests",
+      "independent": "selector PASS 46213731297; batch 012 original PASS 46208909043, rerun Ecophon FAIL 46213731273",
+      "adoption": "provisional three package refresh",
+      "blocker": "Ecophon 10053 adverse independent evidence retained; corrected exact #21 2b099310 awaiting author/independent Windows. Chronomorph split-body correction #29 fc82c040 also requires independent Windows. No acceptance transfer."
+    },
+    {
+      "lane": "native instruments",
+      "sources": [
+        {
+          "pr": 29,
+          "sha": "ec099e9a282caf8a8ec8e806c45376ec26e93fdc",
+          "artifact": 15288085620,
+          "qa_run": 46208909043
+        },
+        {
+          "pr": 21,
+          "sha": "2a15c3f3fe024367804a220674980e16b9698c23",
+          "artifact": 15285850045,
+          "qa_run": 46208909043
+        },
+        {
+          "pr": 25,
+          "sha": "6f6cbee016631eb06557addd232b728079a67388",
+          "artifact": 15284191639,
+          "qa_run": 46208909043
+        },
+        {
+          "pr": 10,
+          "sha": "a08c66afd7471f0c320d415cde730a0abf422c36",
+          "artifact": 15282500863,
+          "qa_run": 46194241190
+        }
+      ],
+      "adoption": "four private archive pins; no source branch merge",
+      "required": "combined Windows probe and full independent package gate",
+      "blocker": "Current archive pins provisional; corrected source successors not adopted",
+      "corrective_successors": [
+        {
+          "pr": 21,
+          "sha": "2b099310ada871432d1bc23e7e2be5aecb296770",
+          "author_run": 46219710559,
+          "independent": "pending",
+          "adoption": "HOLD"
+        },
+        {
+          "pr": 29,
+          "sha": "fc82c04090d0d54fe33e7fe147af02002cf5f80d",
+          "author_run": 46220606851,
+          "independent": "pending",
+          "adoption": "HOLD"
+        }
+      ]
+    },
+    {
+      "lane": "existing virtual target",
+      "pr": 35,
+      "sha": "5134cf14a95d61a6c58ac44209b37cc83615461f",
+      "required": "Linux + native Windows target, dual endpoints",
+      "independent": "prior source-specific QA; exact combined independent pending",
+      "adoption": "preserved",
+      "blocker": "46217127669 Linux PASS, Windows job 141214342580 running; collection 46217127634 and prior dual USB 46217127620 PASS; cumulative independent acceptance pending"
+    },
+    {
+      "lane": "ordered Grimoire USB",
+      "pr": 24,
+      "sha": "7ae3f3cbe8e75d48531a3ebcc61c1dd141445783",
+      "required": "actual two-mode USB + cumulative target/companion",
+      "independent": "Formal ACCEPT virtual USB only: 46213731474/job/141192948292; QA #7 comment 7249739372",
+      "adoption": "Imported 4 exact blobs plus reconciled CI; core a08c66af; combined CYDaux 6216f961 retained",
+      "blocker": "Fresh dual target/bridge and independent combined gates"
+    },
+    {
+      "lane": "Ecophon standalone",
+      "pr": 32,
+      "sha": "a12313a03dbe12939c59d037c7bb9f9532ea62db",
+      "required": "Linux/Windows target + independent",
+      "independent": "author 46209692329 2/2 success; independent pending",
+      "adoption": "not imported",
+      "blocker": "QA acceptance and shared harness reconciliation"
+    },
+    {
+      "lane": "Xenoresonator standalone",
+      "pr": 32,
+      "sha": "18808aa16d26c7fd8a8f30cde80075615d82fe6d",
+      "required": "partition-stable idle journey and restart + independent target",
+      "independent": "negative witness 6509/1132272 differences; author corrected successor pending",
+      "adoption": "blocked",
+      "blocker": "Corrective exact run 46219400958 startup_failure reported by SYNTH/CYBER; PLATFORM to restore target run; independent QA still required",
+      "corrective_sha": "8508ac8d915eacd6423f371896df7e3effa0b117"
+    },
+    {
+      "lane": "speech",
+      "pr": 40,
+      "sha": "7e72c35cdb1b29268d6873d88e94de25f6f7306e",
+      "required": "both speech endpoints lifecycle + standalone and independent integration",
+      "independent": "not accepted",
+      "adoption": "deferred",
+      "blocker": "GLOSSOLALIA canonical mapping witness and shared runtime/companion acceptance"
+    }
+  ],
+  "merge_plan": "No merge authorized. Once all applicable software gates and independent cumulative qualification close, freeze PR35 head and ask owner to approve exact candidate against refreshed main; reconcile source PR ancestry/dispositions before merge, avoid duplicate cherry-picks. Rollback by revert of owner-approved integration merge commit (never reset/force main); retain predecessor source-only collection and immutable original artifacts. Physical and rights gates stay separate."
+}
