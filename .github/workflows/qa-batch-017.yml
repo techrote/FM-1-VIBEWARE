@@ -1,0 +1,187 @@
+name: QA independent batch 017 cumulative and corrected virtual targets
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-017.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: cumulative
+            ref: 7234a6b1f534a70450d5388fd9c07af1a3046cde
+            artifact: 15294684944
+            digest: c7fc2eac2339b927b932798ad3fc76d529e64d816a4bab0a7f28b982b844c2a2
+          - candidate: xeno-corrected
+            ref: 40921997dd8cfacb191b2cc29223808bf5562985
+            artifact: 15295652462
+            digest: 8978f57836f60107c12d5b2a7efa0b103c844a10366d2994749fdbd26cfa5502
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: frozen
+          persist-credentials: false
+      - name: Independently build and run actual pinned target
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          bash frozen/platform/emulator/ci.sh
+      - name: Compare independent PCM and executable identities against immutable author evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.ref }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+          CANDIDATE: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > author.zip
+          echo "$DIGEST  author.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, wave, zipfile
+          root=pathlib.Path('frozen/platform-results')
+          e=os.environ
+          def pcm(raw):
+              with wave.open(io.BytesIO(raw)) as w:
+                  assert (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getcomptype())==(44100,2,2,'NONE')
+                  n=w.getnframes(); frames=w.readframes(n)
+                  assert n>=132300 and len(frames)==n*4 and any(frames)
+                  assert not any(frames[-22050*4:])
+                  return n,hashlib.sha256(raw).hexdigest(),hashlib.sha256(frames).hexdigest()
+          with zipfile.ZipFile('author.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              names=set(z.namelist())
+              pins=dict(line.split('=',1) for line in z.read('pins.txt').decode().splitlines())
+              assert pins['platform']==e['REF'] and pins['emu']=='736aded65c8e2e9d652cf595fca248734483a877'
+              assert pins['mhac']=='cc132a43b27c1d9f23bf50bca224567af49e208e'
+              assert pins==dict(line.split('=',1) for line in (root/'pins.txt').read_text().splitlines())
+              wavs={n for n in names if n.endswith('.wav')}
+              assert wavs=={str(p.relative_to(root)) for p in root.rglob('*.wav')}
+              required={'chrono-low.wav','chrono-pattern.wav','eco-low.wav','orbit-ribbon.wav'}
+              if e['CANDIDATE']=='xeno-corrected':
+                  required.update({'xeno-idle-base.wav','xeno-idle-journey.wav','xeno-idle-journey-repeat.wav'})
+              assert required<=wavs
+              audio={}
+              for n in sorted(wavs):
+                  raw=z.read(n)
+                  assert raw==(root/n).read_bytes(),n
+                  audio[n]=pcm(raw)
+              for n in wavs:
+                  if n.endswith('-repeat.wav'):
+                      assert audio[n]==audio[n.replace('-repeat.wav','.wav')],n
+              xips={}
+              for n in sorted(names):
+                  if n.endswith('-xip.json'):
+                      a=json.loads(z.read(n)); b=json.loads((root/n).read_bytes())
+                      assert a==b and a['purpose']=='emulator-only',n
+                      xips[n]=a
+              assert {'chronomorph-xip.json','ecophon-xip.json','grimoire-xip.json'}<=set(xips)
+              for n in names:
+                  if n.endswith('.map') or n.endswith('-size.txt'):
+                      assert z.read(n).strip() and (root/n).read_bytes().strip(),n
+              if e['CANDIDATE']=='xeno-corrected':
+                  assert audio['xeno-idle-base.wav']!=audio['xeno-idle-journey.wav']
+                  for cc in ('gcc','clang'):
+                      candidates=[n for n in names if 'xeno' in n and cc in n and n.endswith('.txt')]
+                      assert candidates
+                      assert any(b'1132272' in (root/n).read_bytes() for n in candidates)
+              receipt=dict(candidate=e['CANDIDATE'],source=e['REF'],author_artifact=int(e['ARTIFACT']),author_digest=e['DIGEST'],pins=pins,audio=audio,xips=xips)
+              (root/'qa017-linux.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+              print('PASS exact author/independent WAV and XIP identities:',len(audio),len(xips))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa017-linux-${{ matrix.candidate }}
+          path: frozen/platform-results/
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: cumulative
+            ref: 7234a6b1f534a70450d5388fd9c07af1a3046cde
+            artifact: 15297575300
+            digest: c20fc2a18d4fdaef89ba47eec95bcafe3e8f7c90c7391792df50ec05076d428a
+          - candidate: xeno-corrected
+            ref: 40921997dd8cfacb191b2cc29223808bf5562985
+            artifact: 15297093774
+            digest: 68ead59ae6de7d27f49fdfe1acbaed1274dd3e8fafdf08efcb3930220ac204d1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa017-linux-${{ matrix.candidate }}
+          path: QA Linux evidence
+      - name: Independently rebuild and execute native Windows virtual target
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:REF) { throw 'Wrong frozen source' }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py "QA Linux evidence" "QA Windows results"
+          exit $LASTEXITCODE
+      - name: Compare author and independent actual Windows replay receipts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.ref }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > author.zip
+          echo "$DIGEST  author.zip" | sha256sum -c -
+          python - <<'PY'
+          import hashlib,json,os,pathlib,zipfile
+          root=pathlib.Path('QA Windows results')
+          linux=pathlib.Path('QA Linux evidence')
+          e=os.environ
+          independent=json.loads((linux/'qa017-linux.json').read_bytes())
+          assert independent['source']==e['REF']
+          with zipfile.ZipFile('author.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              names=set(z.namelist())
+              expected={n for n in names if n.endswith('.wav') and not n.endswith('-live.wav')}
+              actual={str(p.relative_to(root)).replace('\\','/') for p in root.rglob('*.wav') if not p.name.endswith('-live.wav')}
+              assert actual==expected and len(actual)>=20
+              hashes={}
+              for n in sorted(expected):
+                  raw=(root/n).read_bytes()
+                  assert raw==z.read(n)==(linux/n).read_bytes(),n
+                  hashes[n]=hashlib.sha256(raw).hexdigest()
+              xips={}
+              for n in sorted(names):
+                  if n.endswith('-xip.json'):
+                      a=json.loads(z.read(n)); b=json.loads((root/n).read_bytes())
+                      assert a==b==json.loads((linux/n).read_bytes()) and a['purpose']=='emulator-only',n
+                      xips[n]=a
+              assert len(xips)>=3
+              receipt=dict(source=e['REF'],author_artifact=int(e['ARTIFACT']),author_digest=e['DIGEST'],matched_wavs=hashes,xips=xips)
+              (root/'qa017-windows.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+              print('PASS exact author/Linux/Windows replay WAVs and XIPs:',len(hashes),len(xips))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa017-windows-${{ matrix.candidate }}
+          path: QA Windows results/
