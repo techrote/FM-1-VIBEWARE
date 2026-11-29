@@ -21,18 +21,18 @@
     {
       "id": "ecophon",
       "name": "Ecophon",
-      "source": "2a15c3f3fe024367804a220674980e16b9698c23",
-      "run": 46200588424,
-      "artifact": 15285850045,
-      "sha256": "efc5c5f41e726e6da3b1c9b8f6d5c7bc0db1105b0ce308b74771749aa44e1be8",
-      "qa": "independent exact-source Windows archive, extracted native launch, original/rebuilt DLL controls, O0/O2 target-rate host regression and GCC/Clang Linux UBSan PASS",
-      "qa_run": 46208909043,
+      "source": "24c0dd4df8df30506ba04ec0c43cf77356df8098",
+      "run": 46223955634,
+      "artifact": 15294863658,
+      "sha256": "a19a43cf9daadbe1dc6b7b678717597cee77ea1b48d6f86a0f66431d8efd0ddb",
+      "qa": "Independent batch 016 native Windows exact-source rebuild, original/rebuilt DLL controls, O0/O2 parity, split-body and malformed HTTP refusal, native habitat memory and Arc PCM PASS; private native package only",
+      "qa_run": 46227148776,
       "entry": "live.py",
       "library": "ecof.dll",
       "library_flag": true,
       "page": "Ecophon",
       "controls": "Fertility, sharing, pressure, Population Tide, Habitat Arc, native A/B environment memories and comparative WAVs",
-      "qa_artifact": 15289365110,
+      "qa_artifact": 15296931272,
       "ecophon_live_arc": true
     },
     {
@@ -54,18 +54,18 @@
     {
       "id": "grimoire",
       "name": "Grimoire Orbit Gate",
-      "source": "a08c66afd7471f0c320d415cde730a0abf422c36",
-      "run": 46191928057,
-      "artifact": 15282500863,
-      "sha256": "b5f0b77882f544a5a4794fa34d34a6c1dea2136704d48ed4307e663882318ce3",
-      "qa": "independent exact-source Windows archive, extracted native launch, original/rebuilt DLL controls, four exact demo WAVs and O0/O2 target-rate host regression PASS; Linux GCC/Clang UBSan PASS",
-      "qa_run": 46194241190,
+      "source": "8d4ae4cc54c1775b81d9523057db2dcc75996cad",
+      "run": 46224953508,
+      "artifact": 15295168809,
+      "sha256": "d937d8baa54c700f2cacb0358a14f45792bd2168a387068f5d5dec7629b71a3a",
+      "qa": "Independent batch 016 native Windows exact-source rebuild, original/rebuilt DLL controls, four exact demos, O0/O2 target-rate and authored-path parity, split-body lifecycle and Ribbon PCM PASS; private native package only",
+      "qa_run": 46227148776,
       "entry": "host.py",
       "library": "orbit.dll",
       "library_flag": false,
       "page": "Orbit Gate",
       "controls": "Rite, held gate, XY, custom Orbit Sketch, JSON exchange, playback-aligned visualization",
-      "qa_artifact": 15282364607
+      "qa_artifact": 15296931121
     }
   ]
 }
