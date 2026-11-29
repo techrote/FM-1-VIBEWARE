@@ -1,0 +1,121 @@
+name: QA 024 speech collection independent closure
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa-batch-024.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-extracted-and-rebuild:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3e62e7fed7c3de11fcf98fb52270baae7ce95083
+      - name: Authenticate original collection inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3e62e7fed7c3de11fcf98fb52270baae7ce95083
+          mkdir originals evidence
+          for id in 15285159484 15310770003 15286080046 15310880232 15285064712 15309962918 15329481701; do
+            curl --fail --location --silent --show-error --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/$id/zip" -o "originals/github-actions-artifact-$id.zip"
+          done
+      - name: Execute extracted collection in a space path
+        run: |
+          set -euo pipefail
+          python qualification/tts_collection/collection.py originals "Independent Speech Collection" --replay windows
+          cp "Independent Speech Collection/"{artifact-pins.json,audio-audit.json,manifest.json,windows-fresh-replay.txt} evidence/
+      - name: Independently rebuild and render exact source
+        run: |
+          set -euo pipefail
+          mkdir "Fresh build" "Fresh renders"
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/voxform/audition.c -o "Fresh build/voxform.exe"
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/glossolalia/audition.c -o "Fresh build/glossolalia.exe"
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/tts_population/population.c qualification/tts_population.c -o "Fresh build/population.exe"
+          "Fresh build/voxform.exe" --test
+          "Fresh build/glossolalia.exe" --test
+          "Fresh build/voxform.exe" --text "Fresh renders/voxform-intelligible.wav" 'hello machine voice' 57 100 0 128 150 190
+          "Fresh build/voxform.exe" --phonemes "Fresh renders/voxform-whisper.wav" 'HH EH1 L OW2 SIL M AH SH IY N' 55 115 225 128 180 100
+          "Fresh build/voxform.exe" --text "Fresh renders/voxform-morph.wav" 'formant vocal instrument' 62 92 48 235 230 220
+          "Fresh build/glossolalia.exe" --generate "Fresh renders/glossolalia-generated.wav" 12345 16 128 52 80 180 35 165
+          "Fresh build/glossolalia.exe" --text "Fresh renders/glossolalia-melodic-speech.wav" 'hello machine voice' 54321 112 55 18 170 20 150
+          "Fresh build/glossolalia.exe" --phonemes "Fresh renders/glossolalia-phonetic-morph.wav" 'M AE1 SH IY N SIL V OW K AH L' 24680 136 48 160 210 130 220
+          "Fresh build/population.exe" "Fresh renders" | tee evidence/population-fresh.txt
+          grep -F 'POPULATION_NATIVE_PASS common=17 chimera=4 herald=5' evidence/population-fresh.txt
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, json
+          root=Path("Independent Speech Collection")
+          expected={p.name:p for folder in ("pair","population") for p in (root/folder).glob("*.wav")}
+          actual={p.name:p for p in Path("Fresh renders").glob("*.wav")}
+          if len(expected)!=15 or set(expected)!=set(actual): raise SystemExit("gallery membership mismatch")
+          receipt={}
+          for n,p in actual.items():
+              b=p.read_bytes()
+              if b!=expected[n].read_bytes(): raise SystemExit("PCM mismatch "+n)
+              receipt[n]=hashlib.sha256(b).hexdigest()
+          Path("evidence/rebuilt-wavs.json").write_text(json.dumps(receipt,sort_keys=True,indent=2))
+          PY
+          cp -r "Fresh renders" evidence/
+          git rev-parse HEAD > evidence/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa024-windows-speech
+          path: evidence/
+          if-no-files-found: error
+  new-pair-virtual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 915e8272029f8b5a2cd9aa4d36b7fe8ed9a49469
+      - name: Clean exact-head target build and actual emulator execution
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 915e8272029f8b5a2cd9aa4d36b7fe8ed9a49469
+          bash qualification/tts_population_target.sh
+      - name: Compare independent binary and audio witnesses to original
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/15310880232/zip" -o original.zip
+          echo '4c897e5cd39d6d8b1bb1986211f25b97d97e552aab3564a211d257f27a4e2d9e  original.zip' | sha256sum -c -
+          python - <<'PY'
+          import zipfile, wave, hashlib, json
+          from pathlib import Path
+          r=Path("tts-population-target-results")
+          receipt={}
+          with zipfile.ZipFile("original.zip") as z:
+              if z.testzip() is not None: raise SystemExit("archive corrupt")
+              for n in ("chimeravox","semantic_herald"):
+                  for suffix in (".wav","-repeat.wav","-emulator.xip.bin"):
+                      p=r/(n+suffix); b=p.read_bytes()
+                      if b!=z.read(p.name): raise SystemExit("identity mismatch "+p.name)
+                      receipt[p.name]=hashlib.sha256(b).hexdigest()
+                  with wave.open(str(r/(n+".wav"))) as w:
+                      if (w.getframerate(),w.getnchannels(),w.getsampwidth())!=(44100,2,2): raise SystemExit("bad PCM format")
+                      if w.getnframes()<22050: raise SystemExit("short PCM")
+                      raw=w.readframes(w.getnframes())
+                      if not any(raw[:-88200]) or any(raw[-88200:]): raise SystemExit("missing sound or panic")
+                  t=json.loads((r/(n+"-xip.json")).read_text())
+                  if hashlib.sha256((r/(n+"-target.elf")).read_bytes()).hexdigest()!=t["elf_sha256"]: raise SystemExit("ELF receipt mismatch")
+                  if receipt[n+"-emulator.xip.bin"]!=t["xip_sha256"]: raise SystemExit("XIP receipt mismatch")
+          (r/"qa024-replay.json").write_text(json.dumps(receipt,sort_keys=True,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa024-new-pair-virtual
+          path: tts-population-target-results/
+          if-no-files-found: error
