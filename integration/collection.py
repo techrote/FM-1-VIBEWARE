@@ -75,7 +75,7 @@ def prepare(archives, out):
                 raise ValueError(f'Missing or oversized archive: {name}')
             shutil.copyfile(src, stage / src.name)
         receipt = verify_archives(stage)
-        (stage / 'collection.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+        (stage / 'collection.json').write_bytes((json.dumps(receipt, indent=2) + '\n').encode('utf-8'))
         os.rename(stage, out)
     return receipt
 

@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "kind": "native-host-only",
+  "packages": [
+    {
+      "id": "chronomorph",
+      "name": "Chronomorph",
+      "source": "fc82c04090d0d54fe33e7fe147af02002cf5f80d",
+      "run": 46220606851,
+      "artifact": 15292924985,
+      "sha256": "6755d71a99dc855cb33316b2103c9b4853c0665ce987ed3a48225feadddd523c",
+      "qa": "Independent batch 015 Windows exact-source rebuild, original/rebuilt DLL controls, O0/O2 target-rate and transform parity, split-body/malformed HTTP refusal and exact PCM/state PASS; private native package only",
+      "qa_run": 46222815322,
+      "entry": "live.py",
+      "library": "chronomorph-live.dll",
+      "library_flag": false,
+      "page": "Chronomorph",
+      "controls": "Pattern editor, tempo, warp, variation, native scene memory and imported sparse performer scores",
+      "qa_artifact": 15293724479
+    },
+    {
+      "id": "ecophon",
+      "name": "Ecophon",
+      "source": "24c0dd4df8df30506ba04ec0c43cf77356df8098",
+      "run": 46223955634,
+      "artifact": 15294863658,
+      "sha256": "a19a43cf9daadbe1dc6b7b678717597cee77ea1b48d6f86a0f66431d8efd0ddb",
+      "qa": "Independent batch 016 native Windows exact-source rebuild, original/rebuilt DLL controls, O0/O2 parity, split-body and malformed HTTP refusal, native habitat memory and Arc PCM PASS; private native package only",
+      "qa_run": 46227148776,
+      "entry": "live.py",
+      "library": "ecof.dll",
+      "library_flag": true,
+      "page": "Ecophon",
+      "controls": "Fertility, sharing, pressure, Population Tide, Habitat Arc, native A/B environment memories and comparative WAVs",
+      "qa_artifact": 15296931272,
+      "ecophon_live_arc": true
+    },
+    {
+      "id": "xenoresonator",
+      "name": "Xenoresonator",
+      "source": "6f6cbee016631eb06557addd232b728079a67388",
+      "run": 46196360862,
+      "artifact": 15284191639,
+      "sha256": "dcf386fc3eb981f03be9afbcff7789c49465801e64dd887cf2a8e3ec3e676bc9",
+      "qa": "independent exact-source Windows archive, extracted native launch, original/rebuilt DLL controls, O0/O2 target-rate host regression and GCC/Clang Linux UBSan PASS",
+      "qa_run": 46208909043,
+      "entry": "live.py",
+      "library": "live.dll",
+      "library_flag": false,
+      "page": "Xenoresonator",
+      "controls": "Chromatic keyboard, six factory patches, user material JSON exchange and held recall",
+      "qa_artifact": 15289450113
+    },
+    {
+      "id": "grimoire",
+      "name": "Grimoire Orbit Gate",
+      "source": "8d4ae4cc54c1775b81d9523057db2dcc75996cad",
+      "run": 46224953508,
+      "artifact": 15295168809,
+      "sha256": "d937d8baa54c700f2cacb0358a14f45792bd2168a387068f5d5dec7629b71a3a",
+      "qa": "Independent batch 016 native Windows exact-source rebuild, original/rebuilt DLL controls, four exact demos, O0/O2 target-rate and authored-path parity, split-body lifecycle and Ribbon PCM PASS; private native package only",
+      "qa_run": 46227148776,
+      "entry": "host.py",
+      "library": "orbit.dll",
+      "library_flag": false,
+      "page": "Orbit Gate",
+      "controls": "Rite, held gate, XY, custom Orbit Sketch, JSON exchange, playback-aligned visualization",
+      "qa_artifact": 15296931121
+    }
+  ]
+}

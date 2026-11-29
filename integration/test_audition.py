@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import audition as a
 
@@ -46,6 +46,18 @@ class MenuTests(unittest.TestCase):
         self.root /= 'missing'
         self.assertEqual(self.invoke(['1']), 2)
         self.run.assert_not_called()
+
+    def test_prepare_receipt_is_exact_utf8_lf(self):
+        archives = self.root / 'archives'
+        archives.mkdir()
+        for name in a.collection.PINS:
+            (archives / (name + '.zip')).write_bytes(b'fixture')
+        receipt = {'schema': 1, 'kind': 'private-native-audition'}
+        out = self.root / 'prepared'
+        with patch.object(a.collection, 'verify_archives', return_value=receipt):
+            self.assertEqual(a.collection.prepare(archives, out), receipt)
+        self.assertEqual((out / 'collection.json').read_bytes(),
+                         b'{\n  "schema": 1,\n  "kind": "private-native-audition"\n}\n')
 
     def test_child_failure_propagates(self):
         self.run.return_value = subprocess.CompletedProcess([], 9)
