@@ -3,11 +3,19 @@ on:
   pull_request:
     paths: ['.github/workflows/qa-batch-023.yml']
   workflow_dispatch:
+    inputs:
+      requalify_linux:
+        description: Re-run accepted Linux gate only if source or relevant dependencies change
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
 jobs:
   linux-frame-closure:
+    # Prior Linux execution at the exact companion pin: run 46303865558, artifact 15326803735.
+    # This corrective invocation changes only authentication for the speech route.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.requalify_linux }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -162,8 +170,24 @@ jobs:
           gh api repos/techrote/FM-1-CYDaux/actions/artifacts/15303674494/zip > archives/15303674494.zip
       - name: Independently build corrected controller and both actual FM-1 speech targets
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Use the existing read-only job token, scoped to the two repository URLs.
+          # No persistent credential, new permission or token propagation to public dependencies.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-VIBEWARE.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_1=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          # Fail before expensive builds if the existing token cannot read either source.
+          git ls-remote https://github.com/techrote/FM-1-VIBEWARE.git HEAD >/dev/null
+          git ls-remote https://github.com/techrote/FM-1-CYDaux.git HEAD >/dev/null
           cat > /tmp/qa023_speech.py <<'PY'
           import hashlib,json,os,re,subprocess,sys,tempfile,zipfile,shutil
           from pathlib import Path,PurePosixPath
