@@ -1,0 +1,230 @@
+name: QA independent batch 016 corrected Ecophon and Grimoire packages
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-016.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - instrument: 'grimoire'
+            ref: '8d4ae4cc54c1775b81d9523057db2dcc75996cad'
+            run: 46224953508
+            artifact: 15295168809
+            digest: 'd937d8baa54c700f2cacb0358a14f45792bd2168a387068f5d5dec7629b71a3a'
+            core: 'orbit.c'
+            bridge: 'session.c'
+            library: 'orbit.dll'
+            tests: 'smoke.py test_ribbon_endpoint.py test_socket_lifecycle.py'
+            regression: 'test_panel_edit.c'
+            trace: '4a615964'
+            count: 11529
+          - instrument: 'ecophon'
+            ref: '24c0dd4df8df30506ba04ec0c43cf77356df8098'
+            run: 46223955634
+            artifact: 15294863658
+            digest: 'a19a43cf9daadbe1dc6b7b678717597cee77ea1b48d6f86a0f66431d8efd0ddb'
+            core: 'ecophon.c'
+            bridge: 'fixture.c'
+            library: 'ecof.dll'
+            tests: 'test_live.py test_memory_http.py test_arc_http.py'
+            regression: 'test_population_tide.c'
+            trace: 'ba8edf45'
+            count: 7095
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 61d7dcfa31b32bb18708856a482245f23f57692d
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: frozen
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d4cd1662798cbc83838389605a6d28af05170761
+          path: frozen-platform
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original full archive, exact sources and actual native DLL controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTRUMENT: ${{ matrix.instrument }}
+          REF: ${{ matrix.ref }}
+          RUN: ${{ matrix.run }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+          CORE: ${{ matrix.core }}
+          BRIDGE: ${{ matrix.bridge }}
+          LIBRARY: ${{ matrix.library }}
+          TESTS: ${{ matrix.tests }}
+          REGRESSION: ${{ matrix.regression }}
+          TRACE: ${{ matrix.trace }}
+          COUNT: ${{ matrix.count }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          test "$(git -C frozen-platform rev-parse HEAD)" = d4cd1662798cbc83838389605a6d28af05170761
+          test "$(git -C frozen-platform rev-parse HEAD:platform/emulator/rate.h)" = 5f568b0e76df2f1082c5b6c037617674c95c5629
+          test "$(git -C frozen-qa rev-parse HEAD)" = 61d7dcfa31b32bb18708856a482245f23f57692d
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > original.zip
+          echo "$DIGEST  original.zip" | sha256sum -c -
+          mkdir -p receipts 'QA extracted package' 'QA clean rebuild'
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, sys, wave, zipfile
+          from pathlib import Path
+          e=os.environ
+          sys.path.insert(0,'frozen-qa/catalogue')
+          import selector
+          name=e['INSTRUMENT']
+          p=dict(selector.catalogue()[name], source=e['REF'],run=int(e['RUN']),
+                 artifact=int(e['ARTIFACT']),sha256=e['DIGEST'],qa_run=None)
+          root=Path('QA extracted package').resolve()
+          wavs=selector.verified_extract(Path('original.zip'),root,p)
+          assert wavs, 'no audio demos'
+          source_dirs=['instruments/'+name]
+          if name=='grimoire': source_dirs+=['companion/grimoire']
+          verified={}
+          for f in sorted(root.iterdir()):
+              if not f.is_file() or f.suffix.lower() not in ('.c','.h','.py','.html','.js','.cjs'):
+                  continue
+              paths=[d+'/'+f.name for d in source_dirs if (Path('frozen')/d/f.name).is_file()]
+              if f.name=='rate.h':
+                  assert name=='xenoresonator'
+                  raw=subprocess.check_output(['git','-C','frozen-platform','show','HEAD:platform/emulator/rate.h'])
+                  assert f.read_bytes().replace(b'\r\n',b'\n')==raw.replace(b'\r\n',b'\n')
+                  verified[f.name]=[('frozen-platform:platform/emulator/rate.h',hashlib.sha256(raw).hexdigest())]
+                  continue
+              assert paths, 'unmapped packaged source '+f.name
+              raw=f.read_bytes().replace(b'\r\n',b'\n')
+              matches=[]
+              for path in paths:
+                  expected=subprocess.check_output(['git','-C','frozen','show','HEAD:'+path])
+                  if raw==expected.replace(b'\r\n',b'\n'):
+                      matches.append((path,hashlib.sha256(expected).hexdigest()))
+              assert matches,'packaged source mismatch '+f.name
+              verified[f.name]=matches
+          assert p['entry'] in verified and all(t in verified for t in e['TESTS'].split())
+          rev=root/'source-revision.txt'
+          if rev.exists(): assert rev.read_text().strip()==e['REF']
+          audio={}
+          for name_wav in wavs:
+              f=root/name_wav
+              with wave.open(str(f),'rb') as w:
+                  n=w.getnframes(); pcm=w.readframes(n)
+                  assert n>0 and w.getcomptype()=='NONE' and len(pcm)==n*w.getnchannels()*w.getsampwidth() and any(pcm)
+                  audio[name_wav]={'frames':n,'rate':w.getframerate(),'channels':w.getnchannels(),'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
+          # Exercise the shipped entrypoint with the exact archive DLL.
+          selector.launch(root,p,probe=True)
+          receipt={'source':e['REF'],'run':e['RUN'],'artifact':e['ARTIFACT'],'archive_sha256':e['DIGEST'],
+                   'source_files':verified,'wavs':audio,
+                   'rights':'Private evaluation only; no distribution or physical qualification authorized'}
+          Path('receipts/archive.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+          PY
+          src="frozen/instruments/$INSTRUMENT"
+          bridge="$src/$BRIDGE"
+          if [ "$INSTRUMENT" = grimoire ]; then bridge="frozen/companion/grimoire/$BRIDGE"; fi
+          flags=()
+          if [ "$INSTRUMENT" = chronomorph ]; then flags+=('-Wl,--export-all-symbols'); fi
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -shared "${flags[@]}" "$src/$CORE" "$bridge" -o "QA clean rebuild/$LIBRARY"
+          gcc -std=c11 -O2 -Wall -Wextra -Werror "$src/$CORE" "$src/$REGRESSION" -o 'QA clean rebuild/regression.exe'
+          if [ "$INSTRUMENT" = ecophon ]; then
+            'QA clean rebuild/regression.exe' 'QA clean rebuild/tide.pcm' | tee receipts/native-regression.txt
+            echo '484b028df1cbf076e1aba28dc467ccc5e99043f2a549453fc7fcd0ba54061656  QA clean rebuild/tide.pcm' | sha256sum -c -
+          else
+            'QA clean rebuild/regression.exe' | tee receipts/native-regression.txt
+          fi
+          grep -F "$TRACE" receipts/native-regression.txt
+          grep -E "(^|[^0-9])$COUNT([^0-9]|$)" receipts/native-regression.txt
+          # New target-rate tests use the actual frozen shared platform header,
+          # while the existing native regression and DLL control gates remain intact.
+          case "$INSTRUMENT" in
+            xenoresonator) fixture=test_target_performance.c; target_trace=3947c9fe; target_count=2851800 ;;
+            ecophon) fixture=test_target_performance.c; target_trace=f724d125; target_count=4553619 ;;
+            chronomorph) fixture=test_target_score_events.c; target_trace=99de4ae5; target_count=5953500 ;;
+            grimoire) fixture=test_target_performance.c; target_trace=cb931ff9; target_count=46784844 ;;
+            *) exit 1 ;;
+          esac
+          for opt in O0 O2; do
+            gcc -std=c11 -"$opt" -Wall -Wextra -Werror -pedantic -I frozen-platform/platform/emulator -I "$src" "$src/$CORE" "$src/$fixture" -o "QA clean rebuild/target-$opt.exe"
+            "QA clean rebuild/target-$opt.exe" | tee "receipts/target-$opt.txt"
+            grep -F "$target_trace" "receipts/target-$opt.txt"
+            grep -E "(^|[^0-9])$target_count([^0-9]|$)" "receipts/target-$opt.txt"
+          done
+          cmp receipts/target-O0.txt receipts/target-O2.txt
+          if [ "$INSTRUMENT" = grimoire ]; then
+            # Reproduce the original four actual-core WAVs using a fresh build.
+            gcc -std=c11 -O2 -Wall -Wextra -Werror "$src/$CORE" "$bridge" "$src/test.c" -o 'QA clean rebuild/demo.exe'
+            'QA clean rebuild/demo.exe' 'QA clean rebuild/amber.wav' 'QA clean rebuild/iron.wav' 'QA clean rebuild/abyss.wav'
+            gcc -std=c11 -O2 -Wall -Wextra -Werror "$src/$CORE" "$bridge" "$src/performance.c" -o 'QA clean rebuild/performance.exe'
+            'QA clean rebuild/performance.exe' 'QA clean rebuild/orbit-passage.wav'
+            for wav in amber.wav iron.wav abyss.wav orbit-passage.wav; do
+              cmp "QA clean rebuild/$wav" "QA extracted package/$wav"
+              sha256sum "QA clean rebuild/$wav" >> receipts/rebuilt-demos.txt
+            done
+            for opt in O0 O2; do
+              gcc -std=c11 -"$opt" -Wall -Wextra -Werror -pedantic -I frozen-platform/platform/emulator -I "$src" "$src/$CORE" "$src/test_target_sketch.c" -o "QA clean rebuild/sketch-$opt.exe"
+              "QA clean rebuild/sketch-$opt.exe" | tee "receipts/sketch-$opt.txt"
+              grep -Fx 'PASS 12 authored-path journeys, 1587600 exact target-rate frames, 264306 changed counterfactual frames, trace adcd2120' "receipts/sketch-$opt.txt"
+            done
+            cmp receipts/sketch-O0.txt receipts/sketch-O2.txt
+          else
+            grep -Fx 'PASS 5292 automation/readback cases, 10511235 exact PCM frames; trace ae7c4cd5; view 28 B' receipts/target-O2.txt
+            grep -Fx 'PASS 12 target-rate habitat memory journeys, 7024110 exact PCM frames; trace 2adc69ac; slots view 7 B' receipts/target-O2.txt
+          fi
+          cd 'QA extracted package'
+          for t in $TESTS; do
+            python "$t" "./$LIBRARY" | tee "../receipts/packaged-$t.txt"
+            python "$t" "../QA clean rebuild/$LIBRARY" | tee "../receipts/rebuilt-$t.txt"
+          done
+          for t in $TESTS; do
+            cmp "../receipts/packaged-$t.txt" "../receipts/rebuilt-$t.txt"
+          done
+          if [ "$INSTRUMENT" = grimoire ]; then
+            grep -Fx 'Split POST: 12 complete 403 refusals; 3 exact native PCM/state oracles PASS' ../receipts/rebuilt-test_socket_lifecycle.py.txt
+            grep -Fx 'PASS: 960 exact PCM/state blocks; 900 sounding; 60 silent; PCM SHA256 ed4ec9606316c3f81f147aa045839606f95e90c24cdeec27e4d80877af51c834' ../receipts/rebuilt-test_ribbon_endpoint.py.txt
+          else
+            grep -Fx 'PASS HTTP framing: 12 split 403s, 30 malformed/truncated refusals, 3 exact native no-advance oracles' ../receipts/rebuilt-test_memory_http.py.txt
+            grep -Fx 'PASS HTTP/native memory: 294 exact PCM/state blocks, 294 sounding; detached recall, manual/freeze, stale/panic and retained slot' ../receipts/rebuilt-test_memory_http.py.txt
+            grep -Fx 'PASS actual HTTP/native Arc 1943 exact PCM/state blocks, 1726 sounding; SHA256 4a4c7335f359df0b5ce175ba35570502837dee6a6ad7aeafda00e7ee02117fa1' ../receipts/rebuilt-test_arc_http.py.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-016-package-${{ matrix.instrument }}
+          path: receipts/
+  repair-receipt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recover one strict JSON receipt from the immutable batch 015 artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15294660687/zip" > author.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15295185604/zip" > independent.zip
+          python3 qualification/qa015_receipt.py author.zip independent.zip receipts/cumulative-grimoire.json
+          python3 -m json.tool receipts/cumulative-grimoire.json >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-batch-016-repaired-cumulative-grimoire-receipt
+          path: receipts/

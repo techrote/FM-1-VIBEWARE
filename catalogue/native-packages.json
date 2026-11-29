@@ -5,18 +5,18 @@
     {
       "id": "chronomorph",
       "name": "Chronomorph",
-      "source": "ec099e9a282caf8a8ec8e806c45376ec26e93fdc",
-      "run": 46206330820,
-      "artifact": 15288085620,
-      "sha256": "0ce2e1e95d41b522b169c256490e877f1f15b60dacb4a5040d757978876f2c30",
-      "qa": "independent exact-source Windows archive, extracted native launch, original/rebuilt DLL controls, O0/O2 target-rate host regression and GCC/Clang Linux UBSan PASS",
-      "qa_run": 46208909043,
+      "source": "fc82c04090d0d54fe33e7fe147af02002cf5f80d",
+      "run": 46220606851,
+      "artifact": 15292924985,
+      "sha256": "6755d71a99dc855cb33316b2103c9b4853c0665ce987ed3a48225feadddd523c",
+      "qa": "Independent batch 015 Windows exact-source rebuild, original/rebuilt DLL controls, O0/O2 target-rate and transform parity, split-body/malformed HTTP refusal and exact PCM/state PASS; private native package only",
+      "qa_run": 46222815322,
       "entry": "live.py",
       "library": "chronomorph-live.dll",
       "library_flag": false,
       "page": "Chronomorph",
       "controls": "Pattern editor, tempo, warp, variation, native scene memory and imported sparse performer scores",
-      "qa_artifact": 15288513395
+      "qa_artifact": 15293724479
     },
     {
       "id": "ecophon",
