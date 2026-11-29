@@ -178,3 +178,23 @@ jobs:
         with:
           name: grimoire-target-performance-${{ matrix.os }}
           path: target-performance-out/
+
+      - name: Grimoire authored path target-rate comparison
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p target-sketch-out
+          if [ "$RUNNER_OS" = Windows ]; then flags=""; else flags="-fsanitize=undefined -fno-sanitize-recover=all"; fi
+          gcc -std=c11 -Wall -Wextra -Werror -pedantic -O2 $flags -Itarget-performance-out instruments/grimoire/orbit.c instruments/grimoire/test_target_sketch.c -o out/target-sketch-test
+          ./out/target-sketch-test target-sketch-out/edited.wav target-sketch-out/control.wav > target-sketch-out/receipt.txt
+          cat target-sketch-out/receipt.txt
+          grep -Fx 'PASS 12 authored-path journeys, 1587600 exact target-rate frames, 264306 changed counterfactual frames, trace adcd2120' target-sketch-out/receipt.txt
+          python -c "import hashlib,pathlib; p=pathlib.Path('target-sketch-out'); assert hashlib.sha256((p/'edited.wav').read_bytes()).hexdigest()=='b7fd98c1e1d8030272ef42066fc7005bce40ec98d96b0b45ff5ffe0978d43998'; assert hashlib.sha256((p/'control.wav').read_bytes()).hexdigest()=='b79f59cb150b74f1486c0f5064c835207e4c59593ae41fd51d3939bc5965ffaa'"
+          cp instruments/grimoire/{orbit.c,orbit.h,sample_ribbon.h,panel_performance.h,panel_edit.h,target_performance.h,target_sketch.h,test_target_sketch.c} target-sketch-out/
+          cp target-performance-out/{rate.h,source-pins.txt} target-sketch-out/
+          test "$(head -n1 target-sketch-out/source-pins.txt)" = "$EXPECTED_SOURCE"
+          rm out/target-sketch-test*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grimoire-target-sketch-${{ matrix.os }}
+          path: target-sketch-out/
