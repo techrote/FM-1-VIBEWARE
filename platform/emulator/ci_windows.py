@@ -28,14 +28,14 @@ LINUX_TC = 'cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990'
 URL = 'https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-windows-x64.zip'
 CORES = {
     'grimoire': ('core', '03102e8d82148a6dba871024f5944246e0c913e2', 'orbit', 'grimoire'),
-    'ecophon': ('ecophon_core', 'acdc41839665271372cd69df1d09f5550556c87e', 'ecophon', 'ecophon'),
+    'ecophon': ('ecophon_core', '2a15c3f3fe024367804a220674980e16b9698c23', 'ecophon', 'ecophon'),
     'chronomorph': ('chronomorph_core', 'd72ae0401464a7fc6df68ec9c7a28e96996f8998', 'chrono', 'chrono'),
 }
 BASE = '600-700:N3,900-1000:PLAY,3600-3700:HOME'
 PRESET = '600-700:N3,900-1000:PLAY,1700-1900:SCL,3600-3700:HOME'
 CASES = {
     'grimoire': [('orbit-n3', BASE), ('orbit-n3-repeat', BASE), ('orbit-n9', BASE.replace('N3', 'N9')), ('orbit-n3-uc25', BASE)],
-    'ecophon': [('eco-low', BASE), ('eco-low-repeat', BASE), ('eco-high', BASE.replace('N3', 'N24')), ('eco-scarcity', PRESET), ('eco-scarcity-repeat', PRESET)],
+    'ecophon': [('eco-low', BASE), ('eco-low-repeat', BASE), ('eco-high', BASE.replace('N3', 'N24')), ('eco-scarcity', PRESET), ('eco-scarcity-repeat', PRESET), ('eco-tide', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('eco-tide-repeat', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME')],
     'chronomorph': [('chrono-low', BASE), ('chrono-low-repeat', BASE), ('chrono-warp', BASE.replace('N3', 'N24')), ('chrono-preset', PRESET), ('chrono-preset-repeat', PRESET), ('chrono-tempo', '600-700:N3,900-1000:PLAY,1700:K1:+12,3600-3700:HOME'), ('chrono-score', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('chrono-pattern', '600-700:N3,900-1000:PLAY,1700-1800:EDIT,1900-2000:N0,2100-2200:N1,2300-2400:N2,3600-3700:HOME'), ('chrono-score-natural', '900-1000:SEQ')],
 }
 
@@ -115,7 +115,7 @@ def build_target(name, work, dinghy, tc, results):
     clang = tc / 'clang.exe'
     flags = ['-target', 'pi32v2', '-mcpu=ac791n']
     app, dsp = work / (name + '-app.o'), work / (name + '-core.o')
-    run([clang, *flags, '-Os', '-ffunction-sections', '-fno-builtin', '-Wall', '-Wno-unused-function', '-Ifirmware/hal', '-Ifirmware/src', '-Ifirmware/gen', '-I'+str(src), '-I'+str(HERE), *(['-I'+str(HERE / 'include')] if name == 'chronomorph' else []), '-DAPP_VER="dev"', '-DFELUCCA_ID="FM-1_990"', '-c', 'firmware/src/dinghy.c', '-o', app], dinghy, results / (name + '-compile-app.txt'))
+    run([clang, *flags, '-Os', '-ffunction-sections', '-fno-builtin', '-Wall', '-Wno-unused-function', '-Ifirmware/hal', '-Ifirmware/src', '-Ifirmware/gen', '-I'+str(src), '-I'+str(HERE), *(['-I'+str(HERE / 'include')] if name in ('chronomorph', 'ecophon') else []), '-DAPP_VER="dev"', '-DFELUCCA_ID="FM-1_990"', '-c', 'firmware/src/dinghy.c', '-o', app], dinghy, results / (name + '-compile-app.txt'))
     run([clang, *flags, '-Os', '-ffreestanding', '-fno-builtin', '-ffunction-sections', '-I'+str(HERE / 'include'), '-Wall', '-Wextra', '-Werror', '-c', src / (engine + '.c'), '-o', dsp], dinghy, results / (name + '-compile-core.txt'))
     objs = []
     for source in ('firmware/crt0.S', 'firmware/hal/fm1_vec.S', 'firmware/hal/fm1_isr.S'):
@@ -262,7 +262,7 @@ def main(linux, results):
 
 CONTROLS = {
     'grimoire': 'PLAY gate, note keys pitch, K1 material, SEL preset, HOME mute',
-    'ecophon': 'PLAY ecology, K1 fertility, K2 pressure, note keys pressure, SEL regime, HOME mute',
+    'ecophon': 'PLAY ecology, K1 fertility, K2 pressure, K3 sharing, SEQ Tide/Score/Arc/Hold, EDIT memory (keys 1-2 capture, 3-4 recall), SEL regime/reset, HOME panic',
     'chronomorph': 'PLAY transport, K1 tempo, K2 warp, K3 variation, SCL composition, SEQ 12-second score, EDIT pattern mode (keys 1-16 step, 25-27 lane), HOME mute',
 }
 
