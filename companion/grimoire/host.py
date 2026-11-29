@@ -94,22 +94,38 @@ def serve(engine,port):
             if self.path not in routes:self.send_error(404);return
             filename,mime=routes[self.path]
             data=(ROOT/filename).read_bytes();self.send_response(200);self.send_header("Content-Type",mime);self.end_headers();self.wfile.write(data)
-        def do_POST(self):
-            if self.path!="/api" or self.headers.get("Origin") not in (None,f"http://127.0.0.1:{port}") or self.headers.get("Content-Type")!="application/json":
-                self.send_error(403);return
+        def read_body(self):
+            lengths=self.headers.get_all("Content-Length", [])
+            if len(lengths)!=1 or self.headers.get_all("Transfer-Encoding", []):raise ValueError("framing")
+            raw=lengths[0]
+            if not raw.isascii() or not raw.isdecimal() or len(raw)>4:raise ValueError("length")
+            n=int(raw)
+            if not 1<=n<=1024:raise ValueError("length")
+            body=bytearray();deadline=time.monotonic()+1.0
+            previous=self.connection.gettimeout()
             try:
-                lengths=self.headers.get_all("Content-Length", [])
-                if len(lengths)!=1 or self.headers.get_all("Transfer-Encoding", []):raise ValueError("framing")
-                raw=lengths[0]
-                if not raw.isascii() or not raw.isdecimal() or len(raw)>4:raise ValueError("length")
-                n=int(raw)
-                if not 1<=n<=1024:raise ValueError("length")
-                body=self.rfile.read(n)
-                if len(body)!=n:raise ValueError("truncated body")
+                while len(body)<n:
+                    left=deadline-time.monotonic()
+                    if left<=0:raise ValueError("body deadline")
+                    self.connection.settimeout(left)
+                    chunk=self.rfile.read1(n-len(body))
+                    if not chunk:raise ValueError("truncated body")
+                    body.extend(chunk)
+            except OSError as exc:raise ValueError("body read") from exc
+            finally:self.connection.settimeout(previous)
+            return body
+        def do_POST(self):
+            local=(self.path=="/api" and self.headers.get("Origin") in (None,f"http://127.0.0.1:{port}") and self.headers.get("Content-Type")=="application/json")
+            try:
+                body=self.read_body()
+                # Finish bounded, unambiguous framing before refusal; never parse or dispatch rejected JSON.
+                if not local:self.send_error(403);return
                 d=json.loads(body)
                 if not isinstance(d,dict):raise ValueError("object")
                 out=engine.handle(d);code=200
-            except (ValueError,TypeError,UnicodeError,socket.timeout):out={"error":"invalid request/session"};code=400
+            except (ValueError,TypeError,UnicodeError,socket.timeout):
+                if not local:self.send_error(403);return
+                out={"error":"invalid request/session"};code=400
             data=json.dumps(out).encode();self.send_response(code);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(data)
     class LocalServer(HTTPServer):
         def get_request(self):

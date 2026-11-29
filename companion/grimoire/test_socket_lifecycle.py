@@ -4,6 +4,7 @@ import http.client
 import json
 import pathlib
 import socket
+import select
 import subprocess
 import sys
 import time
@@ -17,6 +18,17 @@ def raw_post(port, body, lengths, extra=()):
         sock.shutdown(socket.SHUT_WR)
         response=http.client.HTTPResponse(sock);response.begin()
         return response.status,json.loads(response.read())
+
+def split_refused(port, body, route='/api', origin=None, mime='application/json'):
+    headers=[f'POST {route} HTTP/1.0','Host: 127.0.0.1',f'Content-Type: {mime}',
+             f'Content-Length: {len(body)}']
+    if origin is not None:headers.append('Origin: '+origin)
+    with socket.create_connection(('127.0.0.1',port),timeout=3) as sock:
+        sock.sendall(('\r\n'.join(headers)+'\r\n\r\n').encode('ascii')+body[:1])
+        assert not select.select([sock],[],[],.08)[0], 'premature refusal before body completion'
+        sock.sendall(body[1:]);sock.shutdown(socket.SHUT_WR)
+        response=http.client.HTTPResponse(sock);response.begin()
+        assert response.status==403 and response.read(),response.status
 
 def run(library):
     root=pathlib.Path(__file__).resolve().parent
@@ -80,6 +92,20 @@ def run(library):
             call('audio',expected=400)
             g=connect()
             assert audio(False)['gate']==0
+            # Reject valid panic commands at the HTTP boundary without advancing or changing the core.
+            for route,origin,mime in (('/api','http://example.invalid','application/json'),
+                                      ('/api',None,'text/plain'),('/wrong',None,'application/json')):
+                def prepare():
+                    call('event',op=3,a=1,b=0)
+                    call('event',op=2,a=1,b=0)
+                    call('ribbon',action='speed',value=2)
+                    return audio(True)
+                first=prepare();expected=audio(True)
+                assert prepare()==first
+                refused=json.dumps(dict(kind='event',generation=g,op=4,a=0,b=0)).encode()
+                for _ in range(4):split_refused(port,refused,route,origin,mime)
+                assert audio(True)==expected,'refused request changed native PCM/state'
+            print('Split POST: 12 complete 403 refusals; 3 exact native PCM/state oracles PASS')
             print('PASS: seven malformed frames, native silence and sounding PCM, panic, lease expiry, stale rejection, reconnect and disconnect')
         finally:
             host.terminate();host.wait(timeout=5)
