@@ -267,6 +267,12 @@ for cc in gcc clang; do
   "$TMP/test-xeno-panel" | tee "$RES/xeno-panel-$cc.txt"
   "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_idle_journey.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-idle"
   "$TMP/test-xeno-idle" | tee "$RES/xeno-idle-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_panel_memory.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-memory"
+  "$TMP/test-xeno-memory" | tee "$RES/xeno-memory-$cc.txt"
+  mkdir -p "$TMP/xeno-producer"
+  cp "$HERE/xeno_app.c" "$HERE/tests/xeno_producer/platform.c" "$HERE/tests/xeno_producer/test_producer.c" "$TMP/xeno-producer/"
+  "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" -I"$HERE" "$TMP/xeno-producer/test_producer.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-producer"
+  "$TMP/test-xeno-producer" | tee "$RES/xeno-producer-$cc.txt"
 done
 cp "$HERE/xeno_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/xeno-app.o"
@@ -301,6 +307,11 @@ with wave.open(sys.argv[1], 'rb') as a, wave.open(sys.argv[2], 'rb') as b:
     assert len(post_a)==len(post_b)==88200*4 and any(post_a) and any(post_b) and post_a!=post_b, 'idle material journey first strike aliased or silent'
     print(json.dumps(dict(silent_prefix_frames=44100,post_start_frame=44100,post_frames=88200,changed_stereo_frames=sum(post_a[i:i+4]!=post_b[i:i+4] for i in range(0,len(post_a),4)))))
 PY
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-empty p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N3,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-empty-repeat p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N3,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-recall p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N2,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-recall-repeat p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N2,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+python3 "$HERE/check_xeno_memory_pcm.py" "$RES/xeno-memory-empty.wav" "$RES/xeno-memory-empty-repeat.wav" "$RES/xeno-memory-recall.wav" "$RES/xeno-memory-recall-repeat.wav" | tee "$RES/xeno-memory-intervention.json"
 echo "Xenoresonator actual target repeat, material journey restrike contrast and HOME tail PASS" | tee "$RES/xenoresonator-result.txt"
 )
 
