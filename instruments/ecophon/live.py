@@ -7,6 +7,7 @@ import struct
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent
 FRAMES = 2400
@@ -28,6 +29,10 @@ class Fixture:
         self.lib.ecof_memory_step.restype = C.c_int
         self.lib.ecof_memory_get.argtypes = [C.c_uint,C.POINTER(C.c_uint8)]
         self.lib.ecof_memory_get.restype = C.c_int
+        self.lib.ecof_arc_start.argtypes = []
+        self.lib.ecof_arc_start.restype = C.c_int
+        self.lib.ecof_arc_step.argtypes = [C.POINTER(C.c_int16),C.POINTER(C.c_uint32)]
+        self.lib.ecof_arc_step.restype = C.c_int
         self.gen = 0
         self.active = False
 
@@ -54,7 +59,7 @@ class Fixture:
             spec.update({"fertility":(0,255),"sharing":(0,255),"pressure":(0,255),"frozen":(0,1)})
         elif route in ("/memory/capture","/memory/recall"):
             spec["slot"] = (0,1)
-        elif route not in ("/panic","/memory/step"):
+        elif route not in ("/panic","/memory/step","/arc/start","/arc/step"):
             raise ValueError("unknown command")
         fields(spec)
         if not self.active or d["generation"] != self.gen:
@@ -69,22 +74,33 @@ class Fixture:
                 raise RuntimeError("native memory rejected request")
             return {"generation":self.gen,"slot":d["slot"],"accepted":True,
                     "controls":self.memory_slot(d["slot"])}
+        if route == "/arc/start":
+            if not self.lib.ecof_arc_start():
+                raise RuntimeError("native arc rejected request")
+            return {"generation":self.gen,"accepted":True,"total_blocks":240}
         pcm=(C.c_int16*FRAMES)()
         snap=(C.c_uint32*56)()
-        if route == "/memory/step":
+        arc_block = 0
+        if route == "/arc/step":
+            arc_block = self.lib.ecof_arc_step(pcm,snap)
+            count = 56 if 1 <= arc_block <= 240 else 0
+        elif route == "/memory/step":
             count = self.lib.ecof_memory_step(pcm,snap)
         else:
             count = self.lib.ecof_step(d["fertility"],d["sharing"],d["pressure"],d["frozen"],pcm,snap)
         if count!=56:
             raise RuntimeError("native fixture rejected request")
         v=list(snap)
-        return {"generation":self.gen,"rate":24000,
+        receipt = {"generation":self.gen,"rate":24000,
                 "pcm":base64.b64encode(struct.pack("<2400h",*pcm)).decode("ascii"),
                 "ticks":v[0],"births":v[1],"deaths":v[2],"gifts":v[3],"moves":v[4],"consumed":v[5],
                 "regime":v[6],"frozen":v[7],"muted":v[8],"controls":v[9:12],
                 "resources":v[12:16],
                 "agents":[dict(zip(("alive","patch","species","trait","energy"),v[i:i+5])) for i in range(16,56,5)],
                 "state_source":"local native core (not device telemetry)"}
+        if arc_block:
+            receipt.update(arc_block=arc_block,arc_remaining=240-arc_block)
+        return receipt
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
@@ -111,17 +127,51 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404,{"error":"not found"})
 
+    def read_body(self):
+        # Only drain an unambiguous, bounded frame. read1 plus an absolute
+        # deadline prevents a trickle sender from renewing the timeout.
+        lengths=self.headers.get_all("Content-Length",[])
+        if (self.headers.get_all("Transfer-Encoding") or len(lengths)!=1 or
+                not 1<=len(lengths[0])<=3 or not lengths[0].isascii() or
+                not lengths[0].isdigit()):
+            raise ValueError("invalid framing")
+        n=int(lengths[0])
+        if not 1<=n<=512:
+            raise ValueError("invalid length")
+        deadline=time.monotonic()+3
+        body=bytearray()
+        try:
+            while len(body)<n:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    raise TimeoutError("body deadline")
+                self.connection.settimeout(remaining)
+                chunk=self.rfile.read1(n-len(body))
+                if not chunk:
+                    raise ValueError("truncated body")
+                body.extend(chunk)
+        finally:
+            self.connection.settimeout(3)
+        return body
+
     def do_POST(self):
-        if not self.local() or self.headers.get("X-Ecophon-Fixture")!="1":
+        authorized=self.local() and self.headers.get("X-Ecophon-Fixture")=="1"
+        if not authorized:
+            # Closing with an unread valid body can abort TCP on Windows,
+            # losing the 403. Drain only the bounded frame, never dispatch it.
+            try:
+                self.read_body()
+            except (ValueError,OSError):
+                pass
             self.reply(403,{"error":"local fixture only"})
             return
         try:
-            n=int(self.headers.get("Content-Length","0"))
-            if not 1<=n<=512 or self.headers.get("Content-Type")!="application/json":
+            body=self.read_body()
+            if self.headers.get("Content-Type")!="application/json":
                 raise ValueError("invalid body")
-            d=json.loads(self.rfile.read(n))
+            d=json.loads(body)
             result=self.server.fixture.handle(self.path,d)
-        except (ValueError,TypeError,UnicodeError):
+        except (ValueError,TypeError,UnicodeError,OSError):
             self.reply(400,{"error":"invalid request"})
         except RuntimeError as e:
             self.reply(409,{"error":str(e)})
