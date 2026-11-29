@@ -1,0 +1,145 @@
+name: QA independent batch 022 CYDaux Windows frame closure
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-022.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-frame-closure:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: techrote/FM-1-CYDaux
+          ref: da4af8cd782eac347b405179eff280a7982d3be0
+          path: companion
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Independently compile and execute corrected native source
+        shell: bash
+        working-directory: companion
+        env:
+          FM1_CYD_SIMULATOR: build/fm1-simulator.exe
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = da4af8cd782eac347b405179eff280a7982d3be0
+          test "$(git rev-parse HEAD:simulator/frame_phase_witness.py)" = bcfee57779fa30f601a576534b5015ddffb1d8f7
+          test "$(git rev-parse HEAD:simulator/qualify_extracted.py)" = c46177a11b8c077649ba721dad05ffa51f179cc7
+          test -z "$(git status --porcelain)"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+          ctest --test-dir build -C Release --output-on-failure
+          python -m unittest discover -s tests/bridge -v
+          python -m unittest discover -s simulator -p 'test_*.py' -v
+          node simulator/test_frontend.cjs build/fm1-simulator.exe
+          node simulator/test_audio_player.cjs
+          node simulator/test_audio_lifecycle.cjs
+          python simulator/frame_phase_witness.py build/fm1-simulator.exe ../receipts/rebuilt-phase
+      - name: Retrieve exact corrected author archives, read only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p archives receipts
+          for id in 15320721138 15320641314; do
+            gh api "repos/techrote/FM-1-CYDaux/actions/artifacts/$id/zip" > "archives/$id.zip"
+          done
+      - name: Independently execute extracted package and standalone, verify full receipts and raw phase evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, re, stat, subprocess, sys, tempfile, zipfile
+          from pathlib import Path, PurePosixPath
+          H = 'da4af8cd782eac347b405179eff280a7982d3be0'
+          D = {15320721138: '65f868da1a056680fb60876eea9d8b302c5d974f86454b755db857b2d8fa0bed',
+               15320641314: 'fcf664b965a538511d152d7f614cad60a4d4d2be5eee80c791806cff64aa8174'}
+          root = Path('companion').resolve()
+          out = Path('receipts').resolve()
+          def need(ok, msg):
+              if not ok: raise RuntimeError(msg)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def git(*args): return subprocess.check_output(['git','-C',str(root),*args], text=True).strip()
+          need(os.name == 'nt' and git('rev-parse','HEAD') == H and not git('status','--porcelain'), 'clean pinned Windows source')
+          tree = git('rev-parse','HEAD^{tree}')
+          def archive(i):
+              p = Path('archives') / f'{i}.zip'
+              need(sha(p.read_bytes()) == D[i], f'outer hash {i}')
+              z = zipfile.ZipFile(p)
+              names = z.namelist()
+              need(len(names)==len(set(n.casefold() for n in names)) and z.testzip() is None, 'ZIP integrity')
+              for entry in z.infolist():
+                  n = entry.filename
+                  q = PurePosixPath(n)
+                  need(not q.is_absolute() and '..' not in q.parts and chr(92) not in n and ':' not in n and not entry.is_dir() and not stat.S_ISLNK(entry.external_attr >> 16), 'unsafe ZIP member '+n)
+              return z
+          delays = [0,0,1,5,10,20,40,60,80,99,100,101,120,199,200,0]
+          profiles = {'xenoresonator-native','zaaggenz-native','grimoire-native'}
+          def check_phase(receipt, directory, binary):
+              need(receipt['result']=='PASS' and receipt['physical_qualification'] is False and receipt['binary_sha256']==sha(binary.read_bytes()), 'phase binary binding')
+              need(set(receipt['results'])==profiles, 'phase profiles')
+              for profile, result in receipt['results'].items():
+                  rows = result['rows']
+                  need([r['delay_ms'] for r in rows]==delays, 'phase schedule')
+                  hashes, frames = set(), set()
+                  for i, row in enumerate(rows):
+                      base = directory / profile / str(i)
+                      pcm, ppm = (base/'audio.pcm').read_bytes(), (base/'frame.ppm').read_bytes()
+                      state = json.loads((base/'state.json').read_bytes())
+                      need(len(pcm)==8192 and any(pcm) and sha(pcm)==row['pcm_sha256'], 'actual phase PCM')
+                      need(len(ppm)==230415 and ppm.startswith(b'P6\x0a320 240\x0a255\x0a') and sha(ppm)==row['frame_sha256'], 'actual phase frame')
+                      need((base/'panic.pcm').read_bytes()==bytes(2048) and row['panic_silence'] is True, 'actual panic')
+                      need(state['held']['noteHeld'] and state['frame']['outputPeak']==row['output_peak'] and state['frame']['telemetryMeters']==row['telemetry_meters'], 'raw state binding')
+                      hashes.add(sha(pcm)); frames.add(sha(ppm))
+                  need(len(hashes)==len(frames)==result['unique_frames']==result['unique_pcm']==1, 'phase invariance '+profile)
+          rebuilt = out/'rebuilt-phase'
+          check_phase(json.loads((rebuilt/'receipt.json').read_bytes()), rebuilt, root/'build/fm1-simulator.exe')
+          failures = []
+          with archive(15320721138) as z, archive(15320641314) as q, tempfile.TemporaryDirectory(prefix='QA corrected original ') as tmp:
+              m = json.loads(z.read('manifest.json'))
+              need(m['source_commit']==H and m['source_tree']==tree and m['source_dirty'] is False and m['platform']=='windows', 'manifest provenance')
+              need(set(m['files'])==set(z.namelist())-{'manifest.json'}, 'manifest coverage')
+              for n, info in m['files'].items():
+                  b=z.read(n)
+                  need(len(b)==info['size'] and sha(b)==info['sha256'], 'manifest digest '+n)
+              z.extractall(tmp)
+              binary=Path(tmp)/'fm1-simulator.exe'
+              for n, extra in [('extracted-package.json',[]), ('extracted-standalone.json',['--standalone'])]:
+                  dest=out/n
+                  try:
+                      subprocess.run([sys.executable,str(root/'simulator/qualify_extracted.py'),tmp,'--output',str(dest),*extra],cwd=root,check=True)
+                      a,b=json.loads(dest.read_bytes()),json.loads(q.read(n))
+                      (out/('author-'+n)).write_bytes(q.read(n))
+                      for receipt in (a,b):
+                          need(receipt['result']=='PASS' and receipt['source_commit']==H and receipt['physical_qualification'] is False and re.fullmatch('[0-9a-f]{64}',receipt['archive_sha256']), 'receipt gate')
+                      need({k:v for k,v in a.items() if k!='archive_sha256'}=={k:v for k,v in b.items() if k!='archive_sha256'}, 'exact successor receipt mismatch '+n)
+                      if not extra:
+                          t=a['transition_matrix']
+                          need(t['result']=='PASS' and t['physical']=='NOT RUN' and t['binary_sha256']==sha(binary.read_bytes()), 'transition binary binding')
+                          need(len(t['arms']['registry'])==81 and len(t['arms']['editors'])==38, 'transition coverage')
+                          check_phase(a['frame_phase'],out/'frame-phase',binary)
+                      else:
+                          need(a['launcher']=='standalone' and a['python_and_compilers_removed_from_path'] is True,'standalone gate')
+                      print('PASS',n)
+                  except Exception as error:
+                      failures.append(f'{n}: {error}')
+              (out/'qa022-receipt.json').write_text(json.dumps({'result':'FAIL' if failures else 'PASS','failures':failures,'source':H,'tree':tree,'original_artifacts':D,'physical':'NOT RUN','run_id':os.environ.get('GITHUB_RUN_ID')},indent=2))
+              need(not failures, '; '.join(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa022-windows-frame-closure
+          path: |
+            receipts/
+            companion/build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
