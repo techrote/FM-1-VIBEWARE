@@ -1,0 +1,114 @@
+name: QA independent batch 021 frozen speech companion pair
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-021.yml', 'qualification/qa021_cydaux_replay.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            binary: build/fm1-simulator
+            ids: '15303088906 15302674694'
+          - os: windows-latest
+            platform: windows
+            binary: build/fm1-simulator.exe
+            ids: '15303593669 15303837236'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: qa
+      - uses: actions/checkout@v4
+        with:
+          repository: techrote/FM-1-CYDaux
+          ref: 96c9d04137d9dd6554d70d848854f2571af7369a
+          path: companion
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Independent clean native build and legacy behavior
+        shell: bash
+        working-directory: companion
+        env:
+          FM1_CYD_SIMULATOR: ${{ matrix.binary }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 96c9d04137d9dd6554d70d848854f2571af7369a
+          test "$(git rev-parse 'HEAD^{tree}')" = ace690bce7319c7081d4064722cc26b3dd566b81
+          test -z "$(git status --porcelain)"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+          ctest --test-dir build -C Release --output-on-failure
+          python -m unittest discover -s tests/bridge -v
+          python -m unittest discover -s simulator -p 'test_*.py' -v
+          node simulator/test_frontend.cjs "${{ matrix.binary }}"
+          node simulator/test_audio_player.cjs
+          node simulator/test_audio_lifecycle.cjs
+          git status --porcelain
+      - name: Retrieve original evaluator and qualification archives (read only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IDS: ${{ matrix.ids }}
+        run: |
+          set -euo pipefail
+          mkdir -p archives
+          for id in $IDS; do
+            gh api "repos/techrote/FM-1-CYDaux/actions/artifacts/$id/zip" > "archives/$id.zip"
+          done
+      - name: Re-execute original package and compare exact receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python qa/qualification/qa021_cydaux_replay.py desktop companion archives receipts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa021-desktop-${{ matrix.platform }}
+          path: |
+            receipts/
+            companion/build/Testing/Temporary/LastTest.log
+  speech:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: techrote/FM-1-CYDaux
+          ref: 96c9d04137d9dd6554d70d848854f2571af7369a
+          path: companion
+          persist-credentials: false
+      - name: Attempt read-only original speech evidence retrieval
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p archives
+          gh api repos/techrote/FM-1-CYDaux/actions/artifacts/15303674494/zip > archives/15303674494.zip
+      - name: Independently rebuild both actual FM-1 speech targets and exercise real controller route
+        run: python3 qa/qualification/qa021_cydaux_replay.py speech companion archives receipts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa021-actual-speech
+          path: |
+            receipts/
+            companion/speech-witness/
+          if-no-files-found: warn
