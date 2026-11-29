@@ -27,4 +27,31 @@ static inline cm_knob_result cm_transform_apply(cm_sample_score *score,
     if(result!=CM_KNOB_REJECT&&applied)*applied=core->lane[cmd->lane].mask;
     return result;
 }
+/* Relative encoder detents, evaluated against the applied audio-owned lane.
+ * Density is saturated, then rotation is applied to the resulting mask. A
+ * saturated density or whole-cycle rotation alone must not redistribute an
+ * irregular pattern. A combined gesture makes one atomic score edit. */
+static inline cm_knob_result cm_transform_relative(cm_sample_score *score,
+        cm_state *core, unsigned lane, int32_t rotation, int32_t density_delta,
+        unsigned anchor, uint16_t *applied) {
+    if(lane>=CM_LANES)return CM_KNOB_REJECT;
+    unsigned n=core->lane[lane].length, mask=core->lane[lane].mask;
+    if(n<1u||n>16u||anchor>=n||mask>=(UINT32_C(1)<<n))return CM_KNOB_REJECT;
+    unsigned hits=0;
+    for(unsigned v=mask;v;v>>=1)hits+=v&1u;
+    unsigned target=density_delta< -(int32_t)hits?0u:
+        density_delta>(int32_t)(n-hits)?n:(unsigned)((int32_t)hits+density_delta);
+    unsigned next=mask;
+    if(target!=hits) {
+        next=0;
+        for(unsigned i=0;i<target;i++)next|=(unsigned)(UINT32_C(1)<<((anchor+i*n/target)%n));
+    }
+    int32_t shift=rotation%(int32_t)n;
+    if(shift<0)shift+=(int32_t)n;
+    next=(unsigned)(((uint32_t)next<<(unsigned)shift)|
+        ((uint32_t)next>>(n-(unsigned)shift)))&((UINT32_C(1)<<n)-1u);
+    cm_knob_result result=cm_score_pattern_edit(score,core,lane,n,next);
+    if(result!=CM_KNOB_REJECT&&applied)*applied=core->lane[lane].mask;
+    return result;
+}
 #endif

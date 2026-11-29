@@ -110,6 +110,7 @@ jobs:
           set -o pipefail
           ./pattern-transform-test.exe | tee pattern-transform.txt
           grep -Fx 'pattern transforms: 4063170 rotations, 1632 spreads, 297 effective / 297 unchanged score cases, 2851200 exact PCM frames, trace 4fd8f568' pattern-transform.txt
+          grep -Fx 'relative encoders: 917490 masks, 54 effective / 9 unchanged score cases, 1512000 exact PCM frames, trace 2a84afe8' pattern-transform.txt
           if [ "$RUNNER_OS" = Linux ]; then
             gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_pattern_transform.c -o pattern-transform-sanitized
             ./pattern-transform-sanitized > pattern-transform-ubsan.txt
