@@ -10,7 +10,7 @@ mkdir "$RES"
 DINGHY=92f17b28f2d05f2f78fd1b160b58475d518902c8
 MHAC=cc132a43b27c1d9f23bf50bca224567af49e208e
 EMU=736aded65c8e2e9d652cf595fca248734483a877
-CORE=03102e8d82148a6dba871024f5944246e0c913e2
+CORE=a08c66afd7471f0c320d415cde730a0abf422c36
 ECO=acdc41839665271372cd69df1d09f5550556c87e
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 checkout() {
@@ -25,6 +25,7 @@ for cc in gcc clang; do
   "$TMP/rate" | tee "$RES/rate-$cc.txt"
 done
 python3 "$HERE/test_elf.py" 2>&1 | tee "$RES/elf-tests.txt"
+python3 "$HERE/grimoire_gesture_witness.py" --test 2>&1 | tee "$RES/grimoire-gesture-tests.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/techrote/FM-1-MHAC.git "$TMP/mhac" "$MHAC"
 checkout https://github.com/techrote/FM-1-VIBEWARE.git "$TMP/core" "$CORE"
@@ -49,6 +50,10 @@ cmp "$TMP/reference.xip.bin" "$TMP/reference-new.xip.bin"
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP/source"
 cd "$TMP/source"
 ORBIT="$TMP/core/instruments/grimoire"
+for cc in gcc clang; do
+  "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I"$ORBIT" "$HERE/test_grimoire_panel_runtime.c" "$ORBIT/orbit.c" -o "$TMP/grimoire-panel"
+  "$TMP/grimoire-panel" | tee "$RES/grimoire-panel-$cc.txt"
+done
 cp "$HERE/grimoire_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ORBIT" -I"$HERE" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/app.o"
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$HERE/include" -Wall -Wextra -Werror -c "$ORBIT/orbit.c" -o "$TMP/orbit.o"
@@ -121,7 +126,11 @@ cmp "$RES/orbit-n3.wav" "$RES/orbit-n3-uc25.wav"
 if cmp -s "$RES/orbit-n3.wav" "$RES/orbit-n9.wav"; then
   echo "FAIL: distinct panel pitch commands aliased" >&2; exit 1
 fi
-echo "actual reference control + Grimoire PCM repeat, alternate flash model, pitch contrast and HOME tail PASS" | tee "$RES/result.txt"
+run_case "$TMP/grimoire.xip.bin" orbit-ribbon p25q80 3 "600-700:N3,900-1000:PLAY,1800-1900:SEQ,3600-3700:HOME"
+run_case "$TMP/grimoire.xip.bin" orbit-ribbon-repeat p25q80 3 "600-700:N3,900-1000:PLAY,1800-1900:SEQ,3600-3700:HOME"
+cmp "$RES/orbit-ribbon.wav" "$RES/orbit-ribbon-repeat.wav"
+python3 "$HERE/grimoire_gesture_witness.py" "$RES" | tee "$RES/grimoire-gesture-witness.txt"
+echo "actual reference control + Grimoire PCM repeat, alternate flash model, pitch contrast, autonomous Ribbon and HOME tail PASS" | tee "$RES/result.txt"
 # No executable or raw XIP uploads until combined distribution rights are resolved.
 
 # Each downstream target runs in a strict subshell; a failure cannot suppress

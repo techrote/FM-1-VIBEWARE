@@ -17,6 +17,7 @@ import zipfile
 
 from elf_xip import flatten
 from case_budget import capture_timeout
+import grimoire_gesture_witness as gesture
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -27,14 +28,14 @@ TC = '0ffe01bde8aaefecee6ec9250cec741a2cd09d2ea2651f430850beefab7db322'
 LINUX_TC = 'cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990'
 URL = 'https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-windows-x64.zip'
 CORES = {
-    'grimoire': ('core', '03102e8d82148a6dba871024f5944246e0c913e2', 'orbit', 'grimoire'),
+    'grimoire': ('core', gesture.CORE_PIN, 'orbit', 'grimoire'),
     'ecophon': ('ecophon_core', 'acdc41839665271372cd69df1d09f5550556c87e', 'ecophon', 'ecophon'),
     'chronomorph': ('chronomorph_core', 'd72ae0401464a7fc6df68ec9c7a28e96996f8998', 'chrono', 'chrono'),
 }
 BASE = '600-700:N3,900-1000:PLAY,3600-3700:HOME'
 PRESET = '600-700:N3,900-1000:PLAY,1700-1900:SCL,3600-3700:HOME'
 CASES = {
-    'grimoire': [('orbit-n3', BASE), ('orbit-n3-repeat', BASE), ('orbit-n9', BASE.replace('N3', 'N9')), ('orbit-n3-uc25', BASE)],
+    'grimoire': [('orbit-n3', BASE), ('orbit-n3-repeat', BASE), ('orbit-n9', BASE.replace('N3', 'N9')), ('orbit-n3-uc25', BASE), *gesture.CASES],
     'ecophon': [('eco-low', BASE), ('eco-low-repeat', BASE), ('eco-high', BASE.replace('N3', 'N24')), ('eco-scarcity', PRESET), ('eco-scarcity-repeat', PRESET)],
     'chronomorph': [('chrono-low', BASE), ('chrono-low-repeat', BASE), ('chrono-warp', BASE.replace('N3', 'N24')), ('chrono-preset', PRESET), ('chrono-preset-repeat', PRESET), ('chrono-tempo', '600-700:N3,900-1000:PLAY,1700:K1:+12,3600-3700:HOME'), ('chrono-score', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('chrono-score-natural', '900-1000:SEQ')],
 }
@@ -198,6 +199,9 @@ def target(name, work, dinghy, tc, results, linux, emu, live):
                 emulated_ms=int(ms), timeout_s=budget, elapsed_s=time.monotonic()-started,
                 process_completed=completed), indent=2))
         (results / (case + '-match.json')).write_text(json.dumps(check_wav(wav, linux / wav.name), indent=2))
+    if name == 'grimoire':
+        receipt = gesture.verify(results)
+        require(receipt == json.loads((linux / 'orbit-ribbon-intervention.json').read_text()), 'Windows gesture receipt differs from Linux')
     live_witness(name, work, results, live, image)
 
 
@@ -261,7 +265,7 @@ def main(linux, results):
 
 
 CONTROLS = {
-    'grimoire': 'PLAY gate, note keys pitch, K1 material, SEL preset, HOME mute',
+    'grimoire': gesture.CONTROLS,
     'ecophon': 'PLAY ecology, K1 fertility, K2 pressure, note keys pressure, SEL regime, HOME mute',
     'chronomorph': 'PLAY transport, K1 tempo, K2 warp, K3 variation, SCL composition, SEQ 12-second score, HOME mute',
 }
@@ -288,6 +292,13 @@ def play(name):
 
 
 class Tests(unittest.TestCase):
+    def test_grimoire_gesture_contract(self):
+        self.assertEqual(CORES['grimoire'][1], gesture.CORE_PIN)
+        self.assertEqual(CASES['grimoire'][-2:], list(gesture.CASES))
+        self.assertEqual(len({name for name, _ in CASES['grimoire']}), 6)
+        self.assertTrue(all(keys.startswith('600-700:N3,900-1000:PLAY,') and keys.endswith('3600-3700:HOME') for _, keys in gesture.CASES))
+        self.assertEqual(CONTROLS['grimoire'], gesture.CONTROLS)
+
     def test_panel(self):
         with tempfile.TemporaryDirectory(prefix='VIBEWARE panel fixture ') as d:
             p = Path(d); film = p / 'panel frames'; film.mkdir()
