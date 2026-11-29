@@ -59,10 +59,11 @@ static inline void xeno_panel_boundary(XenoPanelQueue *q,XenoPanelRuntime *r,int
     q->count=0;q->panic=0;
     /* Even with PLAY off, a material journey advances at the audio clock;
      * panic cancels it and clears the cached sample. */
-    if(!r->playing&&!r->target.perf.morph.active)return;
+    if(!r->playing&&!r->target.perf.morph.active){vw_rate_clear(&r->rate);return;}
     for(uint32_t i=0;i<n;++i) {
         int32_t v=vw_rate_step(&r->rate,xeno_target_next,&r->target);
         if(r->playing) {out[2u*i]+=v;out[2u*i+1u]+=v;}
+        else if(!r->target.perf.morph.active){vw_rate_clear(&r->rate);break;}
     }
 }
 #endif

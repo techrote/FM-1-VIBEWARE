@@ -251,6 +251,8 @@ printf 'xenoresonator_core=%s\n' "$XENO" >> "$RES/pins.txt"
 for cc in gcc clang; do
   "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_panel_runtime.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-panel"
   "$TMP/test-xeno-panel" | tee "$RES/xeno-panel-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_idle_journey.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-idle"
+  "$TMP/test-xeno-idle" | tee "$RES/xeno-idle-$cc.txt"
 done
 cp "$HERE/xeno_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/xeno-app.o"
@@ -267,6 +269,22 @@ run_case "$TMP/xenoresonator.xip.bin" xeno-journey-repeat p25q80 3 "600-700:N3,9
 cmp "$RES/xeno-base.wav" "$RES/xeno-base-repeat.wav"
 cmp "$RES/xeno-journey.wav" "$RES/xeno-journey-repeat.wav"
 live_contrast xeno-base xeno-journey | tee "$RES/xeno-journey-intervention.json"
+run_case "$TMP/xenoresonator.xip.bin" xeno-idle-base p25q80 3 "600-700:N3,2200-2300:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-idle-journey p25q80 3 "600-700:N3,800-900:SEQ,2200-2300:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-idle-journey-repeat p25q80 3 "600-700:N3,800-900:SEQ,2200-2300:PLAY,3600-3700:HOME"
+cmp "$RES/xeno-idle-journey.wav" "$RES/xeno-idle-journey-repeat.wav"
+python3 - "$RES/xeno-idle-base.wav" "$RES/xeno-idle-journey.wav" <<'PY' | tee "$RES/xeno-idle-intervention.json"
+import json, sys, wave
+with wave.open(sys.argv[1], 'rb') as a, wave.open(sys.argv[2], 'rb') as b:
+    assert (a.getnchannels(),a.getsampwidth(),a.getframerate(),a.getnframes()) == (b.getnchannels(),b.getsampwidth(),b.getframerate(),b.getnframes())
+    assert (a.getnchannels(),a.getsampwidth(),a.getframerate()) == (2,2,44100)
+    prefix_a,prefix_b=a.readframes(44100),b.readframes(44100)
+    assert len(prefix_a)==len(prefix_b)==44100*4 and not any(prefix_a) and not any(prefix_b), 'idle prefix not silent'
+    a.setpos(92610); b.setpos(92610)
+    post_a,post_b=a.readframes(39690),b.readframes(39690)
+    assert len(post_a)==len(post_b)==39690*4 and any(post_a) and any(post_b) and post_a!=post_b, 'idle material journey first strike aliased or silent'
+    print(json.dumps(dict(silent_prefix_frames=44100,post_start_frame=92610,post_frames=39690,changed_stereo_frames=sum(post_a[i:i+4]!=post_b[i:i+4] for i in range(0,len(post_a),4)))))
+PY
 echo "Xenoresonator actual target repeat, material journey restrike contrast and HOME tail PASS" | tee "$RES/xenoresonator-result.txt"
 )
 
