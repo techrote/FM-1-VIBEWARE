@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "date": "2026-11-29",
+  "base_main": "805a64b215c50b94634925dc25afe245338a6e1b",
+  "parent": "d92b341a297f92397e00165601ed91a8ca1c5259",
+  "disposition": "HOLD; no main merge authority",
+  "dependency_order": [
+    {
+      "lane": "QA catalogue",
+      "pr": 30,
+      "sha": "eca399a720633c1ffd3674e07c80c52f9ff0cf57",
+      "required": "selector + exact native package tests",
+      "independent": "selector PASS 46213731297; batch 012 original PASS 46208909043, rerun Ecophon FAIL 46213731273",
+      "adoption": "provisional three package refresh",
+      "blocker": "Ecophon Windows 10053 requires QA/CYBER disposition; combined extracted Windows and independent acceptance"
+    },
+    {
+      "lane": "native instruments",
+      "sources": [
+        {
+          "pr": 29,
+          "sha": "ec099e9a282caf8a8ec8e806c45376ec26e93fdc",
+          "artifact": 15288085620,
+          "qa_run": 46208909043
+        },
+        {
+          "pr": 21,
+          "sha": "2a15c3f3fe024367804a220674980e16b9698c23",
+          "artifact": 15285850045,
+          "qa_run": 46208909043
+        },
+        {
+          "pr": 25,
+          "sha": "6f6cbee016631eb06557addd232b728079a67388",
+          "artifact": 15284191639,
+          "qa_run": 46208909043
+        },
+        {
+          "pr": 10,
+          "sha": "a08c66afd7471f0c320d415cde730a0abf422c36",
+          "artifact": 15282500863,
+          "qa_run": 46194241190
+        }
+      ],
+      "adoption": "four private archive pins; no source branch merge",
+      "required": "combined Windows probe and full independent package gate",
+      "blocker": "Ecophon negative above"
+    },
+    {
+      "lane": "existing virtual target",
+      "pr": 35,
+      "sha": "d92b341a297f92397e00165601ed91a8ca1c5259",
+      "required": "Linux + native Windows target, dual endpoints",
+      "independent": "prior source-specific QA; exact combined independent pending",
+      "adoption": "preserved",
+      "blocker": "Windows virtual job 141195620229 in progress at inspection"
+    },
+    {
+      "lane": "ordered Grimoire USB",
+      "pr": 24,
+      "sha": "7ae3f3cbe8e75d48531a3ebcc61c1dd141445783",
+      "required": "actual two-mode USB + cumulative target/companion",
+      "independent": "46213731474 success; await QA formal receipt",
+      "adoption": "not imported",
+      "blocker": "QA formal handoff and shared harness reconciliation"
+    },
+    {
+      "lane": "Ecophon standalone",
+      "pr": 32,
+      "sha": "a12313a03dbe12939c59d037c7bb9f9532ea62db",
+      "required": "Linux/Windows target + independent",
+      "independent": "author 46209692329 2/2 success; independent pending",
+      "adoption": "not imported",
+      "blocker": "QA acceptance and shared harness reconciliation"
+    },
+    {
+      "lane": "Xenoresonator standalone",
+      "pr": 32,
+      "sha": "18808aa16d26c7fd8a8f30cde80075615d82fe6d",
+      "required": "partition-stable idle journey and restart + independent target",
+      "independent": "negative witness 6509/1132272 differences; author corrected successor pending",
+      "adoption": "blocked",
+      "blocker": "PLATFORM fix and independent reproduction"
+    },
+    {
+      "lane": "speech",
+      "pr": 40,
+      "sha": "7e72c35cdb1b29268d6873d88e94de25f6f7306e",
+      "required": "both speech endpoints lifecycle + standalone and independent integration",
+      "independent": "not accepted",
+      "adoption": "deferred",
+      "blocker": "GLOSSOLALIA canonical mapping witness and shared runtime/companion acceptance"
+    }
+  ],
+  "merge_plan": "No merge authorized. Once all applicable software gates and independent cumulative qualification close, freeze PR35 head and ask owner to approve exact candidate against refreshed main; reconcile source PR ancestry/dispositions before merge, avoid duplicate cherry-picks. Rollback by revert of owner-approved integration merge commit (never reset/force main); retain predecessor source-only collection and immutable original artifacts. Physical and rights gates stay separate."
+}
