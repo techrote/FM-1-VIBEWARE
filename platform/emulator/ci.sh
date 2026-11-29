@@ -280,10 +280,12 @@ with wave.open(sys.argv[1], 'rb') as a, wave.open(sys.argv[2], 'rb') as b:
     assert (a.getnchannels(),a.getsampwidth(),a.getframerate()) == (2,2,44100)
     prefix_a,prefix_b=a.readframes(44100),b.readframes(44100)
     assert len(prefix_a)==len(prefix_b)==44100*4 and not any(prefix_a) and not any(prefix_b), 'idle prefix not silent'
-    a.setpos(92610); b.setpos(92610)
-    post_a,post_b=a.readframes(39690),b.readframes(39690)
-    assert len(post_a)==len(post_b)==39690*4 and any(post_a) and any(post_b) and post_a!=post_b, 'idle material journey first strike aliased or silent'
-    print(json.dumps(dict(silent_prefix_frames=44100,post_start_frame=92610,post_frames=39690,changed_stereo_frames=sum(post_a[i:i+4]!=post_b[i:i+4] for i in range(0,len(post_a),4)))))
+    # Include the first attack, not just its tail: the measured predecessor
+    # ceramic strike is shorter than 0.1s and capture starts after boot.
+    a.setpos(44100); b.setpos(44100)
+    post_a,post_b=a.readframes(88200),b.readframes(88200)
+    assert len(post_a)==len(post_b)==88200*4 and any(post_a) and any(post_b) and post_a!=post_b, 'idle material journey first strike aliased or silent'
+    print(json.dumps(dict(silent_prefix_frames=44100,post_start_frame=44100,post_frames=88200,changed_stereo_frames=sum(post_a[i:i+4]!=post_b[i:i+4] for i in range(0,len(post_a),4)))))
 PY
 echo "Xenoresonator actual target repeat, material journey restrike contrast and HOME tail PASS" | tee "$RES/xenoresonator-result.txt"
 )
