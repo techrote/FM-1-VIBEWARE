@@ -10,7 +10,7 @@ import zipfile
 PINS = {'integration':'7ae3f3cbe8e75d48531a3ebcc61c1dd141445783',
         'integration_tree':'db218b888861fe41e2f0fcdb2766b43e7eaa7ef5',
         'cydaux':'5c3d7960ee76132cca95c92394010403f8bd638f',
-        'grimoire':'ca1b83a5f6c8f1e87dea671f93f7e2a6d3bc432f',
+        'grimoire':'a08c66afd7471f0c320d415cde730a0abf422c36',
         'dinghy':'92f17b28f2d05f2f78fd1b160b58475d518902c8',
         'emulator':'736aded65c8e2e9d652cf595fca248734483a877',
         'toolchain_archive':'cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990'}
