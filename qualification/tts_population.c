@@ -38,12 +38,15 @@ int main(int argc,char **argv){
     unsigned idx=v.carrier.segment_index,pos=v.carrier.segment_pos;c.identity=255;assert(cv_controls(&v,c));assert(v.carrier.segment_index==idx&&v.carrier.segment_pos==pos);
     cv_panic(&v);assert(!cv_busy(&v)&&cv_next(&v)==0);
     assert(cv_start(&v,&plan));cv_panic(&v);
+    clock_t start=clock();
     for(unsigned i=0;i<17;i++){
         const corpus_item *item=&corpus[i];
         assert((item->mode==CORPUS_TEXT?vf_plan_text(&plan,item->payload):vf_plan_phonemes(&plan,item->payload))==0);
         c=(CvControls){(uint8_t)(57+item->pitch_delta),(uint8_t)item->rate,128,128,35,180,50};
-        uint64_t a=render(&plan,c,1,0),b=render(&plan,c,1,0);assert(a==b);printf("COMMON %s\n",item->id);
+        render_receipt baseline=render_plan(&plan,c.pitch,c.rate,12345u);
+        uint64_t a=render(&plan,c,1,0),b=render(&plan,c,1,0);assert(a==b);printf("COMMON %s voxform_frames=%llu voxform_hash=%016llx chimera_hash=%016llx\n",item->id,(unsigned long long)baseline.frames,(unsigned long long)baseline.hash,(unsigned long long)a);
     }
+    printf("HOST_CORPUS_CPU_SECONDS=%g\n",(double)(clock()-start)/CLOCKS_PER_SEC);
     assert(vf_plan_phonemes(&plan,"M AE1 SH IY2 N SIL V OW1 K AH L")==0);
     uint64_t distinct[4];
     for(unsigned i=0;i<4;i++){
@@ -68,12 +71,15 @@ int main(int argc,char **argv){
     e.revision=6;e.reference=5;assert(sh_plan(&context,&e,&p,&plan,&c)==SH_REFUSED);
     e=(ShEvent){SH_VERSION,1,SH_CONFLICT,3,1,1,0};p.rule="$x";assert(sh_plan(&context,&e,&p,&plan,&c)==SH_REFUSED&&!context.seen[1]);
     p.rule="$s $e. $c.";assert(sh_plan(&context,&e,&p,&plan,&c)==SH_PLANNED);
+    uint64_t style_hash[SH_STYLE_COUNT];
     for(unsigned i=0;i<SH_STYLE_COUNT;i++){
         sh_init(&context);p=policy(i);
         assert(sh_plan(&context,&e,&p,&plan,&c)==SH_PLANNED);
         if(dir)assert(snprintf(path,sizeof path,"%s/herald-%u.wav",dir,i)>0);
         uint64_t a=render(&plan,c,0,dir?path:0),b=render(&plan,c,0,0);assert(a==b);
+        style_hash[i]=a;for(unsigned j=0;j<i;j++)assert(style_hash[j]!=a);
     }
+    sh_init(&context);p=policy(SH_WHISPER);p.phonemes="AA0 SH IY2";assert(sh_plan(&context,&e,&p,&plan,&c)==SH_PLANNED);assert(plan.segments[0].stress==0);
     printf("POPULATION_NATIVE_PASS common=17 chimera=4 herald=5 sizeof_chimera=%zu sizeof_context=%zu sizeof_plan=%zu\n",sizeof(Chimera),sizeof(ShContext),sizeof(vf_plan));
     return 0;
 }

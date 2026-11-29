@@ -11,16 +11,21 @@
 #error Wrong target audio contract
 #endif
 enum { CAP=4 };
-typedef struct { vf_plan plan; CvControls controls; uint32_t id; uint8_t note; } Event;
+typedef struct { vf_plan plan; CvControls controls; uint32_t id,version; uint8_t note; ShEvent context; } Event;
 typedef struct { CvControls controls; uint32_t version,serial,cutoff; uint8_t mute; } Command;
 static Chimera engine;
 static VwRate rate;
 static Event fifo[CAP];
-static Command wanted={{57,100,128,128,0,180,0},0,0,0,1},slots[2];
+static Command wanted={{57,100,128,128,0,180,0},0,0,0,1},slots[2]={{{57,100,128,128,0,180,0},0,0,0,1},{{57,100,128,128,0,180,0},0,0,0,1}};
 static volatile uint32_t slot,rd,wr,applied,applied_event,overflow,applied_serial;
 static volatile uint8_t owner,active;
-static uint32_t seen_serial,event_id;
- #ifdef POP_HERALD
+static uint32_t seen_serial,event_id,control_version;
+static volatile uint32_t target_audio_blocks,target_audio_max_ticks;
+#ifdef POP_HERALD
+static volatile uint16_t applied_context_revision,applied_context_reference;
+static volatile uint8_t applied_context_source,applied_context_kind;
+#endif
+#ifdef POP_HERALD
 static unsigned style;
 static ShContext context;
 static unsigned source,kind,urgency,certainty;
@@ -31,15 +36,16 @@ static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL 
 static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
 static int space(void){return wr-rd<CAP;}
 static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
-static void enqueue(const vf_plan *p,CvControls controls,uint8_t note){
+static void enqueue(const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
     if(!space()){overflow++;return;}
-    uint32_t w=wr;fifo[w%CAP]=(Event){*p,controls,++event_id,note};
+    uint32_t w=wr;fifo[w%CAP]=(Event){*p,controls,++event_id,wanted.version+1u,note,event_context};
     RING_PUBLISH();wr=w+1u;
     wanted.controls=controls;wanted.mute=0;wanted.version++;publish();
 }
 static void trigger(unsigned note){
     vf_plan plan;
     CvControls c=wanted.controls;
+    ShEvent event_context={0};
     c.pitch=(uint8_t)(note<36?36:note>84?84:note);
     if(!space()){overflow++;return;}
 #ifdef POP_HERALD
@@ -50,32 +56,46 @@ static void trigger(unsigned note){
     ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
     int result=sh_plan(&context,&e,&p,&plan,&c);
     if(result!=SH_PLANNED)return;
+    event_context=e;
 #else
     int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
     if(result!=0||!vf_plan_valid(&plan))return;
 #endif
-    enqueue(&plan,c,(uint8_t)note);
+    enqueue(&plan,c,(uint8_t)note,event_context);
 }
 static int16_t next(void *p){return cv_next((Chimera *)p);}
 static void app_audio(int32_t *out,uint32_t n){
-    Command c=slots[slot];
+    uint32_t started=fm1_ticks();Command c=slots[slot];
     if(!engine.carrier.sample_rate){cv_init(&engine,0x531247u);vw_rate_clear(&rate);}
     if(seen_serial!=c.serial){
         cv_panic(&engine);vw_rate_clear(&rate);seen_serial=c.serial;
         if((uint32_t)(c.cutoff-rd)<0x80000000u)rd=c.cutoff;
         applied_serial=c.serial;
     }
-    if(c.mute){cv_panic(&engine);vw_rate_clear(&rate);owner=0;active=0;applied=c.version;return;}
+    if(c.mute){cv_panic(&engine);vw_rate_clear(&rate);owner=0;active=0;control_version=c.version;applied=c.version;goto metrics;}
     if(rd!=wr){
         RING_PUBLISH();Event e=fifo[rd%CAP];rd++;
         cv_panic(&engine);vw_rate_clear(&rate);
         (void)cv_controls(&engine,e.controls);
-        if(cv_start(&engine,&e.plan)){owner=e.note;applied_event=e.id;}
+        if(cv_start(&engine,&e.plan)){
+            owner=e.note;control_version=e.version;applied_event=e.id;
+#ifdef POP_HERALD
+            applied_context_source=e.context.source;applied_context_kind=e.context.kind;
+            applied_context_revision=e.context.revision;applied_context_reference=e.context.reference;
+#endif
+        }
     }
-    (void)cv_controls(&engine,c.controls);
+    /* Do not let a later queued note overwrite the earlier event's identity or pitch. */
+    if(rd==wr&&c.version!=control_version&&(uint32_t)(c.version-control_version)<0x80000000u){
+        (void)cv_controls(&engine,c.controls);control_version=c.version;
+    }
     for(uint32_t i=0;i<n;i++){int32_t v=vw_rate_step(&rate,next,&engine);out[2u*i]+=v;out[2u*i+1u]+=v;}
     active=(uint8_t)cv_busy(&engine);if(!active)owner=0;
-    applied=c.version;
+    if(rd==wr)applied=control_version;
+metrics:;
+    uint32_t elapsed=fm1_ticks()-started;
+    if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;
+    target_audio_blocks++;
 }
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;

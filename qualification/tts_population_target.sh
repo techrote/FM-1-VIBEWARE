@@ -38,6 +38,8 @@ build(){
   "$TC/llvm-size" -A "$TMP/$name.elf" > "$RES/$name-size.txt"
   "$TC/llvm-nm" "$TMP/$name.elf" > "$RES/$name-symbols.txt"
   python3 "$PLATFORM/elf_xip.py" "$TMP/$name.elf" "$TMP/$name.xip.bin" > "$RES/$name-xip.json"
+  grep -E " (target_audio_blocks|target_audio_max_ticks|applied_event|applied_serial|applied|owner|overflow)$" "$RES/$name-symbols.txt" > "$RES/$name-applied-symbols.txt"
+  test "$(wc -l < "$RES/$name-applied-symbols.txt")" -eq 7
   cp "$TMP/$name.elf" "$RES/$name-target.elf"
   cp "$TMP/$name.xip.bin" "$RES/$name-emulator.xip.bin"
 }
