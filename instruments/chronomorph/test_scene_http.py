@@ -1,5 +1,5 @@
 """Actual local HTTP/native score consumer vs direct control replay."""
-import base64,json,sys,threading,time,urllib.error,urllib.request
+import base64,json,select,socket,sys,threading,time,urllib.error,urllib.request
 from live import Engine,Handler,Server
 
 CUES=[
@@ -104,6 +104,41 @@ with Server(("127.0.0.1",0),Handler) as server:
             for n,row in enumerate(actual):
                 assert row==stripped(direct(b,n+1,CUES[n//20])),(preset,n)
                 imported+=1
+        # Real TCP split-body refusals must not close before the client finishes
+        # sending; rejected requests cannot consume a sequence or change PCM.
+        def raw_post(path,body,headers,split=False):
+            with socket.create_connection(("127.0.0.1",server.server_port),timeout=4) as sock:
+                prefix=(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
+                        "Content-Type: application/json\r\nConnection: close\r\n"+headers+"\r\n").encode("ascii")
+                if split:
+                    sock.sendall(prefix+body[:1])
+                    assert not select.select([sock],[],[],.05)[0],"premature refusal"
+                    sock.sendall(body[1:])
+                else:
+                    sock.sendall(prefix+body)
+                    sock.shutdown(socket.SHUT_WR)
+                response=bytearray()
+                while True:
+                    chunk=sock.recv(4096)
+                    if not chunk: break
+                    response.extend(chunk)
+                return int(response.split(b" ",2)[1])
+        split_count=malformed=0
+        for preset in range(3):
+            t=session(preset)
+            for _ in range(4):
+                body=json.dumps(dict(token=t)).encode()
+                assert raw_post("/panic",body,f"Origin: http://example.invalid\r\nContent-Length: {len(body)}\r\n",True)==403
+                split_count+=1
+            body=json.dumps(dict(token=t,seq=1,playing=1,**CUES[0])).encode()
+            for headers,data in [(f"Content-Length: {len(body)}\r\nContent-Length: {len(body)}\r\n",b""),
+                                 (f"Content-Length: {len(body)}\r\nTransfer-Encoding: chunked\r\n",b""),
+                                 (f"Content-Length: {len(body)+1}\r\n",body)]:
+                assert raw_post("/block",data,headers)==400
+                malformed+=1
+            actual=stripped(direct(t,1,CUES[0]))
+            assert actual==stripped(direct(session(preset),1,CUES[0]))
+        print(f"Split POST: {split_count} complete 403 refusals; {malformed} malformed 400 refusals; 3 exact native PCM/state oracles PASS")
         assert imported==120
         print("Atomic imported score: 120 exact PCM/state blocks, native cue readback, rejection, detached bank and panic PASS")
         assert total==120 and sounding>0

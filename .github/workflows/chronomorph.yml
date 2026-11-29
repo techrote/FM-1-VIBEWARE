@@ -53,6 +53,69 @@ jobs:
             gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_performance.c -o performance-sanitized
             ./performance-sanitized
           fi
+      - name: Sample-clock score callback parity
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic chrono.c test_sample_score.c -o sample-score-test.exe
+          ./sample-score-test.exe
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_sample_score.c -o sample-score-sanitized
+            ./sample-score-sanitized
+          fi
+      - name: Normalized companion knob semantics and actual PCM
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic chrono.c test_control7.c -o control7-test.exe
+          ./control7-test.exe
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_control7.c -o control7-sanitized
+            ./control7-sanitized
+          fi
+      - name: Applied score-control and detached lane edit parity
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic chrono.c test_score_control.c -o score-control-test.exe
+          ./score-control-test.exe
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_score_control.c -o score-control-sanitized
+            ./score-control-sanitized
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: d4cd1662798cbc83838389605a6d28af05170761
+          path: .target-reference
+          persist-credentials: false
+      - name: Detached score events against exact FM-1 runtime rate boundary
+        run: |
+          test "$(git -C ../../.target-reference rev-parse HEAD)" = d4cd1662798cbc83838389605a6d28af05170761
+          test "$(git -C ../../.target-reference rev-parse HEAD:platform/emulator/chrono_runtime.h)" = f8eb3d2374e52f13f7a047f1cd457d7ea114a341
+          test "$(git -C ../../.target-reference rev-parse HEAD:platform/emulator/rate.h)" = 5f568b0e76df2f1082c5b6c037617674c95c5629
+          mkdir -p target-score-evidence
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -I. -I../../.target-reference/platform/emulator chrono.c test_target_score_events.c -o target-score-test.exe
+          set -o pipefail
+          ./target-score-test.exe | tee target-score-evidence/native.txt
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I. -I../../.target-reference/platform/emulator chrono.c test_target_score_events.c -o target-score-sanitized
+            ./target-score-sanitized | tee target-score-evidence/ubsan.txt
+            cmp target-score-evidence/native.txt target-score-evidence/ubsan.txt
+          fi
+          cp score_event.h test_target_score_events.c target-score-evidence/
+          git rev-parse HEAD > target-score-evidence/source-revision.txt
+          git -C ../../.target-reference rev-parse HEAD > target-score-evidence/platform-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chronomorph-target-score-events-${{ runner.os }}
+          path: instruments/chronomorph/target-score-evidence/
+          if-no-files-found: error
+      - name: Relative rhythm transforms and actual-core PCM
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic chrono.c test_pattern_transform.c -o pattern-transform-test.exe
+          set -o pipefail
+          ./pattern-transform-test.exe | tee pattern-transform.txt
+          grep -Fx 'pattern transforms: 4063170 rotations, 1632 spreads, 297 effective / 297 unchanged score cases, 2851200 exact PCM frames, trace 4fd8f568' pattern-transform.txt
+          grep -Fx 'relative encoders: 917490 masks, 54 effective / 9 unchanged score cases, 1512000 exact PCM frames, trace 2a84afe8' pattern-transform.txt
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all chrono.c test_pattern_transform.c -o pattern-transform-sanitized
+            ./pattern-transform-sanitized > pattern-transform-ubsan.txt
+            cmp pattern-transform.txt pattern-transform-ubsan.txt
+          fi
       - name: Live native engine and HTTP controls
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
@@ -116,7 +179,8 @@ jobs:
           python -c "import hashlib,pathlib; expected={'glass-lattice':'d4d889efef0831c5ade6d614c40f66eb3476aaaed777cc465f643cf7f46f246a','broken-meridian':'80ab28577e2f2572708c4dcb2f19b89b0cf9a1585a1c0849d2d9891670d35058','slow-eclipse':'3a0b4ae74b2af0ac426b9ee9fd6ec97c715809b5cbe3d90b25c773785d31c05e'}; actual={p.stem:hashlib.sha256(p.read_bytes()).hexdigest() for p in pathlib.Path('audition').glob('*.wav')}; print(actual); assert actual==expected"
           cp chrono.c chrono.h audition.c server.py smoke.py index.html profile.json README.md chronomorph.exe audition/
           cp live.py live.html live_bridge.c live_test.py browser_test.py chronomorph-live.* audition/
-          cp scene_memory.h test_scene_memory.c test_scene_http.py performance.h test_performance.c audition/
+          cp scene_memory.h test_scene_memory.c test_scene_http.py performance.h test_performance.c test_request_deadline.cjs sample_score.h test_sample_score.c control7.h test_control7.c score_control.h test_score_control.c audition/
+          cp pattern_transform.h test_pattern_transform.c pattern-transform.txt audition/
           git rev-parse HEAD > audition/source-revision.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -140,6 +204,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Request lifetime and cancellation regression
+        run: node test_request_deadline.cjs
       - name: Install pinned browser test driver
         run: |
           python -m pip install playwright==1.57.0
