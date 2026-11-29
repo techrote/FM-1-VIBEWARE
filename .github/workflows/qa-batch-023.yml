@@ -33,6 +33,7 @@ jobs:
           test "$(git rev-parse HEAD)" = da4af8cd782eac347b405179eff280a7982d3be0
           test "$(git rev-parse HEAD:simulator/frame_phase_witness.py)" = bcfee57779fa30f601a576534b5015ddffb1d8f7
           test "$(git rev-parse HEAD:simulator/qualify_extracted.py)" = c46177a11b8c077649ba721dad05ffa51f179cc7
+          test "$(git rev-parse 'HEAD^{tree}')" = 8f07eaed6cfb5a3903e100e042e3ca906a936654
           test -z "$(git status --porcelain)"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --parallel 2
@@ -128,7 +129,7 @@ jobs:
                           need(t['result']=='PASS' and t['physical']=='NOT RUN' and t['binary_sha256']==sha(binary.read_bytes()), 'transition binary binding')
                           need(len(t['arms']['registry'])==81 and len(t['arms']['editors'])==38, 'transition coverage')
                           check_phase(a['frame_phase'],out/'frame-phase',binary)
-                              print('PASS',n)
+                      print('PASS',n)
                   except Exception as error:
                       failures.append(f'{n}: {error}')
               (out/'qa023-receipt.json').write_text(json.dumps({'result':'FAIL' if failures else 'PASS','failures':failures,'source':H,'tree':tree,'original_artifacts':D,'physical':'NOT RUN','run_id':os.environ.get('GITHUB_RUN_ID')},indent=2))
