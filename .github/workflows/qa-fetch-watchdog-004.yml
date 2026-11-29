@@ -1,0 +1,144 @@
+name: QA independent fetch and watchdog recovery
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-fetch-watchdog-004.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-collection:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 23d4b9e361e502a32e10e8c046c996bcc8400c7b
+          path: frozen-integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e6a3a79461c7f2672b266685c1ed3081f384c17c
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify author source-only delivery and independently download original archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-integration rev-parse HEAD)" = 23d4b9e361e502a32e10e8c046c996bcc8400c7b
+          test "$(git -C frozen-qa rev-parse HEAD)" = e6a3a79461c7f2672b266685c1ed3081f384c17c
+          mkdir -p 'QA originals' 'QA selector' receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15271659321/zip" > author.zip
+          echo 'ff4e3e003c0245bc164c9602b489ffe45170ffc55927fa3c899798cb2e71af2a  author.zip' | sha256sum -c -
+          for f in selector.py native-packages.json SELECTOR.md; do
+            git -C frozen-qa show HEAD:catalogue/$f > "QA selector/$f"
+          done
+          git -C frozen-integration show HEAD:integration/collection.py > collection.py
+          git -C frozen-integration show HEAD:integration/README.md > integration-readme.md
+          python - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('author.zip') as z:
+              expected={'collection.py':'collection.py','README.md':'integration-readme.md',
+                        **{'qa-selector/'+n:'QA selector/'+n for n in ('selector.py','native-packages.json','SELECTOR.md')}}
+              assert len(z.namelist())==7 and z.testzip() is None
+              assert set(z.namelist())==set(expected)|{'collection.json','integration-revision.txt'}
+              for a,b in expected.items():
+                  # README may have CRLF from Windows checkout; source content must match.
+                  assert z.read(a).replace(b'\r\n',b'\n')==pathlib.Path(b).read_bytes().replace(b'\r\n',b'\n'),a
+              assert z.read('integration-revision.txt').strip()==b'23d4b9e361e502a32e10e8c046c996bcc8400c7b'
+              pathlib.Path('author-collection.json').write_bytes(z.read('collection.json'))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15257079145/zip" > 'QA originals/chronomorph.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15256006594/zip" > 'QA originals/ecophon.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15246065654/zip" > 'QA originals/xenoresonator.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15245854227/zip" > 'QA originals/grimoire.zip'
+      - name: Actual independent fetch, manual assembly and extracted native probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python collection.py prepare 'QA originals' --out 'QA owner audition'
+          python collection.py fetch 'QA repeat audition' --selector 'QA selector'
+          for name in chronomorph ecophon xenoresonator grimoire; do
+            cmp "QA originals/$name.zip" "QA repeat audition/$name.zip"
+          done
+          cmp 'QA owner audition/collection.json' 'QA repeat audition/collection.json'
+          cmp author-collection.json 'QA owner audition/collection.json'
+          python collection.py probe 'QA repeat audition' --selector 'QA selector' | tee receipts/probe.txt
+          cp 'QA owner audition/collection.json' receipts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-fetched-windows-collection
+          path: receipts/
+  windows-watchdog:
+    runs-on: windows-2025
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e455a68462013e87419b0d229fd718812ea180f
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 44ec816aac62aab1388a7db2d18dd539357f3c4f
+          path: frozen-platform
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact author Linux evidence against independent predecessor
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-qa rev-parse HEAD)" = 9e455a68462013e87419b0d229fd718812ea180f
+          test "$(git -C frozen-platform rev-parse HEAD)" = 44ec816aac62aab1388a7db2d18dd539357f3c4f
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15271616294/zip" > successor.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15271691191/zip" > independent.zip
+          echo '3159944a66fa1405a3ca64d9aef96f28303d375533d13b1fec1098cb22390bc0  successor.zip' | sha256sum -c -
+          echo '36ad959f02c522d57548f07b662d57ce22a352c1a56f4ccfd45d213c772cbc0d  independent.zip' | sha256sum -c -
+          mkdir -p receipts
+          python - <<'PY' | tee receipts/linux-lineage.json
+          import sys, zipfile, json
+          sys.path.insert(0,'frozen-qa/qualification')
+          import chrono_target_receipt as oracle
+          with zipfile.ZipFile('independent.zip') as a, zipfile.ZipFile('successor.zip') as b:
+              for z in (a,b):
+                  assert len(z.namelist())==len(set(z.namelist())) and z.testzip() is None
+              old=oracle.inspect(a.read)
+              assert old==json.loads(a.read('qa-chrono-receipt.json'))
+              oracle.PINS=dict(oracle.PINS,platform='44ec816aac62aab1388a7db2d18dd539357f3c4f')
+              new=oracle.inspect(b.read)
+              assert old==dict(new,pins=old['pins'])
+              watchdog=json.loads(b.read('chrono-score-natural-watchdog.json'))
+              assert watchdog['emulated_ms']==14500 and watchdog['timeout_s']==967 and watchdog['exit_code']==0
+              assert 0<watchdog['elapsed_s']<=967
+              for name in new['wav_sha256']:
+                  assert a.read('chrono-'+name+'.wav')==b.read('chrono-'+name+'.wav')
+              b.extractall('linux evidence')
+              print(json.dumps(dict(new,watchdog=watchdog),sort_keys=True))
+          PY
+      - name: Actual native Windows target rebuild, headless and live parity
+        working-directory: frozen-platform
+        run: |
+          if ((git rev-parse HEAD) -ne '44ec816aac62aab1388a7db2d18dd539357f3c4f') { throw 'wrong frozen source' }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py "../linux evidence" "../windows results"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-watchdog-windows-virtual
+          path: |
+            receipts/
+            windows results/

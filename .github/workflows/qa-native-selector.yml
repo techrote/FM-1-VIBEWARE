@@ -41,7 +41,11 @@ jobs:
       - name: Stage source-only selector
         run: |
           mkdir -p selector
-          cp catalogue/selector.py catalogue/native-packages.json catalogue/SELECTOR.md selector/
+          set -euo pipefail
+          for f in selector.py native-packages.json SELECTOR.md; do
+            git show "HEAD:catalogue/$f" > "selector/$f"
+            test "$(git hash-object --no-filters "selector/$f")" = "$(git rev-parse "HEAD:catalogue/$f")"
+          done
           git rev-parse HEAD > selector/source-revision.txt
       - uses: actions/upload-artifact@v4
         with:

@@ -1,0 +1,265 @@
+name: QA independent batch 015 Chronomorph transport and cumulative Grimoire bridge
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-015.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - instrument: 'chronomorph'
+            ref: 'fc82c04090d0d54fe33e7fe147af02002cf5f80d'
+            run: 46220606851
+            artifact: 15292924985
+            digest: '6755d71a99dc855cb33316b2103c9b4853c0665ce987ed3a48225feadddd523c'
+            core: 'chrono.c'
+            bridge: 'live_bridge.c'
+            library: 'chronomorph-live.dll'
+            tests: 'live_test.py test_scene_http.py'
+            regression: 'test_score_control.c'
+            trace: '0403a112'
+            count: 7020
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cf4b7a75ad5cc00aa8e67799478e9276cdb0ef39
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: frozen
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d4cd1662798cbc83838389605a6d28af05170761
+          path: frozen-platform
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original full archive, exact sources and actual native DLL controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTRUMENT: ${{ matrix.instrument }}
+          REF: ${{ matrix.ref }}
+          RUN: ${{ matrix.run }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+          CORE: ${{ matrix.core }}
+          BRIDGE: ${{ matrix.bridge }}
+          LIBRARY: ${{ matrix.library }}
+          TESTS: ${{ matrix.tests }}
+          REGRESSION: ${{ matrix.regression }}
+          TRACE: ${{ matrix.trace }}
+          COUNT: ${{ matrix.count }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          test "$(git -C frozen-platform rev-parse HEAD)" = d4cd1662798cbc83838389605a6d28af05170761
+          test "$(git -C frozen-platform rev-parse HEAD:platform/emulator/rate.h)" = 5f568b0e76df2f1082c5b6c037617674c95c5629
+          test "$(git -C frozen-qa rev-parse HEAD)" = cf4b7a75ad5cc00aa8e67799478e9276cdb0ef39
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > original.zip
+          echo "$DIGEST  original.zip" | sha256sum -c -
+          mkdir -p receipts 'QA extracted package' 'QA clean rebuild'
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, sys, wave, zipfile
+          from pathlib import Path
+          e=os.environ
+          sys.path.insert(0,'frozen-qa/catalogue')
+          import selector
+          name=e['INSTRUMENT']
+          p=dict(selector.catalogue()[name], source=e['REF'],run=int(e['RUN']),
+                 artifact=int(e['ARTIFACT']),sha256=e['DIGEST'],qa_run=None)
+          root=Path('QA extracted package').resolve()
+          wavs=selector.verified_extract(Path('original.zip'),root,p)
+          assert wavs, 'no audio demos'
+          source_dirs=['instruments/'+name]
+          if name=='grimoire': source_dirs+=['companion/grimoire']
+          verified={}
+          for f in sorted(root.iterdir()):
+              if not f.is_file() or f.suffix.lower() not in ('.c','.h','.py','.html','.js','.cjs'):
+                  continue
+              paths=[d+'/'+f.name for d in source_dirs if (Path('frozen')/d/f.name).is_file()]
+              if f.name=='rate.h':
+                  assert name=='xenoresonator'
+                  raw=subprocess.check_output(['git','-C','frozen-platform','show','HEAD:platform/emulator/rate.h'])
+                  assert f.read_bytes().replace(b'\r\n',b'\n')==raw.replace(b'\r\n',b'\n')
+                  verified[f.name]=[('frozen-platform:platform/emulator/rate.h',hashlib.sha256(raw).hexdigest())]
+                  continue
+              assert paths, 'unmapped packaged source '+f.name
+              raw=f.read_bytes().replace(b'\r\n',b'\n')
+              matches=[]
+              for path in paths:
+                  expected=subprocess.check_output(['git','-C','frozen','show','HEAD:'+path])
+                  if raw==expected.replace(b'\r\n',b'\n'):
+                      matches.append((path,hashlib.sha256(expected).hexdigest()))
+              assert matches,'packaged source mismatch '+f.name
+              verified[f.name]=matches
+          assert p['entry'] in verified and all(t in verified for t in e['TESTS'].split())
+          rev=root/'source-revision.txt'
+          if rev.exists(): assert rev.read_text().strip()==e['REF']
+          audio={}
+          for name_wav in wavs:
+              f=root/name_wav
+              with wave.open(str(f),'rb') as w:
+                  n=w.getnframes(); pcm=w.readframes(n)
+                  assert n>0 and w.getcomptype()=='NONE' and len(pcm)==n*w.getnchannels()*w.getsampwidth() and any(pcm)
+                  audio[name_wav]={'frames':n,'rate':w.getframerate(),'channels':w.getnchannels(),'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
+          # Exercise the shipped entrypoint with the exact archive DLL.
+          selector.launch(root,p,probe=True)
+          receipt={'source':e['REF'],'run':e['RUN'],'artifact':e['ARTIFACT'],'archive_sha256':e['DIGEST'],
+                   'source_files':verified,'wavs':audio,
+                   'rights':'Private evaluation only; no distribution or physical qualification authorized'}
+          Path('receipts/archive.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+          PY
+          src="frozen/instruments/$INSTRUMENT"
+          bridge="$src/$BRIDGE"
+          if [ "$INSTRUMENT" = grimoire ]; then bridge="frozen/companion/grimoire/$BRIDGE"; fi
+          flags=()
+          if [ "$INSTRUMENT" = chronomorph ]; then flags+=('-Wl,--export-all-symbols'); fi
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -shared "${flags[@]}" "$src/$CORE" "$bridge" -o "QA clean rebuild/$LIBRARY"
+          gcc -std=c11 -O2 -Wall -Wextra -Werror "$src/$CORE" "$src/$REGRESSION" -o 'QA clean rebuild/regression.exe'
+          if [ "$INSTRUMENT" = ecophon ]; then
+            'QA clean rebuild/regression.exe' 'QA clean rebuild/tide.pcm' | tee receipts/native-regression.txt
+            echo '484b028df1cbf076e1aba28dc467ccc5e99043f2a549453fc7fcd0ba54061656  QA clean rebuild/tide.pcm' | sha256sum -c -
+          else
+            'QA clean rebuild/regression.exe' | tee receipts/native-regression.txt
+          fi
+          grep -F "$TRACE" receipts/native-regression.txt
+          grep -E "(^|[^0-9])$COUNT([^0-9]|$)" receipts/native-regression.txt
+          # New target-rate tests use the actual frozen shared platform header,
+          # while the existing native regression and DLL control gates remain intact.
+          case "$INSTRUMENT" in
+            xenoresonator) fixture=test_target_performance.c; target_trace=3947c9fe; target_count=2851800 ;;
+            ecophon) fixture=test_target_performance.c; target_trace=f724d125; target_count=4553619 ;;
+            chronomorph) fixture=test_target_score_events.c; target_trace=99de4ae5; target_count=5953500 ;;
+            *) exit 1 ;;
+          esac
+          for opt in O0 O2; do
+            gcc -std=c11 -"$opt" -Wall -Wextra -Werror -pedantic -I frozen-platform/platform/emulator -I "$src" "$src/$CORE" "$src/$fixture" -o "QA clean rebuild/target-$opt.exe"
+            "QA clean rebuild/target-$opt.exe" | tee "receipts/target-$opt.txt"
+            grep -F "$target_trace" "receipts/target-$opt.txt"
+            grep -E "(^|[^0-9])$target_count([^0-9]|$)" "receipts/target-$opt.txt"
+          done
+          cmp receipts/target-O0.txt receipts/target-O2.txt
+          # New exact musical witnesses, without removing any previous gate.
+          case "$INSTRUMENT" in
+            xenoresonator)
+              grep -Fx '6664404 factory PCM frames; 3573185 sounding; 3091219 silent; 72 journeys; trace c6f7f378; view 40 bytes' receipts/target-O2.txt
+              ;;
+            ecophon)
+              grep -Fx 'PASS 5292 automation/readback cases, 10511235 exact PCM frames; trace ae7c4cd5; view 28 B' receipts/target-O2.txt
+              grep -Fx 'PASS 12 target-rate habitat memory journeys, 7024110 exact PCM frames; trace 2adc69ac; slots view 7 B' receipts/target-O2.txt
+              ;;
+            chronomorph)
+              for opt in O0 O2; do
+                gcc -std=c11 -"$opt" -Wall -Wextra -Werror -pedantic "$src/$CORE" "$src/test_pattern_transform.c" -o "QA clean rebuild/transform-$opt.exe"
+                "QA clean rebuild/transform-$opt.exe" | tee "receipts/transform-$opt.txt"
+                grep -Fx 'pattern transforms: 4063170 rotations, 1632 spreads, 297 effective / 297 unchanged score cases, 2851200 exact PCM frames, trace 4fd8f568' "receipts/transform-$opt.txt"
+                grep -Fx 'relative encoders: 917490 masks, 54 effective / 9 unchanged score cases, 1512000 exact PCM frames, trace 2a84afe8' "receipts/transform-$opt.txt"
+              done
+              cmp receipts/transform-O0.txt receipts/transform-O2.txt
+              ;;
+          esac
+          cd 'QA extracted package'
+          for t in $TESTS; do
+            python "$t" "./$LIBRARY" | tee "../receipts/packaged-$t.txt"
+            python "$t" "../QA clean rebuild/$LIBRARY" | tee "../receipts/rebuilt-$t.txt"
+          done
+          for t in $TESTS; do
+            cmp "../receipts/packaged-$t.txt" "../receipts/rebuilt-$t.txt"
+          done
+          grep -Fx 'Split POST: 12 complete 403 refusals; 9 malformed 400 refusals; 3 exact native PCM/state oracles PASS' ../receipts/rebuilt-test_scene_http.py.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-015-package-${{ matrix.instrument }}
+          path: receipts/
+
+  cumulative-grimoire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      VIBEWARE_USB_INSTRUMENT: grimoire
+      CYDAUX_REF: 6216f961865c1645e4107e309459ffac4317f67f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8530e4f8b1971b7e7ca03c13464b279e4cef89d3
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7234a6b1f534a70450d5388fd9c07af1a3046cde
+          path: cumulative
+          persist-credentials: false
+      - name: Clean cumulative target and actual shared bridge execution
+        run: |
+          set -euo pipefail
+          test "$(git -C cumulative rev-parse HEAD)" = 7234a6b1f534a70450d5388fd9c07af1a3046cde
+          test "$(git -C cumulative rev-parse 'HEAD^{tree}')" = 87c994420dc5a1e475cdbff02a1b2e422381e26e
+          test "$(git -C frozen-qa rev-parse HEAD)" = 8530e4f8b1971b7e7ca03c13464b279e4cef89d3
+          bash cumulative/platform/companion/ci.sh
+      - name: Verify independent PCM, source, ordered controls and shared bridge witnesses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15294660687/zip" > original.zip
+          echo 'c7c9b7ad6bd50a6628d0d36e7373ae5530790ab8c4455177f32232097a0662e0  original.zip' | sha256sum -c -
+          python3 - <<'PY' | tee receipts/cumulative-grimoire.json
+          import json, pathlib, sys, zipfile
+          sys.path.insert(0,'frozen-qa/qualification')
+          import grimoire_ordered_receipt as oracle
+          oracle.PINS.update(integration='7234a6b1f534a70450d5388fd9c07af1a3046cde',
+                             integration_tree='87c994420dc5a1e475cdbff02a1b2e422381e26e',
+                             cydaux='6216f961865c1645e4107e309459ffac4317f67f')
+          oracle.ARCHIVE='c7c9b7ad6bd50a6628d0d36e7373ae5530790ab8c4455177f32232097a0662e0'
+          sys.argv=['oracle','original.zip','cumulative/companion-results']
+          oracle.main()
+          def validate(b):
+              assert b['status']=='PASS' and b['instrument']=='grimoire'
+              assert b['physical']=='NOT RUN' and 'actual emulated USB' in b['route']
+              w=b['witnesses']
+              assert w['strike']['nonzero']>0 and w['pressure_recovery_strike']['nonzero']>0
+              for k in ('panic','socket_drop','pre_discovery_stale_forward','stale_session',
+                        'version_profile_refusal','bridge_timeout','malformed_frame',
+                        'malformed_stale_replay','pressure_panic','pressure_stale_note','pressure_recovery_panic'):
+                  assert w[k]['samples']>0 and w[k]['nonzero']==0,k
+              q=w['pressure_queue']
+              assert 0<q['peak_bytes']<=q['limit_bytes']==16384
+              assert q['overflow_frames']>0 and q['retired_queue_bytes']==0
+              assert w['malformed_cy1_bridge_refusals']==3
+              touch=w['touch_performance']
+              assert len(touch)==2 and touch[0]['device_xy']!=touch[1]['device_xy']
+              assert all(t['pcm']['nonzero']>0 and t['panic_tail']['nonzero']==0 for t in touch)
+              assert touch[0]['pcm']['hash']!=touch[1]['pcm']['hash']
+              assert w['local_sequence']['panic_tail']['nonzero']==0
+              assert w['local_sequence']['retired_tail']['nonzero']==0
+              assert set(b['witnesses']['bridge_refusals'])=={'protocol','token','preauth MIDI','unknown profile','out-of-range MIDI'}
+              return b
+          with zipfile.ZipFile('original.zip') as z:
+              a=validate(json.loads(z.read('bridge-usb.json')))
+          b=validate(json.loads(pathlib.Path('cumulative/companion-results/bridge-usb.json').read_bytes()))
+          assert a==b,'author/rebuilt bridge witness divergence'
+          print(json.dumps({'bridge':b,'disposition':'virtual-only; physical HOLD'},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-015-cumulative-grimoire
+          path: |
+            receipts/
+            cumulative/companion-results/

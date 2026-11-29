@@ -1,0 +1,193 @@
+name: QA independent batch 010 editor and gesture virtual targets
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-010.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  target-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5029113637d8379751c6592e840877743c0f4099
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: af4f208ab8bfebc9aa7a6f177e070d0153a01d20
+          path: frozen-platform
+          persist-credentials: false
+      - name: Independent exact event-runtime target build and actual emulation
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-platform rev-parse HEAD)" = af4f208ab8bfebc9aa7a6f177e070d0153a01d20
+          bash frozen-platform/platform/emulator/ci.sh
+      - name: Verify actual author and independent PCM, target identity and event regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15282630387/zip" > original.zip
+          echo '3f13c54b17a187ab0c367e8f59882a052560df4b5296e465884842180be37aea  original.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import json, pathlib, re, sys, zipfile
+          sys.path.insert(0,'frozen-qa/qualification')
+          import chrono_target_receipt as oracle
+          root=pathlib.Path('frozen-platform/platform-results')
+          oracle.PINS=dict(oracle.PINS,platform='af4f208ab8bfebc9aa7a6f177e070d0153a01d20',chronomorph_core='d72ae0401464a7fc6df68ec9c7a28e96996f8998')
+          with zipfile.ZipFile('original.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              xip=json.loads(z.read('chronomorph-xip.json'))
+              assert (xip['purpose'],xip['bytes'],xip['xip_sha256'])==('emulator-only',58452,'5c6dce707ae04d4d529a6f5a043585bcbb2300d5e75d45d32ba7419538737749')
+              assert xip==json.loads((root/'chronomorph-xip.json').read_bytes())
+              def inspect(read):
+                  pins=dict(line.split('=',1) for line in read('pins.txt').decode().splitlines())
+                  assert pins==oracle.PINS
+                  assert read('chronomorph.map').strip() and b'.bss' in read('chronomorph-size.txt')
+                  names=('low','low-repeat','warp','preset','preset-repeat','tempo','score','score-natural','pattern')
+                  frames, hashes={}, {}
+                  for name in names:
+                      frames[name],hashes[name]=oracle.pcm(read,'chrono-'+name)
+                  assert hashes['low']==hashes['low-repeat'] and hashes['preset']==hashes['preset-repeat']
+                  base=frames['low']; changed={}
+                  for name in ('warp','preset','tempo','score','pattern'):
+                      alt=frames[name]
+                      assert len(alt)==len(base) and alt!=base
+                      if name!='warp':
+                          assert base[:oracle.RATE]==alt[:oracle.RATE]
+                          changed[name]=sum(a!=b for a,b in zip(base[92610:132300],alt[92610:132300]))
+                          assert changed[name]>1000
+                  assert changed['pattern']==11808
+                  natural=frames['score-natural']; rate=oracle.RATE
+                  assert len(natural)>=13*rate+rate//2
+                  cues=[sum(x!=0 for x in natural[t*rate:(t+2)*rate]) for t in (1,5,9)]
+                  assert min(cues)>rate//2 and not any(natural[13*rate:]) and not any(natural[:rate//4])
+                  watchdog=json.loads(read('chrono-score-natural-watchdog.json'))
+                  assert watchdog['emulated_ms']==14500 and watchdog['timeout_s']==967 and watchdog['exit_code']==0 and 0<watchdog['elapsed_s']<=967
+                  return dict(pins=pins,xip=xip,wav_sha256=hashes,changed_frames=changed,natural_cues=cues,natural_silent_frames=len(natural)-13*rate)
+              a=inspect(z.read)
+              b=inspect(lambda n:(root/n).read_bytes())
+              assert a==b
+              for cc in ('gcc','clang'):
+                  n='chronomorph-panel-events-'+cc+'.txt'
+                  actual=(root/n).read_bytes()
+                  # Frozen af4f208a adds three ordered pattern/HOME oracle blocks; batch 010 originally failed at the stale predecessor receipt.
+                  assert actual.strip()==b'Chronomorph event boundary PASS: 20341 exact PCM/state blocks (7794 sounding/12547 silent), trace 9ec84915, panel queue 164 bytes'
+                  assert actual==z.read(n)
+                  n='chronomorph-edit-ingress-'+cc+'.txt'
+                  actual=(root/n).read_bytes()
+                  assert b'23ae4b19' in actual and b'4851' in actual and b'capacity 8' in actual
+                  assert actual==z.read(n)
+                  n='chronomorph-pattern-toggle-'+cc+'.txt'
+                  actual=(root/n).read_bytes()
+                  assert b'2592 cases' in actual and b'666144 PCM samples' in actual and b'6e987d85' in actual
+                  assert actual==z.read(n)
+              (root/'qa-event-runtime-receipt.json').write_text(json.dumps(b,sort_keys=True,indent=2))
+              print(json.dumps(b,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-010-linux-virtual
+          path: frozen-platform/platform-results/
+  target-windows:
+    needs: target-linux
+    runs-on: windows-2025
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: af4f208ab8bfebc9aa7a6f177e070d0153a01d20
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-batch-010-linux-virtual
+          path: linux evidence
+      - name: Independently rebuild and execute exact event runtime on native Windows
+        run: |
+          if ((git rev-parse HEAD) -ne 'af4f208ab8bfebc9aa7a6f177e070d0153a01d20') { throw 'wrong frozen source' }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py "linux evidence" "windows results"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-010-windows-virtual
+          path: windows results/
+
+  grimoire-target-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 61e6ba0d7f95d392ab2eff885a3642ce7e8f7117
+          path: frozen-platform
+          persist-credentials: false
+      - name: Independently rebuild and execute frozen standalone gesture firmware
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-platform rev-parse HEAD)" = 61e6ba0d7f95d392ab2eff885a3642ce7e8f7117
+          bash frozen-platform/platform/emulator/ci.sh
+      - name: Independently inspect actual emitted PCM, XIP, control and source evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15284081383/zip" > original.zip
+          echo '25558c23fd242293e082a287acf358b706ad331888f092444de2936381901ff2  original.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import io, json, pathlib, struct, wave, zipfile, hashlib
+          root=pathlib.Path('frozen-platform/platform-results')
+          expected_pins={'platform':'61e6ba0d7f95d392ab2eff885a3642ce7e8f7117','dinghy':'92f17b28f2d05f2f78fd1b160b58475d518902c8','mhac':'cc132a43b27c1d9f23bf50bca224567af49e208e','emu':'736aded65c8e2e9d652cf595fca248734483a877','core':'a08c66afd7471f0c320d415cde730a0abf422c36','toolchain_archive_sha256':'cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990'}
+          names=('orbit-n3','orbit-n3-repeat','orbit-n9','orbit-n3-uc25','orbit-ribbon','orbit-ribbon-repeat','scope-reference')
+          with zipfile.ZipFile('original.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              def inspect(read):
+                  pins=dict(line.split('=',1) for line in read('pins.txt').decode().splitlines())
+                  assert pins==expected_pins
+                  xip=json.loads(read('grimoire-xip.json'))
+                  assert (xip['purpose'],xip['bytes'],xip['xip_sha256'])==('emulator-only',55828,'f79f3e086c79f74441ee842efbb501bb965c8407ef68a031cbafe99ce315ebf9')
+                  assert read('grimoire.map').strip() and read('grimoire-size.txt').strip()
+                  pcm, hashes={}, {}
+                  for name in names:
+                      raw=read(name+'.wav')
+                      with wave.open(io.BytesIO(raw)) as w:
+                          assert (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getcomptype())==(44100,2,2,'NONE')
+                          n=w.getnframes()
+                          frames=w.readframes(n)
+                          assert n>=132300 and len(frames)==n*4
+                      pcm[name]=list(struct.iter_unpack('<hh',frames))
+                      assert any(a or b for a,b in pcm[name])
+                      assert not any(a or b for a,b in pcm[name][-22050:])
+                      hashes[name]=hashlib.sha256(raw).hexdigest()
+                  assert hashes['orbit-n3']==hashes['orbit-n3-repeat']==hashes['orbit-n3-uc25']
+                  assert hashes['orbit-ribbon']==hashes['orbit-ribbon-repeat']
+                  assert hashes['orbit-n9']!=hashes['orbit-n3']
+                  base,alt=pcm['orbit-n3'],pcm['orbit-ribbon']
+                  assert len(base)==len(alt) and base[:44100]==alt[:44100]
+                  changed=sum(a!=b for a,b in zip(base[92610:132300],alt[92610:132300]))
+                  assert changed==39685
+                  for cc in ('gcc','clang'):
+                      r=read('grimoire-panel-'+cc+'.txt')
+                      assert b'5400 exact blocks' in r and b'1387800 stereo frames' in r and b'nine HOME/full-queue barriers' in r
+                  return dict(pins=pins,xip=xip,wav_sha256=hashes,changed_stereo_frames=changed)
+              a=inspect(z.read)
+              b=inspect(lambda n:(root/n).read_bytes())
+              assert a==b
+              (root/'qa-gesture-receipt.json').write_text(json.dumps(b,sort_keys=True,indent=2))
+              print(json.dumps(b,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-010-grimoire-linux-virtual
+          path: frozen-platform/platform-results/

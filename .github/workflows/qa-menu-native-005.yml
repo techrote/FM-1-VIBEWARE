@@ -1,0 +1,269 @@
+name: QA independent menu and native performance successors
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-menu-native-005.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-collection:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b2c0a96f67ebe05cec52b87c664e0f4d93571e4f
+          path: frozen-integration
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e6a3a79461c7f2672b266685c1ed3081f384c17c
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify author source-only delivery and independently download original archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-integration rev-parse HEAD)" = b2c0a96f67ebe05cec52b87c664e0f4d93571e4f
+          test "$(git -C frozen-qa rev-parse HEAD)" = e6a3a79461c7f2672b266685c1ed3081f384c17c
+          mkdir -p 'QA originals' 'QA selector' receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15273694474/zip" > author.zip
+          echo 'a514ff43c7e68200555cca57d7c83d9432abb1b45e7afd2cc1da4ae3be09b2fa  author.zip' | sha256sum -c -
+          for f in selector.py native-packages.json SELECTOR.md; do
+            git -C frozen-qa show HEAD:catalogue/$f > "QA selector/$f"
+          done
+          git -C frozen-integration show HEAD:integration/collection.py > collection.py
+          git -C frozen-integration show HEAD:integration/README.md > integration-readme.md
+          for f in audition.py Audition.cmd test_audition.py; do
+            git -C frozen-integration show HEAD:integration/$f > "$f"
+          done
+          python - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('author.zip') as z:
+              expected={'collection.py':'collection.py','README.md':'integration-readme.md',
+                        **{n:n for n in ('audition.py','Audition.cmd','test_audition.py')},
+                        **{'qa-selector/'+n:'QA selector/'+n for n in ('selector.py','native-packages.json','SELECTOR.md')}}
+              assert len(z.namelist())==10 and z.testzip() is None
+              assert set(z.namelist())==set(expected)|{'collection.json','integration-revision.txt'}
+              for a,b in expected.items():
+                  # README may have CRLF from Windows checkout; source content must match.
+                  assert z.read(a).replace(b'\r\n',b'\n')==pathlib.Path(b).read_bytes().replace(b'\r\n',b'\n'),a
+              assert z.read('integration-revision.txt').strip()==b'b2c0a96f67ebe05cec52b87c664e0f4d93571e4f'
+              pathlib.Path('author-collection.json').write_bytes(z.read('collection.json'))
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15257079145/zip" > 'QA originals/chronomorph.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15256006594/zip" > 'QA originals/ecophon.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15246065654/zip" > 'QA originals/xenoresonator.zip'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15245854227/zip" > 'QA originals/grimoire.zip'
+      - name: Actual independent fetch, manual assembly and extracted native probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python collection.py prepare 'QA originals' --out 'QA owner audition'
+          python collection.py fetch 'QA repeat audition' --selector 'QA selector'
+          for name in chronomorph ecophon xenoresonator grimoire; do
+            cmp "QA originals/$name.zip" "QA repeat audition/$name.zip"
+          done
+          cmp 'QA owner audition/collection.json' 'QA repeat audition/collection.json'
+          cmp author-collection.json 'QA owner audition/collection.json'
+          python collection.py probe 'QA repeat audition' --selector 'QA selector' | tee receipts/probe.txt
+          cp 'QA owner audition/collection.json' receipts/
+          # Exercise the actual distributed menu, not merely its mock routing tests.
+          mkdir -p qa-selector
+          cp 'QA selector/'* qa-selector/
+          python - <<'PY' | tee receipts/menu.txt
+          import subprocess, sys, pathlib
+          root=pathlib.Path('QA repeat audition').resolve()
+          for i,name in enumerate(('chronomorph','ecophon','xenoresonator','grimoire'),1):
+              p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input=f'{i}\n',text=True,capture_output=True,timeout=60)
+              print(p.stdout,p.stderr,sep='\n')
+              assert p.returncode==0 and p.stdout.count('actual local native server ready:')==1 and any(name in line.lower() and 'actual local native server ready:' in line for line in p.stdout.splitlines())
+          # Cancel must not launch any process, and a corrupted original must fail closed.
+          p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input='q\n',text=True,capture_output=True,timeout=10)
+          assert p.returncode==0 and 'actual local native server ready:' not in p.stdout
+          f=root/'chronomorph.zip'; f.write_bytes(f.read_bytes()+b'bad')
+          p=subprocess.run([sys.executable,'audition.py','--directory',str(root),'--probe'],input='1\n',text=True,capture_output=True,timeout=10)
+          assert p.returncode!=0 and 'SHA-256 mismatch' in p.stderr and 'actual local native server ready:' not in p.stdout
+          print('PASS four real menu routes, cancel, corrupt archive refusal')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-menu-windows-collection
+          path: receipts/
+  native-performance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            instrument: xenoresonator
+            ref: 96d1d10b28afdad1b5ada78df36479aed0966915
+            artifact: 15271056160
+            digest: 8dfc708649b9438a5c981ae105d0f5fcdbbe35efc8b0b8dc97d1bdca01290c00
+            core: xeno.c
+            test: test_sample_performance.c
+            header: sample_performance.h
+            trace: 'a3ba490a'
+            count: 144
+          - os: windows-latest
+            instrument: xenoresonator
+            ref: 96d1d10b28afdad1b5ada78df36479aed0966915
+            artifact: 15271056160
+            digest: 8dfc708649b9438a5c981ae105d0f5fcdbbe35efc8b0b8dc97d1bdca01290c00
+            core: xeno.c
+            test: test_sample_performance.c
+            header: sample_performance.h
+            trace: 'a3ba490a'
+            count: 144
+          - os: ubuntu-24.04
+            instrument: grimoire
+            ref: b7d84565735648ad947eb66b45f89172eed73edb
+            artifact: 15271526810
+            digest: 86186f8c5f20702a9505f17168009607475e3461ae19e12d2f9c13ca39117193
+            core: orbit.c
+            test: test_panel_performance.c
+            header: panel_performance.h
+            trace: '6b605e7d'
+            count: 9558
+          - os: windows-latest
+            instrument: grimoire
+            ref: b7d84565735648ad947eb66b45f89172eed73edb
+            artifact: 15271526810
+            digest: 86186f8c5f20702a9505f17168009607475e3461ae19e12d2f9c13ca39117193
+            core: orbit.c
+            test: test_panel_performance.c
+            header: panel_performance.h
+            trace: '6b605e7d'
+            count: 9558
+          - os: ubuntu-24.04
+            instrument: ecophon
+            ref: ecf166211f4d65b3ff4d198dde8638f65fc867a2
+            artifact: 15273182013
+            digest: 03b6a6753449bdf3401b0d6a66d906fb5122a925ef3c6deb432454de5a100440
+            core: ecophon.c
+            test: test_population_tide.c
+            header: population_tide.h
+            trace: 'ba8edf45'
+            count: 7095
+          - os: windows-latest
+            instrument: ecophon
+            ref: ecf166211f4d65b3ff4d198dde8638f65fc867a2
+            artifact: 15273182013
+            digest: 03b6a6753449bdf3401b0d6a66d906fb5122a925ef3c6deb432454de5a100440
+            core: ecophon.c
+            test: test_population_tide.c
+            header: population_tide.h
+            trace: 'ba8edf45'
+            count: 7095
+          - os: ubuntu-24.04
+            instrument: chronomorph
+            ref: d72ae0401464a7fc6df68ec9c7a28e96996f8998
+            artifact: 15273508419
+            digest: d1a70f9da67b26d849039b39c1978bc6892678456c25d11109266d535aa0dbe9
+            core: chrono.c
+            test: test_score_control.c
+            header: score_control.h
+            trace: '0403a112'
+            count: 7020
+          - os: windows-latest
+            instrument: chronomorph
+            ref: d72ae0401464a7fc6df68ec9c7a28e96996f8998
+            artifact: 15273508419
+            digest: d1a70f9da67b26d849039b39c1978bc6892678456c25d11109266d535aa0dbe9
+            core: chrono.c
+            test: test_score_control.c
+            header: score_control.h
+            trace: '0403a112'
+            count: 7020
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: frozen
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original archive bytes and exact source before independent compile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTRUMENT: ${{ matrix.instrument }}
+          REF: ${{ matrix.ref }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+          CORE: ${{ matrix.core }}
+          TEST: ${{ matrix.test }}
+          HEADER: ${{ matrix.header }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > author.zip
+          echo "$DIGEST  author.zip" | sha256sum -c -
+          mkdir -p receipts 'QA rebuild path'
+          python - <<'PY' | tee receipts/source.json
+          import os, pathlib, zipfile, subprocess, json, hashlib, re
+          root=pathlib.Path('frozen/instruments')/os.environ['INSTRUMENT']
+          required={os.environ[k] for k in ('CORE','TEST','HEADER')}
+          with zipfile.ZipFile('author.zip') as z:
+              names=z.namelist()
+              assert len(names)==len(set(n.casefold() for n in names)) and z.testzip() is None
+              assert required<=set(names), required-set(names)
+              verified={}
+              for name in names:
+                  if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.[ch]',name):
+                      continue
+                  if not (root/name).is_file():
+                      continue
+                  src=subprocess.check_output(['git','-C','frozen','show','HEAD:instruments/'+os.environ['INSTRUMENT']+'/'+name])
+                  assert z.read(name).replace(b'\r\n',b'\n')==src.replace(b'\r\n',b'\n'),name
+                  verified[name]=hashlib.sha256(src).hexdigest()
+              assert required<=set(verified)
+              # Use clean source checkout for rebuild, never execute unverified archive binaries.
+              print(json.dumps({'ref':os.environ['REF'],'artifact':os.environ['ARTIFACT'],'archive_sha256':os.environ['DIGEST'],'source_sha256':verified},sort_keys=True))
+          PY
+      - name: Rebuild and execute exact PCM state oracle with independent compiler settings
+        env:
+          INSTRUMENT: ${{ matrix.instrument }}
+          CORE: ${{ matrix.core }}
+          TEST: ${{ matrix.test }}
+          TRACE: ${{ matrix.trace }}
+          COUNT: ${{ matrix.count }}
+        run: |
+          set -euo pipefail
+          src="frozen/instruments/$INSTRUMENT"
+          for opt in O0 O2; do
+            gcc -std=c11 -"$opt" -Wall -Wextra -Werror "$src/$CORE" "$src/$TEST" -o "QA rebuild path/test-$opt.exe"
+            if [ "$INSTRUMENT" = ecophon ]; then
+              "QA rebuild path/test-$opt.exe" "QA rebuild path/tide-$opt.pcm" | tee "receipts/$opt.txt"
+              echo "484b028df1cbf076e1aba28dc467ccc5e99043f2a549453fc7fcd0ba54061656  QA rebuild path/tide-$opt.pcm" | sha256sum -c -
+            else
+              "QA rebuild path/test-$opt.exe" | tee "receipts/$opt.txt"
+            fi
+            grep -F "$TRACE" "receipts/$opt.txt"
+            grep -E "(^|[^0-9])$COUNT([^0-9]|$)" "receipts/$opt.txt"
+          done
+          cmp receipts/O0.txt receipts/O2.txt
+          if [ "$RUNNER_OS" = Linux ]; then
+            clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all "$src/$CORE" "$src/$TEST" -o "QA rebuild path/test-clang"
+            "QA rebuild path/test-clang" | tee receipts/clang.txt
+            cmp receipts/O2.txt receipts/clang.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-performance-${{ matrix.instrument }}-${{ runner.os }}
+          path: receipts/

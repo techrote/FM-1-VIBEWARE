@@ -1,0 +1,291 @@
+name: QA independent full successor packages and event target
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-package-target-006.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - instrument: 'xenoresonator'
+            ref: 'b2c9ef01e0abcadcd773b6a29a391abe2f13b74d'
+            run: 46175271418
+            artifact: 15274799027
+            digest: '2ea3f6c94bb2dc1feab633782e7e91e510b43e1687fc9ad9d66bd4e7f20ccc2f'
+            core: 'xeno.c'
+            bridge: 'live_bridge.c'
+            library: 'live.dll'
+            tests: 'test_live.py test_memory_consumer.py'
+            regression: 'test_performance_control.c'
+            trace: '98ad7757'
+            count: 1680
+          - instrument: 'grimoire'
+            ref: '95663974c6091bd96eb000b09449c6904d3c022e'
+            run: 46175471204
+            artifact: 15275232888
+            digest: '493aedbb91d8af1793ecb797357fece07c4516f353eea2c4f16dd3e3d49bc071'
+            core: 'orbit.c'
+            bridge: 'session.c'
+            library: 'orbit.dll'
+            tests: 'smoke.py test_ribbon_endpoint.py test_socket_lifecycle.py'
+            regression: 'test_panel_edit.c'
+            trace: '4a615964'
+            count: 11529
+          - instrument: 'ecophon'
+            ref: 'ecf166211f4d65b3ff4d198dde8638f65fc867a2'
+            run: 46169353302
+            artifact: 15273182013
+            digest: '03b6a6753449bdf3401b0d6a66d906fb5122a925ef3c6deb432454de5a100440'
+            core: 'ecophon.c'
+            bridge: 'fixture.c'
+            library: 'ecof.dll'
+            tests: 'test_live.py test_memory_http.py test_arc_http.py'
+            regression: 'test_population_tide.c'
+            trace: 'ba8edf45'
+            count: 7095
+          - instrument: 'chronomorph'
+            ref: 'd72ae0401464a7fc6df68ec9c7a28e96996f8998'
+            run: 46170769010
+            artifact: 15273508419
+            digest: 'd1a70f9da67b26d849039b39c1978bc6892678456c25d11109266d535aa0dbe9'
+            core: 'chrono.c'
+            bridge: 'live_bridge.c'
+            library: 'chronomorph-live.dll'
+            tests: 'live_test.py test_scene_http.py'
+            regression: 'test_score_control.c'
+            trace: '0403a112'
+            count: 7020
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 75ddd10c8a01489c16a5960995cd9791813a8fe1
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: frozen
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify original full archive, exact sources and actual native DLL controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTRUMENT: ${{ matrix.instrument }}
+          REF: ${{ matrix.ref }}
+          RUN: ${{ matrix.run }}
+          ARTIFACT: ${{ matrix.artifact }}
+          DIGEST: ${{ matrix.digest }}
+          CORE: ${{ matrix.core }}
+          BRIDGE: ${{ matrix.bridge }}
+          LIBRARY: ${{ matrix.library }}
+          TESTS: ${{ matrix.tests }}
+          REGRESSION: ${{ matrix.regression }}
+          TRACE: ${{ matrix.trace }}
+          COUNT: ${{ matrix.count }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = "$REF"
+          test "$(git -C frozen-qa rev-parse HEAD)" = 75ddd10c8a01489c16a5960995cd9791813a8fe1
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > original.zip
+          echo "$DIGEST  original.zip" | sha256sum -c -
+          mkdir -p receipts 'QA extracted package' 'QA clean rebuild'
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, sys, wave, zipfile
+          from pathlib import Path
+          e=os.environ
+          sys.path.insert(0,'frozen-qa/catalogue')
+          import selector
+          name=e['INSTRUMENT']
+          p=dict(selector.catalogue()[name], source=e['REF'],run=int(e['RUN']),
+                 artifact=int(e['ARTIFACT']),sha256=e['DIGEST'],qa_run=None)
+          root=Path('QA extracted package').resolve()
+          wavs=selector.verified_extract(Path('original.zip'),root,p)
+          assert wavs, 'no audio demos'
+          source_dirs=['instruments/'+name]
+          if name=='grimoire': source_dirs+=['companion/grimoire']
+          verified={}
+          for f in sorted(root.iterdir()):
+              if not f.is_file() or f.suffix.lower() not in ('.c','.h','.py','.html','.js','.cjs'):
+                  continue
+              paths=[d+'/'+f.name for d in source_dirs if (Path('frozen')/d/f.name).is_file()]
+              assert paths, 'unmapped packaged source '+f.name
+              raw=f.read_bytes().replace(b'\r\n',b'\n')
+              matches=[]
+              for path in paths:
+                  expected=subprocess.check_output(['git','-C','frozen','show','HEAD:'+path])
+                  if raw==expected.replace(b'\r\n',b'\n'):
+                      matches.append((path,hashlib.sha256(expected).hexdigest()))
+              assert matches,'packaged source mismatch '+f.name
+              verified[f.name]=matches
+          assert p['entry'] in verified and all(t in verified for t in e['TESTS'].split())
+          rev=root/'source-revision.txt'
+          if rev.exists(): assert rev.read_text().strip()==e['REF']
+          audio={}
+          for name_wav in wavs:
+              f=root/name_wav
+              with wave.open(str(f),'rb') as w:
+                  n=w.getnframes(); pcm=w.readframes(n)
+                  assert n>0 and w.getcomptype()=='NONE' and len(pcm)==n*w.getnchannels()*w.getsampwidth() and any(pcm)
+                  audio[name_wav]={'frames':n,'rate':w.getframerate(),'channels':w.getnchannels(),'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
+          # Exercise the shipped entrypoint with the exact archive DLL.
+          selector.launch(root,p,probe=True)
+          receipt={'source':e['REF'],'run':e['RUN'],'artifact':e['ARTIFACT'],'archive_sha256':e['DIGEST'],
+                   'source_files':verified,'wavs':audio,
+                   'rights':'Private evaluation only; no distribution or physical qualification authorized'}
+          Path('receipts/archive.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
+          PY
+          src="frozen/instruments/$INSTRUMENT"
+          bridge="$src/$BRIDGE"
+          if [ "$INSTRUMENT" = grimoire ]; then bridge="frozen/companion/grimoire/$BRIDGE"; fi
+          flags=()
+          if [ "$INSTRUMENT" = chronomorph ]; then flags+=('-Wl,--export-all-symbols'); fi
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -shared "${flags[@]}" "$src/$CORE" "$bridge" -o "QA clean rebuild/$LIBRARY"
+          gcc -std=c11 -O2 -Wall -Wextra -Werror "$src/$CORE" "$src/$REGRESSION" -o 'QA clean rebuild/regression.exe'
+          if [ "$INSTRUMENT" = ecophon ]; then
+            'QA clean rebuild/regression.exe' 'QA clean rebuild/tide.pcm' | tee receipts/native-regression.txt
+            echo '484b028df1cbf076e1aba28dc467ccc5e99043f2a549453fc7fcd0ba54061656  QA clean rebuild/tide.pcm' | sha256sum -c -
+          else
+            'QA clean rebuild/regression.exe' | tee receipts/native-regression.txt
+          fi
+          grep -F "$TRACE" receipts/native-regression.txt
+          grep -E "(^|[^0-9])$COUNT([^0-9]|$)" receipts/native-regression.txt
+          cd 'QA extracted package'
+          for t in $TESTS; do
+            python "$t" "./$LIBRARY" | tee "../receipts/packaged-$t.txt"
+            python "$t" "../QA clean rebuild/$LIBRARY" | tee "../receipts/rebuilt-$t.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-full-package-${{ matrix.instrument }}
+          path: receipts/
+  integration-pins:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 45bc444622c6810500bfeaf775ff167305e71d75
+          persist-credentials: false
+      - name: Execute exact integration ledger and independent mode/byte tests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 45bc444622c6810500bfeaf775ff167305e71d75
+          python3 integration/check_target_pins.py --ref 45bc444622c6810500bfeaf775ff167305e71d75
+          python3 -m unittest discover -s integration -p test_target_pins.py
+  target-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 75ddd10c8a01489c16a5960995cd9791813a8fe1
+          path: frozen-qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d4cd1662798cbc83838389605a6d28af05170761
+          path: frozen-platform
+          persist-credentials: false
+      - name: Independent exact event-runtime target build and actual emulation
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-platform rev-parse HEAD)" = d4cd1662798cbc83838389605a6d28af05170761
+          bash frozen-platform/platform/emulator/ci.sh
+      - name: Verify actual author and independent PCM, target identity and event regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15274764565/zip" > original.zip
+          echo 'd1c9de39741f2afd166fa2dca2fe84404a884b7bdd7dc71a4eda6533832f234e  original.zip' | sha256sum -c -
+          python3 - <<'PY'
+          import json, pathlib, re, sys, zipfile
+          sys.path.insert(0,'frozen-qa/qualification')
+          import chrono_target_receipt as oracle
+          root=pathlib.Path('frozen-platform/platform-results')
+          oracle.PINS=dict(oracle.PINS,platform='d4cd1662798cbc83838389605a6d28af05170761')
+          with zipfile.ZipFile('original.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              xip=json.loads(z.read('chronomorph-xip.json'))
+              assert (xip['purpose'],xip['bytes'],xip['xip_sha256'])==('emulator-only',57328,'1b2559715601819c5e423ec1c51db57038de9a35c8d738868ad5e41559fc768e')
+              assert xip==json.loads((root/'chronomorph-xip.json').read_bytes())
+              def inspect(read):
+                  pins=dict(line.split('=',1) for line in read('pins.txt').decode().splitlines())
+                  assert pins==oracle.PINS
+                  assert read('chronomorph.map').strip() and b'.bss' in read('chronomorph-size.txt')
+                  names=('low','low-repeat','warp','preset','preset-repeat','tempo','score','score-natural')
+                  frames, hashes={}, {}
+                  for name in names:
+                      frames[name],hashes[name]=oracle.pcm(read,'chrono-'+name)
+                  assert hashes['low']==hashes['low-repeat'] and hashes['preset']==hashes['preset-repeat']
+                  base=frames['low']; changed={}
+                  for name in ('warp','preset','tempo','score'):
+                      alt=frames[name]
+                      assert len(alt)==len(base) and alt!=base
+                      if name!='warp':
+                          assert base[:oracle.RATE]==alt[:oracle.RATE]
+                          changed[name]=sum(a!=b for a,b in zip(base[92610:132300],alt[92610:132300]))
+                          assert changed[name]>1000
+                  natural=frames['score-natural']; rate=oracle.RATE
+                  assert len(natural)>=13*rate+rate//2
+                  cues=[sum(x!=0 for x in natural[t*rate:(t+2)*rate]) for t in (1,5,9)]
+                  assert min(cues)>rate//2 and not any(natural[13*rate:]) and not any(natural[:rate//4])
+                  watchdog=json.loads(read('chrono-score-natural-watchdog.json'))
+                  assert watchdog['emulated_ms']==14500 and watchdog['timeout_s']==967 and watchdog['exit_code']==0 and 0<watchdog['elapsed_s']<=967
+                  return dict(pins=pins,xip=xip,wav_sha256=hashes,changed_frames=changed,natural_cues=cues,natural_silent_frames=len(natural)-13*rate)
+              a=inspect(z.read)
+              b=inspect(lambda n:(root/n).read_bytes())
+              assert a==b
+              for cc in ('gcc','clang'):
+                  n='chronomorph-panel-events-'+cc+'.txt'
+                  actual=(root/n).read_bytes()
+                  assert b'2ed3c7b1' in actual and b'20338' in actual.replace(b',',b'')
+                  assert actual==z.read(n)
+              (root/'qa-event-runtime-receipt.json').write_text(json.dumps(b,sort_keys=True,indent=2))
+              print(json.dumps(b,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-event-linux-virtual
+          path: frozen-platform/platform-results/
+  target-windows:
+    needs: target-linux
+    runs-on: windows-2025
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d4cd1662798cbc83838389605a6d28af05170761
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-event-linux-virtual
+          path: linux evidence
+      - name: Independently rebuild and execute exact event runtime on native Windows
+        run: |
+          if ((git rev-parse HEAD) -ne 'd4cd1662798cbc83838389605a6d28af05170761') { throw 'wrong frozen source' }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py "linux evidence" "windows results"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-event-windows-virtual
+          path: windows results/
