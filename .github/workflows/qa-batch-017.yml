@@ -82,8 +82,14 @@ jobs:
               for n in sorted(names):
                   if n.endswith('-xip.json'):
                       a=json.loads(z.read(n)); b=json.loads((root/n).read_bytes())
-                      assert a==b and a['purpose']=='emulator-only',n
-                      xips[n]=a
+                      if n=='reference-xip.json':
+                          # MHAC's legacy reference converter records temporary absolute paths.
+                          # Compare every substantive field, not runner-local filenames.
+                          assert {k:v for k,v in a.items() if k not in ('elf','out')}=={k:v for k,v in b.items() if k not in ('elf','out')},n
+                          assert a['sha256']=='60fa8c6d003c15ea9bbeeb4adc2800b3a896dbc597a1b748d0f2cd747832323e'
+                      else:
+                          assert a==b and a['purpose']=='emulator-only',n
+                          xips[n]=a
               assert {'chronomorph-xip.json','ecophon-xip.json','grimoire-xip.json'}<=set(xips)
               for n in names:
                   if n.endswith('.map') or n.endswith('-size.txt'):
@@ -93,7 +99,10 @@ jobs:
                   for cc in ('gcc','clang'):
                       candidates=[n for n in names if 'xeno' in n and cc in n and n.endswith('.txt')]
                       assert candidates
-                      assert any(b'1132272' in (root/n).read_bytes() for n in candidates)
+                      n='xeno-idle-'+cc+'.txt'
+                      assert n in candidates and (root/n).read_bytes()==z.read(n)
+                      assert b'1132272 comparisons, 0 different, trace cd6f790f' in (root/n).read_bytes()
+                  assert 'xenoresonator-xip.json' in xips
               receipt=dict(candidate=e['CANDIDATE'],source=e['REF'],author_artifact=int(e['ARTIFACT']),author_digest=e['DIGEST'],pins=pins,audio=audio,xips=xips)
               (root/'qa017-linux.json').write_text(json.dumps(receipt,sort_keys=True,indent=2))
               print('PASS exact author/independent WAV and XIP identities:',len(audio),len(xips))
