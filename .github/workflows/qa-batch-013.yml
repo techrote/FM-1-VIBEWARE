@@ -1,0 +1,46 @@
+name: QA independent batch 013 ordered Grimoire USB
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-013.yml','qualification/grimoire_ordered_receipt.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ordered-grimoire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VIBEWARE_USB_INSTRUMENT: grimoire
+      CYDAUX_REF: 5c3d7960ee76132cca95c92394010403f8bd638f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7ae3f3cbe8e75d48531a3ebcc61c1dd141445783
+          path: frozen-platform
+          persist-credentials: false
+      - name: Independently rebuild and execute actual USB target in both clock models
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen-platform rev-parse HEAD)" = 7ae3f3cbe8e75d48531a3ebcc61c1dd141445783
+          test "$(git -C frozen-platform rev-parse 'HEAD^{tree}')" = db218b888861fe41e2f0fcdb2766b43e7eaa7ef5
+          bash frozen-platform/platform/companion/ci.sh
+      - name: Verify original archive and independently reproduced PCM, ordered controls and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15287820093/zip" > original.zip
+          python3 qualification/grimoire_ordered_receipt.py original.zip frozen-platform/companion-results | tee receipts/grimoire-ordered.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-batch-013-grimoire-ordered-usb
+          path: |
+            receipts/
+            frozen-platform/companion-results/
