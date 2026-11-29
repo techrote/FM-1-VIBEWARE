@@ -194,12 +194,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.local(): self.send_error(403); return
         if self.path!="/": self.send_error(404); return
         self.reply(200,pathlib.Path(__file__).with_name("live.html").read_bytes(),"text/html; charset=utf-8")
+    def read_body(self):
+        lengths=self.headers.get_all("Content-Length",[])
+        if len(lengths)!=1 or self.headers.get_all("Transfer-Encoding",[]): raise ValueError("framing")
+        raw=lengths[0]
+        if not raw.isascii() or not raw.isdecimal() or len(raw)>4: raise ValueError("length")
+        n=integer(int(raw),1,1024)
+        body=bytearray()
+        deadline=time.monotonic()+2
+        try:
+            while len(body)<n:
+                left=deadline-time.monotonic()
+                if left<=0: raise ValueError("body deadline")
+                self.connection.settimeout(left)
+                chunk=self.rfile.read1(n-len(body))
+                if not chunk: raise ValueError("truncated body")
+                body.extend(chunk)
+        except OSError as exc:
+            raise ValueError("body read") from exc
+        finally:
+            self.connection.settimeout(2)
+        return body
     def do_POST(self):
-        if not self.local(): self.send_error(403); return
+        local=self.local()
+        try:
+            body=self.read_body()
+        except ValueError:
+            self.send_error(400 if local else 403); return
+        # Drain a bounded, unambiguous body before refusing a non-local POST.
+        # Never dispatch it or parse its JSON; avoid closing on unread TCP data.
+        if not local: self.send_error(403); return
         try:
             if self.headers.get("Content-Type")!="application/json": raise ValueError("JSON required")
-            n=integer(int(self.headers.get("Content-Length","0")),1,1024)
-            result=self.server.engine.request(self.path,json.loads(self.rfile.read(n)))
+            result=self.server.engine.request(self.path,json.loads(body))
         except PermissionError:
             self.send_error(409,"stale or out-of-order session"); return
         except (ValueError,TypeError,OverflowError):
