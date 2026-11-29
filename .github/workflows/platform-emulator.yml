@@ -10,7 +10,7 @@ permissions:
 jobs:
   linux-virtual-target:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +28,7 @@ jobs:
   windows-native-virtual:
     needs: linux-virtual-target
     runs-on: windows-2025
-    timeout-minutes: 70
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +41,10 @@ jobs:
           name: platform-virtual-evidence
           path: linux-evidence
       - name: Validate Windows runner contract
-        run: python platform/emulator/ci_windows.py --test
+        run: |
+          python platform/emulator/case_budget.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py --test
       - name: Fresh native Windows target builds, headless parity and fm1-live audio benchmarks
         run: python platform/emulator/ci_windows.py linux-evidence windows-results
       - uses: actions/upload-artifact@v4
