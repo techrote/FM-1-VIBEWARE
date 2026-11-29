@@ -67,7 +67,7 @@ jobs:
         run: |
           python material_passage.py ./live.dll 'material passage'
           python companion_replay.py 'material passage' 'material passage/companion-replay.json'
-          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('material passage/companion-replay.json').read_bytes()).hexdigest() == '9533678e9ec8e5fcbc46c868854365672560cc742ffe16a3550906c1c4b0c5dd'"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('material passage/companion-replay.json').read_bytes()).hexdigest() == '9f8db42238912f8d3cf49d0a83c7debbef5f9a4f12643d2719f1d4112953423c'"
           cp material_passage.py companion_replay.py 'material passage/'
           git rev-parse HEAD > 'material passage/SOURCE-REVISION.txt'
       - uses: actions/upload-artifact@v4
@@ -78,7 +78,7 @@ jobs:
       - name: Native factory-patch gallery and held-note causal comparison
         run: |
           python patch_gallery.py ./live.dll 'patch gallery'
-          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('patch gallery/receipt.json').read_bytes()).hexdigest() == 'aa676b6c7996913728bb0859713a96b56f61c3f7a17159460fb11d8fff12f66c'"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('patch gallery/receipt.json').read_bytes()).hexdigest() == 'ead49dc0aa024fed5343633f9c6683e3eccf52318aa724a46625e591a50e404b'"
           cp patch_gallery.py live.html 'patch gallery/'
           git rev-parse HEAD > 'patch gallery/SOURCE-REVISION.txt'
       - uses: actions/upload-artifact@v4
@@ -89,7 +89,7 @@ jobs:
       - name: Native user material recall with matched macro-only ablation
         run: |
           python user_material_replay.py ./live.dll 'user material replay'
-          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('user material replay/receipt.json').read_bytes()).hexdigest() == 'c974de400e78af12aeef9dd511f890e3fb5cc28bdebcd4ae1d2a6bda126dbb1d'"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('user material replay/receipt.json').read_bytes()).hexdigest() == 'dcce44fa5c9e977c755a60e24956037af60126d9eae19f47e4fabb2037393008'"
           cp user_material_replay.py 'user material replay/'
           git rev-parse HEAD > 'user material replay/SOURCE-REVISION.txt'
       - uses: actions/upload-artifact@v4
@@ -100,7 +100,7 @@ jobs:
       - name: Native A/B material morph comparative score
         run: |
           python material_morph_replay.py ./live.dll 'material morph replay'
-          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('material morph replay/receipt.json').read_bytes()).hexdigest() == '2418c5fc5b6c940d87d2f8964ad63463c452c3fded5094eb17fde72b78ff53b7'"
+          python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('material morph replay/receipt.json').read_bytes()).hexdigest() == '544a3551c77ab3838a95fb993036da35fe60fb6c8cc4246fedea57fa942a11e5'"
           cp material_morph_replay.py live.html xeno.c xeno.h material_memory.h live_bridge.c 'material morph replay/'
           git rev-parse HEAD > 'material morph replay/SOURCE-REVISION.txt'
       - uses: actions/upload-artifact@v4
@@ -120,7 +120,7 @@ jobs:
           ./performance-control.exe
           ./sample-morph.exe
           ./morph-demo.exe morph-fixed.wav morph-forward.wav morph-reverse.wav
-          python -c "import hashlib,pathlib; expected={'morph-fixed.wav':'3986e873114b6efbe4ee1c65d6eb26aa98dba3fc15f035ad08a857689a5bdd66','morph-forward.wav':'6601e8b146b042f44f733834936a270533d7a465740e033499d0dada79625b79','morph-reverse.wav':'8ac386e70ef7894c9a67e40aaed458b83e110d5619ba1bd4cd2051788739bd3a'}; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in expected.items())"
+          python -c "import hashlib,pathlib; expected={'morph-fixed.wav':'a86c371ec9ac123e5dfbe61b05e084b55012ac239d9fe063314de54e135a4c92','morph-forward.wav':'0283aea433d3873832560b384d467f8933fec7710e8cf7e8180a123b3edbf75c','morph-reverse.wav':'705985f9ce1dec40d47ef5d42a244033d6977a890adc1782e8b312926673a0c9'}; assert all(hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()==h for p,h in expected.items())"
           python -c "import wave,glob,hashlib; print('\n'.join(p+' '+hashlib.sha256(wave.open(p).readframes(144000)).hexdigest() for p in sorted(glob.glob('*.wav'))))" > PCM-SHA256.txt
           python test_http.py ./render.exe
           python test_live.py ./live.dll

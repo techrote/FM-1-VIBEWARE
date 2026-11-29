@@ -44,12 +44,41 @@ void xeno_strike(Xeno *s,unsigned note,unsigned velocity){
     s->note=(uint8_t)(note<36u?36u:note>84u?84u:note);s->velocity=(uint8_t)clip7(velocity);
     tune(s);s->burst=(uint16_t)(32u+2u*s->excitation);s->held=1;
     /* Deterministic impulse launches body A; body B receives energy via coupling only. */
-    for(unsigned m=0;m<3;m++)s->re[m]=bounded((int64_t)s->re[m]+(int32_t)s->velocity*(90-(int)m*18));
+    for(unsigned m=0;m<3;m++){
+        int64_t v=(int64_t)s->re[m]+(int32_t)s->velocity*(90-(int)m*18);
+        s->re[m]=bounded(v);
+        if(v>=65535||v<=-65535)s->re_frac[m]=0;
+    }
 }
 void xeno_release(Xeno *s){s->held=0;s->burst=0;}
-void xeno_panic(Xeno *s){memset(s->re,0,sizeof s->re);memset(s->im,0,sizeof s->im);s->burst=0;s->held=0;}
+void xeno_panic(Xeno *s){memset(s->re,0,sizeof s->re);memset(s->im,0,sizeof s->im);memset(s->re_frac,0,sizeof s->re_frac);memset(s->im_frac,0,sizeof s->im_frac);s->burst=0;s->held=0;}
 uint32_t xeno_mode_level(const Xeno *s,unsigned m){if(m>=XENO_MODES)return 0;int32_t a=s->re[m],b=s->im[m];return (uint32_t)(a<0?-a:a)+(uint32_t)(b<0?-b:b);}
+/* Experimental successor: retain the old integer path for short materials.
+ * Long materials carry eight fractional bits and taper modal/coupling loss
+ * back to the old law at damping 24. Note-off retains the old release loss.
+ * Whole state and public magnitude units remain unchanged. */
+#ifndef XENO_DECAY_LOSS_DIV
+#define XENO_DECAY_LOSS_DIV 8
+#endif
+#ifndef XENO_DECAY_COUPLING_DIV
+#define XENO_DECAY_COUPLING_DIV 8
+#endif
+static int32_t q8(int32_t whole,int16_t frac){return whole*256+frac;}
+static void split(int32_t *whole,int16_t *frac,int64_t value){
+    const int32_t limit=65535*256;
+    int32_t v=value>limit?limit:value< -limit?-limit:(int32_t)value;
+    *whole=v/256; *frac=(int16_t)(v%256);
+}
+static int32_t taper(int32_t v,unsigned d,int32_t div){
+    int32_t low=(v+div-1)/div;
+    return low+(v-low)*(int32_t)d/24;
+}
 void xeno_render(Xeno *s,int16_t *out,size_t frames){
+    if(!frames)return;
+    int longer=(s->material==0u||s->material==2u)&&s->damping<24u;
+    if(!longer){memset(s->re_frac,0,sizeof s->re_frac);memset(s->im_frac,0,sizeof s->im_frac);}
+    int32_t k=(int32_t)s->coupling*6;
+    if(longer&&s->material==2u)k=taper(k,s->damping,XENO_DECAY_COUPLING_DIV);
     for(size_t i=0;i<frames;i++){
         int32_t ex=0;
         if(s->burst){
@@ -61,6 +90,24 @@ void xeno_render(Xeno *s,int16_t *out,size_t frames){
             ex=n*(int32_t)s->velocity*(int32_t)s->burst/ (32768*128);
             --s->burst;
         }
+        if(longer){
+            int32_t rr[XENO_MODES],ii[XENO_MODES];
+            for(unsigned m=0;m<XENO_MODES;m++){
+                int32_t a=q8(s->re[m],s->re_frac[m]),b=q8(s->im[m],s->im_frac[m]);
+                int32_t damp=32767-taper(loss[s->material][m],s->damping,XENO_DECAY_LOSS_DIV)-4*(int32_t)s->damping-(s->held?0:210);
+                int64_t r=(int64_t)a*s->cs[m]-(int64_t)b*s->sn[m];
+                int64_t j=(int64_t)a*s->sn[m]+(int64_t)b*s->cs[m];
+                split(&s->re[m],&s->re_frac[m],r*damp/1073741824+(m<3u?ex*256/(int32_t)(m+1u):0));
+                split(&s->im[m],&s->im_frac[m],j*damp/1073741824);
+                rr[m]=q8(s->re[m],s->re_frac[m]);ii[m]=q8(s->im[m],s->im_frac[m]);
+            }
+            for(unsigned m=0;m<3;m++){
+                unsigned b=m+3;
+                int32_t dr=(int32_t)((int64_t)(rr[b]-rr[m])*k/32768),di=(int32_t)((int64_t)(ii[b]-ii[m])*k/32768);
+                split(&s->re[m],&s->re_frac[m],rr[m]+dr);split(&s->re[b],&s->re_frac[b],rr[b]-dr);
+                split(&s->im[m],&s->im_frac[m],ii[m]+di);split(&s->im[b],&s->im_frac[b],ii[b]-di);
+            }
+        }else{
         for(unsigned m=0;m<XENO_MODES;m++){
             int32_t a=s->re[m],b=s->im[m];
             int32_t damp=32767-(int32_t)loss[s->material][m]-4*(int32_t)s->damping-(s->held?0:210);
@@ -70,10 +117,10 @@ void xeno_render(Xeno *s,int16_t *out,size_t frames){
             s->im[m]=bounded((j/32768)*damp/32768);
         }
         /* Symmetric energy-sharing mix (Q15), zero is uncoupled ablation. */
-        int32_t k=(int32_t)s->coupling*6;
         for(unsigned m=0;m<3;m++){
             unsigned b=m+3;int32_t dr=(s->re[b]-s->re[m])*k/32768,di=(s->im[b]-s->im[m])*k/32768;
             s->re[m]+=dr;s->re[b]-=dr;s->im[m]+=di;s->im[b]-=di;
+        }
         }
         int32_t sum=0;for(unsigned m=0;m<XENO_MODES;m++)sum+=s->re[m];
         sum/=3; /* soft saturation with hard bound; signed operations stay in range */

@@ -9,6 +9,7 @@
 typedef struct {
     int32_t re[XENO_MODES], im[XENO_MODES];
     int16_t cs[XENO_MODES], sn[XENO_MODES];
+    int16_t re_frac[XENO_MODES], im_frac[XENO_MODES]; /* signed Q8 residuals */
     uint32_t rng;
     uint16_t burst;
     uint8_t material, note, velocity, excitation, damping, coupling, held;
