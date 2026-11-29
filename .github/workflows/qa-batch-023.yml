@@ -1,0 +1,230 @@
+name: QA independent batch 023 corrected CYDaux Linux and speech closure
+on:
+  pull_request:
+    paths: ['.github/workflows/qa-batch-023.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux-frame-closure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: techrote/FM-1-CYDaux
+          ref: da4af8cd782eac347b405179eff280a7982d3be0
+          path: companion
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Independently compile and execute corrected native source
+        shell: bash
+        working-directory: companion
+        env:
+          FM1_CYD_SIMULATOR: build/fm1-simulator
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = da4af8cd782eac347b405179eff280a7982d3be0
+          test "$(git rev-parse HEAD:simulator/frame_phase_witness.py)" = bcfee57779fa30f601a576534b5015ddffb1d8f7
+          test "$(git rev-parse HEAD:simulator/qualify_extracted.py)" = c46177a11b8c077649ba721dad05ffa51f179cc7
+          test -z "$(git status --porcelain)"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+          ctest --test-dir build -C Release --output-on-failure
+          python -m unittest discover -s tests/bridge -v
+          python -m unittest discover -s simulator -p 'test_*.py' -v
+          node simulator/test_frontend.cjs build/fm1-simulator
+          node simulator/test_audio_player.cjs
+          node simulator/test_audio_lifecycle.cjs
+          python simulator/frame_phase_witness.py build/fm1-simulator ../receipts/rebuilt-phase
+      - name: Retrieve exact corrected author archives, read only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p archives receipts
+          for id in 15320515783 15320521421; do
+            gh api "repos/techrote/FM-1-CYDaux/actions/artifacts/$id/zip" > "archives/$id.zip"
+          done
+      - name: Independently execute extracted package and verify full receipts and raw phase evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, re, stat, subprocess, sys, tempfile, zipfile
+          from pathlib import Path, PurePosixPath
+          H = 'da4af8cd782eac347b405179eff280a7982d3be0'
+          D = {15320515783: 'acfe07a94d8733f7defdbe4e2d43a1cc343b7feb84ba3beacef3a5e09c2f8941',
+               15320521421: '82aef89aafb13773efd6be01861a817cf40e27e6d76c6c4d634a47817935ba59'}
+          root = Path('companion').resolve()
+          out = Path('receipts').resolve()
+          def need(ok, msg):
+              if not ok: raise RuntimeError(msg)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def git(*args): return subprocess.check_output(['git','-C',str(root),*args], text=True).strip()
+          need(sys.platform.startswith('linux') and git('rev-parse','HEAD') == H and not git('status','--porcelain'), 'clean pinned Linux source')
+          tree = git('rev-parse','HEAD^{tree}')
+          need(tree == '8f07eaed6cfb5a3903e100e042e3ca906a936654', 'exact source tree')
+          def archive(i):
+              p = Path('archives') / f'{i}.zip'
+              need(sha(p.read_bytes()) == D[i], f'outer hash {i}')
+              z = zipfile.ZipFile(p)
+              names = z.namelist()
+              need(len(names)==len(set(n.casefold() for n in names)) and z.testzip() is None, 'ZIP integrity')
+              for entry in z.infolist():
+                  n = entry.filename
+                  q = PurePosixPath(n)
+                  need(not q.is_absolute() and '..' not in q.parts and chr(92) not in n and ':' not in n and not entry.is_dir() and not stat.S_ISLNK(entry.external_attr >> 16), 'unsafe ZIP member '+n)
+              return z
+          delays = [0,0,1,5,10,20,40,60,80,99,100,101,120,199,200,0]
+          profiles = {'xenoresonator-native','zaaggenz-native','grimoire-native'}
+          def check_phase(receipt, directory, binary):
+              need(receipt['result']=='PASS' and receipt['physical_qualification'] is False and receipt['binary_sha256']==sha(binary.read_bytes()), 'phase binary binding')
+              need(set(receipt['results'])==profiles, 'phase profiles')
+              for profile, result in receipt['results'].items():
+                  rows = result['rows']
+                  need([r['delay_ms'] for r in rows]==delays, 'phase schedule')
+                  hashes, frames = set(), set()
+                  for i, row in enumerate(rows):
+                      base = directory / profile / str(i)
+                      pcm, ppm = (base/'audio.pcm').read_bytes(), (base/'frame.ppm').read_bytes()
+                      state = json.loads((base/'state.json').read_bytes())
+                      need(len(pcm)==8192 and any(pcm) and sha(pcm)==row['pcm_sha256'], 'actual phase PCM')
+                      need(len(ppm)==230415 and ppm.startswith(b'P6\x0a320 240\x0a255\x0a') and sha(ppm)==row['frame_sha256'], 'actual phase frame')
+                      need((base/'panic.pcm').read_bytes()==bytes(2048) and row['panic_silence'] is True, 'actual panic')
+                      need(state['held']['noteHeld'] and state['frame']['outputPeak']==row['output_peak'] and state['frame']['telemetryMeters']==row['telemetry_meters'], 'raw state binding')
+                      hashes.add(sha(pcm)); frames.add(sha(ppm))
+                  need(len(hashes)==len(frames)==result['unique_frames']==result['unique_pcm']==1, 'phase invariance '+profile)
+          rebuilt = out/'rebuilt-phase'
+          check_phase(json.loads((rebuilt/'receipt.json').read_bytes()), rebuilt, root/'build/fm1-simulator')
+          failures = []
+          with archive(15320515783) as z, archive(15320521421) as q, tempfile.TemporaryDirectory(prefix='QA corrected original ') as tmp:
+              m = json.loads(z.read('manifest.json'))
+              need(m['source_commit']==H and m['source_tree']==tree and m['source_dirty'] is False and m['platform']=='linux', 'manifest provenance')
+              need(set(m['files'])==set(z.namelist())-{'manifest.json'}, 'manifest coverage')
+              for n, info in m['files'].items():
+                  b=z.read(n)
+                  need(len(b)==info['size'] and sha(b)==info['sha256'], 'manifest digest '+n)
+              z.extractall(tmp)
+              binary=Path(tmp)/'fm1-simulator'
+              for n, extra in [('extracted-package.json',[]),]:
+                  dest=out/n
+                  try:
+                      subprocess.run([sys.executable,str(root/'simulator/qualify_extracted.py'),tmp,'--output',str(dest),*extra],cwd=root,check=True)
+                      a,b=json.loads(dest.read_bytes()),json.loads(q.read(n))
+                      (out/('author-'+n)).write_bytes(q.read(n))
+                      for receipt in (a,b):
+                          need(receipt['result']=='PASS' and receipt['source_commit']==H and receipt['physical_qualification'] is False and re.fullmatch('[0-9a-f]{64}',receipt['archive_sha256']), 'receipt gate')
+                      need({k:v for k,v in a.items() if k!='archive_sha256'}=={k:v for k,v in b.items() if k!='archive_sha256'}, 'exact successor receipt mismatch '+n)
+                      if not extra:
+                          t=a['transition_matrix']
+                          need(t['result']=='PASS' and t['physical']=='NOT RUN' and t['binary_sha256']==sha(binary.read_bytes()), 'transition binary binding')
+                          need(len(t['arms']['registry'])==81 and len(t['arms']['editors'])==38, 'transition coverage')
+                          check_phase(a['frame_phase'],out/'frame-phase',binary)
+                              print('PASS',n)
+                  except Exception as error:
+                      failures.append(f'{n}: {error}')
+              (out/'qa023-receipt.json').write_text(json.dumps({'result':'FAIL' if failures else 'PASS','failures':failures,'source':H,'tree':tree,'original_artifacts':D,'physical':'NOT RUN','run_id':os.environ.get('GITHUB_RUN_ID')},indent=2))
+              need(not failures, '; '.join(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa023-linux-frame-closure
+          path: |
+            receipts/
+            companion/build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+  speech:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: techrote/FM-1-CYDaux
+          ref: da4af8cd782eac347b405179eff280a7982d3be0
+          path: companion
+          persist-credentials: false
+      - name: Retrieve pinned predecessor speech evidence (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p archives
+          gh api repos/techrote/FM-1-CYDaux/actions/artifacts/15303674494/zip > archives/15303674494.zip
+      - name: Independently build corrected controller and both actual FM-1 speech targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/qa023_speech.py <<'PY'
+          import hashlib,json,os,re,subprocess,sys,tempfile,zipfile,shutil
+          from pathlib import Path,PurePosixPath
+          H='da4af8cd782eac347b405179eff280a7982d3be0'
+          T='8f07eaed6cfb5a3903e100e042e3ca906a936654'
+          D={15303674494:'8f21d8d97c7ba9e79a5308d1392a38e0e72a26a8c75b951c9fd15519c1119c45'}
+          mode,root,archives,out=sys.argv[1:]
+          root,archives,out=map(lambda p:Path(p).resolve(),(root,archives,out))
+          def require(ok,msg):
+              if not ok: raise RuntimeError(msg)
+          def git(*args): return subprocess.check_output(['git','-C',str(root),*args]).decode().strip()
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def archive(i):
+              p=archives/f'{i}.zip'
+              require(sha(p.read_bytes())==D[i],'outer digest')
+              z=zipfile.ZipFile(p); names=z.namelist()
+              require(len(names)==len(set(n.casefold() for n in names)) and z.testzip() is None,'archive integrity')
+              for n in names:
+                  q=PurePosixPath(n)
+                  require(not q.is_absolute() and '..' not in q.parts and chr(92) not in n and ':' not in n and not n.endswith('/'),'unsafe archive path')
+              return z
+          require(git('rev-parse','HEAD')==H and git('rev-parse','HEAD^{tree}')==T and not git('status','--porcelain'),'frozen clean source')
+          require(not out.is_relative_to(root),'output outside source')
+          out.mkdir(parents=True,exist_ok=False)
+          if mode=='speech':
+              ids=[15303674494]
+              f='.github/workflows/speech-target-witness.yml'
+              require(sys.platform.startswith('linux') and git('rev-parse','HEAD:'+f)=='537e7227b1a035aff670fbc3e01e903a4153fea7','workflow pin')
+              require(not any(Path(p).exists() for p in ['/tmp/cyd-build','/tmp/vibeware','/tmp/emu','/tmp/speech-adapter']) and not (root/'speech-witness').exists(),'fresh runner required')
+              raw=subprocess.check_output(['git','-C',str(root),'show','HEAD:'+f]).decode()
+              blocks=re.findall(r'^        run: \|\n((?:^          [^\n]*\n)+)',raw,re.M)
+              require(len(blocks)==4,'unexpected run steps')
+              # Authenticate reference before expensive execution.
+              with archive(ids[0]) as z:
+                  require(z.read('cydaux-pin.txt') == b'96c9d04137d9dd6554d70d848854f2571af7369a\n','predecessor pin')
+              for block in blocks:
+                  subprocess.run(['bash','-e','-o','pipefail','-c','\n'.join(s[10:] for s in block.splitlines())+'\n'],cwd=root,check=True)
+              def repo_git(path,*args): return subprocess.check_output(['git','-C',path,*args],text=True).strip()
+              require(repo_git('/tmp/vibeware','rev-parse','HEAD')=='7e72c35cdb1b29268d6873d88e94de25f6f7306e','speech target HEAD')
+              require(repo_git('/tmp/vibeware','rev-parse','HEAD^{tree}')=='ab9a13fc052fa3d241dd11375a8e060b28883b35','speech target tree')
+              require(repo_git('/tmp/emu','rev-parse','HEAD')=='736aded65c8e2e9d652cf595fca248734483a877','emulator HEAD')
+              require(git('rev-parse','HEAD')==H and git('rev-parse','HEAD^{tree}')==T,'post execution companion source')
+              shutil.copytree('/tmp/vibeware/tts-target-results',out/'target-results')
+              for n in ('cydaux-pin.txt','target-pins.txt','voxform.json','glossolalia.json'):
+                  shutil.copy2(root/'speech-witness'/n,out/n)
+              with archive(ids[0]) as z:
+                  for n in ('cydaux-pin.txt','target-pins.txt','voxform.json','glossolalia.json'):
+                      b=(root/'speech-witness'/n).read_bytes(); (out/n).write_bytes(b)
+                      if n=='cydaux-pin.txt':
+                          require(z.read(n)==b'96c9d04137d9dd6554d70d848854f2571af7369a\n' and b==(H+'\n').encode('ascii'),'exact predecessor/successor pin')
+                      else:
+                          require(b==z.read(n),'fresh actual target receipt mismatch '+n)
+          else: raise RuntimeError('invalid mode')
+          (out/'qa-replay.json').write_text(json.dumps(dict(result='PASS',execution=mode,source=H,tree=T,original_artifacts={str(i):D[i] for i in ids},physical='NOT RUN',acceptance='QA owner disposition required',run_id=os.environ.get('GITHUB_RUN_ID')),indent=2))
+          PY
+          python3 -m py_compile /tmp/qa023_speech.py
+          python3 /tmp/qa023_speech.py speech companion archives receipts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa023-actual-speech
+          path: |
+            receipts/
+            companion/speech-witness/
+          if-no-files-found: warn
