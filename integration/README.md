@@ -1,15 +1,15 @@
 # Private standalone audition collection — Draft/HOLD
 
-Integration #34, QA #7/#30. This is **native Windows host audition only**, not virtual FM-1, flashable firmware, or a new independent qualification claim. The QA-owned selector and catalogue are consumed at exact revision `eca399a720633c1ffd3674e07c80c52f9ff0cf57`; their Git blob identities are enforced before execution. No shared catalogue or original candidate branch is modified.
+Integration #34, QA #7/#30. This is **native Windows host audition only**, not virtual FM-1, flashable firmware, or a new independent qualification claim. The QA-owned selector and catalogue are consumed at exact revision `3f04306e7553e8b1e549e0dd840c4eaeca4eabf0`; their Git blob identities are enforced before execution. No shared catalogue or original candidate branch is modified.
 
 Download the exact original GitHub Actions ZIPs (GitHub authentication may be required). Save them under these names in one local directory. Do not unzip or repackage the original archives:
 
 | Filename | Original artifact | Independent QA evidence |
 |---|---|---|
-| chronomorph.zip | [15288085620](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46206330820/artifacts/15288085620) | [46208909043](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46208909043) |
-| ecophon.zip | [15285850045](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46200588424/artifacts/15285850045) | [46208909043](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46208909043) |
+| chronomorph.zip | [15292924985](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46220606851/artifacts/15292924985) | [46222815322](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46222815322) |
+| ecophon.zip | [15294863658](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46223955634/artifacts/15294863658) | [46227148776](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46227148776) |
 | xenoresonator.zip | [15284191639](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46196360862/artifacts/15284191639) | [46208909043](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46208909043) |
-| grimoire.zip | [15282500863](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46191928057/artifacts/15282500863) | [46194241190](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46194241190) |
+| grimoire.zip | [15295168809](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46224953508/artifacts/15295168809) | [46227148776](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46227148776) |
 
 Use Python 3.10+; no pip dependencies. Extract the source-only integration delivery (after successful CI) so that collection.py and qa-selector/ are adjacent. Alternatively retrieve the three original files selector.py, native-packages.json and SELECTOR.md from catalogue/ at the frozen QA revision, preserving original file bytes. Windows launch:
 
@@ -62,3 +62,7 @@ Adopted the four exact catalogue pins from QA #30 revision `5029113637d8379751c6
 ## Successor collection — checkpoint 014 (29 November 2026)
 
 Adopted QA-promoted pins for Xenoresonator, Ecophon and Chronomorph as a **provisional integration candidate**, retaining Grimoire. Previous accepted collection and target baseline remain available at `d92b341a297f92397e00165601ed91a8ca1c5259`; no independent combined acceptance is transferred. Actual four original archives downloaded, SHA-256 checked, 158 CRC-valid entries, twice assembled with identical receipts, exact QA selector extracted all four in paths with spaces (33 WAVs); selector source ZIP 15290279922 contained exact original Git bytes. Fresh local Linux Ecophon GCC native rebuild passed test_memory_http.py (294 exact blocks), test_arc_http.py (1943 exact blocks), and test_live.py. Fresh Windows reproduction is required: QA rerun 46213731273 Ecophon job 141192948027 failed on unauthorized /memory/step expected 403 with WinError 10053. Preserve the failure even if combined readiness passes; QA and CYBER must resolve or explicitly disposition it before promotion. No target sources changed. See candidate-ledger-014.json and package-batch-014.json. Physical, redistribution and owner merge HOLD.
+
+## Corrective closure collection — checkpoint 018 (29 November 2026)
+
+QA #30 `3f04306e7553e8b1e549e0dd840c4eaeca4eabf0` formally promotes Chronomorph fc82c040, Ecophon 24c0dd4d and Grimoire 8d4ae4cc; Xenoresonator remains 6f6cbee0. [QA selector](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46231397104) PASS. Ecophon historical WinError 10053 remains retained in package-batch-014.json; corrective independent batch 016 46227148776 passed. Actual four original archives and clean source-only predecessor tooling retrieved; exact new selector Git blobs verified, four archive SHA256 and 158 CRC entries checked, two assemblies byte-identical, exact extraction in paths with spaces (33 WAVs), six menu regressions and three negative controls passed. No local Windows execution; fresh hosted and independent combined checks required. Target source and companion pins unchanged; predecessor `7234a6b1f534a70450d5388fd9c07af1a3046cde` remains immutable for independent batch 017 46231397097. No main merge, physical/rights or distribution approval.
