@@ -12,6 +12,7 @@ MHAC=cc132a43b27c1d9f23bf50bca224567af49e208e
 EMU=736aded65c8e2e9d652cf595fca248734483a877
 CORE=03102e8d82148a6dba871024f5944246e0c913e2
 ECO=2a15c3f3fe024367804a220674980e16b9698c23
+XENO=6f6cbee016631eb06557addd232b728079a67388
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 checkout() {
   git init -q "$2"
@@ -241,6 +242,34 @@ echo "Chronomorph actual target PCM repeat, warp, preset, live tempo contrast an
 
 )
 
+run_xeno() (
+trap - EXIT
+set -e
+checkout https://github.com/techrote/FM-1-VIBEWARE.git "$TMP/xeno-core" "$XENO"
+ENGINE="$TMP/xeno-core/instruments/xenoresonator"
+printf 'xenoresonator_core=%s\n' "$XENO" >> "$RES/pins.txt"
+for cc in gcc clang; do
+  "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_panel_runtime.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-panel"
+  "$TMP/test-xeno-panel" | tee "$RES/xeno-panel-$cc.txt"
+done
+cp "$HERE/xeno_app.c" firmware/src/dinghy.c
+"$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/xeno-app.o"
+"$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$HERE/include" -Wall -Wextra -Werror -c "$ENGINE/xeno.c" -o "$TMP/xeno.o"
+"$TC/ld.lld" --gc-sections -e _start -T firmware/app.ld -Map="$RES/xenoresonator.map" "$TMP/crt0.o" "$TMP/fm1_vec.o" "$TMP/fm1_isr.o" "$TMP/xeno-app.o" "$TMP/xeno.o" -o "$TMP/xenoresonator.elf"
+"$TC/llvm-readelf" -h -l "$TMP/xenoresonator.elf" | tee "$RES/xenoresonator-elf.txt"
+"$TC/llvm-size" -A "$TMP/xenoresonator.elf" | tee "$RES/xenoresonator-size.txt"
+test -z "$("$TC/llvm-nm" -u "$TMP/xenoresonator.elf")"
+python3 "$HERE/elf_xip.py" "$TMP/xenoresonator.elf" "$TMP/xenoresonator.xip.bin" | tee "$RES/xenoresonator-xip.json"
+run_case "$TMP/xenoresonator.xip.bin" xeno-base p25q80 3 "600-700:N3,900-1000:PLAY,2800-2900:N3,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-base-repeat p25q80 3 "600-700:N3,900-1000:PLAY,2800-2900:N3,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-journey p25q80 3 "600-700:N3,900-1000:PLAY,1700-1800:SEQ,2800-2900:N3,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-journey-repeat p25q80 3 "600-700:N3,900-1000:PLAY,1700-1800:SEQ,2800-2900:N3,3600-3700:HOME"
+cmp "$RES/xeno-base.wav" "$RES/xeno-base-repeat.wav"
+cmp "$RES/xeno-journey.wav" "$RES/xeno-journey-repeat.wav"
+live_contrast xeno-base xeno-journey | tee "$RES/xeno-journey-intervention.json"
+echo "Xenoresonator actual target repeat, material journey restrike contrast and HOME tail PASS" | tee "$RES/xenoresonator-result.txt"
+)
+
 # Do not invoke the functions in an if/|| context: Bash would suppress
 # errexit inside them. Capture statuses explicitly and aggregate at the end.
 set +e
@@ -248,6 +277,9 @@ run_ecophon
 eco_status=$?
 run_chronomorph
 chrono_status=$?
+run_xeno
+xeno_status=$?
 set -e
 printf 'Ecophon exit=%s\nChronomorph exit=%s\n' "$eco_status" "$chrono_status" | tee "$RES/downstream-status.txt"
-if (( eco_status != 0 || chrono_status != 0 )); then exit 1; fi
+printf 'Xenoresonator exit=%s\n' "$xeno_status" | tee "$RES/xeno-status.txt"
+if (( eco_status != 0 || chrono_status != 0 || xeno_status != 0 )); then exit 1; fi
