@@ -1,0 +1,172 @@
+/* Common standalone adapter; no new CY1 wire IDs claimed. */
+#ifdef POP_HERALD
+#define APP_NAME "SEMANTIC HERALD"
+#else
+#define APP_NAME "CHIMERAVOX"
+#endif
+#include "platform.c"
+#include "population.h"
+#include "rate.h"
+#if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
+#error Wrong target audio contract
+#endif
+enum { CAP=4 };
+typedef struct { vf_plan plan; CvControls controls; uint32_t id; uint8_t note; } Event;
+typedef struct { CvControls controls; uint32_t version,serial,cutoff; uint8_t mute; } Command;
+static Chimera engine;
+static VwRate rate;
+static Event fifo[CAP];
+static Command wanted={{57,100,128,128,0,180,0},0,0,0,1},slots[2];
+static volatile uint32_t slot,rd,wr,applied,applied_event,overflow,applied_serial;
+static volatile uint8_t owner,active;
+static uint32_t seen_serial,event_id;
+ #ifdef POP_HERALD
+static unsigned style;
+static ShContext context;
+static unsigned source,kind,urgency,certainty;
+#else
+static unsigned bank;
+static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL V OW1 K AH L","a breath becomes a tone","AA1 IY2 UW1 OW2 SH HH"};
+#endif
+static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
+static int space(void){return wr-rd<CAP;}
+static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
+static void enqueue(const vf_plan *p,CvControls controls,uint8_t note){
+    if(!space()){overflow++;return;}
+    uint32_t w=wr;fifo[w%CAP]=(Event){*p,controls,++event_id,note};
+    RING_PUBLISH();wr=w+1u;
+    wanted.controls=controls;wanted.mute=0;wanted.version++;publish();
+}
+static void trigger(unsigned note){
+    vf_plan plan;
+    CvControls c=wanted.controls;
+    c.pitch=(uint8_t)(note<36?36:note>84?84:note);
+    if(!space()){overflow++;return;}
+#ifdef POP_HERALD
+    ShEvent old=context.last[source];
+    if(old.revision==65535u)return;
+    ShEvent e={SH_VERSION,(uint8_t)source,(uint8_t)kind,(uint8_t)urgency,(uint8_t)certainty,(uint16_t)(old.revision+1u),0};
+    if(kind==SH_CHANGE||kind==SH_ACK||kind==SH_CANCEL)e.reference=old.revision;
+    ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
+    int result=sh_plan(&context,&e,&p,&plan,&c);
+    if(result!=SH_PLANNED)return;
+#else
+    int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
+    if(result!=0||!vf_plan_valid(&plan))return;
+#endif
+    enqueue(&plan,c,(uint8_t)note);
+}
+static int16_t next(void *p){return cv_next((Chimera *)p);}
+static void app_audio(int32_t *out,uint32_t n){
+    Command c=slots[slot];
+    if(!engine.carrier.sample_rate){cv_init(&engine,0x531247u);vw_rate_clear(&rate);}
+    if(seen_serial!=c.serial){
+        cv_panic(&engine);vw_rate_clear(&rate);seen_serial=c.serial;
+        if((uint32_t)(c.cutoff-rd)<0x80000000u)rd=c.cutoff;
+        applied_serial=c.serial;
+    }
+    if(c.mute){cv_panic(&engine);vw_rate_clear(&rate);owner=0;active=0;applied=c.version;return;}
+    if(rd!=wr){
+        RING_PUBLISH();Event e=fifo[rd%CAP];rd++;
+        cv_panic(&engine);vw_rate_clear(&rate);
+        (void)cv_controls(&engine,e.controls);
+        if(cv_start(&engine,&e.plan)){owner=e.note;applied_event=e.id;}
+    }
+    (void)cv_controls(&engine,c.controls);
+    for(uint32_t i=0;i<n;i++){int32_t v=vw_rate_step(&rate,next,&engine);out[2u*i]+=v;out[2u*i+1u]+=v;}
+    active=(uint8_t)cv_busy(&engine);if(!active)owner=0;
+    applied=c.version;
+}
+static unsigned adjust(unsigned x,int32_t d,unsigned hi){
+    int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
+}
+static void app_main(void){
+    uint32_t prior=0,shown=~0u;slots[0]=wanted;slots[1]=wanted;
+#ifdef POP_HERALD
+    sh_init(&context);
+#endif
+    for(;;){
+        platform_poll();uint32_t released,buttons=fm1_input_edges(&released),keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();prior=keys;
+        for(unsigned k=0;k<27;k++)if(down&(1u<<k)){
+#ifdef POP_HERALD
+            source=k%SH_SOURCES;kind=(k/SH_SOURCES)%SH_KIND_COUNT;
+#endif
+            trigger(48u+k);
+        }
+        uint8_t st,d1,d2;
+        while(midi_get(&st,&d1,&d2)){
+            unsigned t=st&0xf0u;
+            if(t==0x90u&&d2){
+#ifdef POP_HERALD
+                source=d1%SH_SOURCES;kind=(d1/SH_SOURCES)%SH_KIND_COUNT;
+#endif
+                trigger(d1);
+            }else if(t==0xb0u&&(d1==120||d1==123))panic_now();
+            else if(t==0xb0u&&d1>=16&&d1<=22){
+                switch(d1){
+                case 16:wanted.controls.identity=(uint8_t)(d2*2u);break;
+                case 17:wanted.controls.formant=(uint8_t)(d2*2u);break;
+                case 18:wanted.controls.rate=(uint8_t)(50u+d2*150u/127u);break;
+                case 19:wanted.controls.breath=(uint8_t)(d2*2u);break;
+                case 20:wanted.controls.effort=(uint8_t)(d2*2u);break;
+                case 21:wanted.controls.roughness=(uint8_t)(d2*2u);break;
+                case 22:
+#ifdef POP_HERALD
+                    certainty=d2%4u;
+#else
+                    wanted.controls.pitch=(uint8_t)(36u+d2*48u/127u);
+#endif
+                    break;
+                }
+                wanted.version++;publish();
+            }else if(t==0xc0u){
+#ifdef POP_HERALD
+                style=d1%SH_STYLE_COUNT;
+#else
+                bank=d1%4u;
+#endif
+            }
+        }
+        int32_t a=fm1_enc_take(ENC_KNOB1),b=fm1_enc_take(ENC_KNOB2),c=fm1_enc_take(ENC_KNOB3);
+#ifdef POP_HERALD
+        if(a)urgency=adjust(urgency,a,3);
+        if(b)certainty=adjust(certainty,b,3);
+        if(c){wanted.controls.rate=(uint8_t)(50u+adjust(wanted.controls.rate-50u,c,150));wanted.version++;publish();}
+        if(buttons&(1u<<BTN_SEL))source=(source+1u)%SH_SOURCES;
+        if(buttons&(1u<<BTN_GLO))style=(style+1u)%SH_STYLE_COUNT;
+#else
+        if(a||b||c){wanted.controls.identity=(uint8_t)adjust(wanted.controls.identity,a*2,255);wanted.controls.formant=(uint8_t)adjust(wanted.controls.formant,b*2,255);wanted.controls.rate=(uint8_t)(50u+adjust(wanted.controls.rate-50u,c,150));wanted.version++;publish();}
+        if(buttons&(1u<<BTN_SEL))bank=(bank+1u)%4u;
+        if(buttons&(1u<<BTN_GLO)){wanted.controls.breath=(uint8_t)(wanted.controls.breath>100?0:220);wanted.controls.roughness=(uint8_t)(wanted.controls.breath?90:0);wanted.version++;publish();}
+#endif
+        if(buttons&(1u<<BTN_PLAY))trigger(wanted.controls.pitch);
+        if(buttons&(1u<<BTN_HOME))panic_now();
+        uint32_t display=applied^(applied_event<<8)^((uint32_t)active<<31)^(overflow<<16);
+#ifdef POP_HERALD
+        display^=(source<<4)^(kind<<12)^(urgency<<20)^(certainty<<22)^(style<<24);
+#else
+        display^=bank<<24;
+#endif
+        if(display!=shown){
+            draw_text_box(0,8,240,&FONT_L,APP_NAME,C_WHITE,1);
+#ifdef POP_HERALD
+            static const char *const sources[]={"ATLAS","EMBER","ECHO","IRIS"};
+            static const char *const kinds[]={"SIGNAL","CHANGE","CONFLICT","ACK","CANCEL"};
+            static const char *const styles[]={"SPEAK","SING","RHYTHM","WHISPER","ABSTRACT"};
+            static const char *const cert[]={"UNKNOWN","UNCERTAIN","PROBABLE","CONFIRMED"};
+            draw_text_box(0,45,240,&FONT_S,sources[source],C_WHITE,1);
+            draw_text_box(0,70,240,&FONT_S,kinds[kind],C_WHITE,1);
+            draw_text_box(0,95,240,&FONT_S,styles[style],C_WHITE,1);
+            draw_text_box(0,120,240,&FONT_S,cert[certainty],C_WHITE,1);
+            draw_text_box(0,165,240,&FONT_S,"K1 URGENCY K2 CERTAINTY K3 RATE",C_WHITE,1);
+#else
+            draw_text_box(0,45,240,&FONT_S,banks[bank],C_WHITE,1);
+            draw_text_box(0,95,240,&FONT_S,"CARRIER < IDENTITY > HARMONIC",C_WHITE,1);
+            draw_text_box(0,165,240,&FONT_S,"K1 MORPH K2 FORMANT K3 RATE",C_WHITE,1);
+#endif
+            draw_text_box(0,140,240,&FONT_S,active?"AUDIO ACTIVE":"AUDIO IDLE",C_WHITE,1);
+            draw_text_box(0,205,240,&FONT_S,overflow?"QUEUE FULL SEEN":"PLAY / HOME PANIC",C_WHITE,1);
+            shown=display;
+        }
+    }
+}
