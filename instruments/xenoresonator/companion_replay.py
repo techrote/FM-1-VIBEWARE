@@ -11,7 +11,7 @@ RATE, BLOCK, COUNT = 24000, 1200, 240
 COLUMNS = ['block','event','material','excitation','damping','coupling','note',
            'velocity','A0','A1','A2','B0','B1','B2']
 DIGESTS = {
-    'coupled': '6b3ca3bcda3b9d3f6cf82b74e400a25c6f460272a759cba76772e2666e5e049e',
+    'coupled': '4e8272998aaf4d618c3336cf8eabfb6a50a6a3342330b114951c5fd5ef5fac80',
     'uncoupled': 'b3aa2c13b82a73bb746b9cf7f1704dda3809ec296f8ec340b79e403664d7b4ea',
 }
 

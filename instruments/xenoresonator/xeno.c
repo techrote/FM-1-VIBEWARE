@@ -61,7 +61,7 @@ uint32_t xeno_mode_level(const Xeno *s,unsigned m){if(m>=XENO_MODES)return 0;int
 #define XENO_DECAY_LOSS_DIV 8
 #endif
 #ifndef XENO_DECAY_COUPLING_DIV
-#define XENO_DECAY_COUPLING_DIV 8
+#define XENO_DECAY_COUPLING_DIV 32
 #endif
 static int32_t q8(int32_t whole,int16_t frac){return whole*256+frac;}
 static void split(int32_t *whole,int16_t *frac,int64_t value){
