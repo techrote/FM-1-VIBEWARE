@@ -30,7 +30,7 @@ CORES = {
     'grimoire': ('core', '03102e8d82148a6dba871024f5944246e0c913e2', 'orbit', 'grimoire'),
     'ecophon': ('ecophon_core', '2a15c3f3fe024367804a220674980e16b9698c23', 'ecophon', 'ecophon'),
     'xenoresonator': ('xenoresonator_core', '6f6cbee016631eb06557addd232b728079a67388', 'xeno', 'xeno'),
-    'chronomorph': ('chronomorph_core', 'd72ae0401464a7fc6df68ec9c7a28e96996f8998', 'chrono', 'chrono'),
+    'chronomorph': ('chronomorph_core', 'fc82c04090d0d54fe33e7fe147af02002cf5f80d', 'chrono', 'chrono'),
 }
 BASE = '600-700:N3,900-1000:PLAY,3600-3700:HOME'
 PRESET = '600-700:N3,900-1000:PLAY,1700-1900:SCL,3600-3700:HOME'
@@ -38,7 +38,7 @@ CASES = {
     'grimoire': [('orbit-n3', BASE), ('orbit-n3-repeat', BASE), ('orbit-n9', BASE.replace('N3', 'N9')), ('orbit-n3-uc25', BASE)],
     'ecophon': [('eco-low', BASE), ('eco-low-repeat', BASE), ('eco-high', BASE.replace('N3', 'N24')), ('eco-scarcity', PRESET), ('eco-scarcity-repeat', PRESET), ('eco-tide', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('eco-tide-repeat', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME')],
     'xenoresonator': [('xeno-base', '600-700:N3,900-1000:PLAY,2800-2900:N3,3600-3700:HOME'), ('xeno-base-repeat', '600-700:N3,900-1000:PLAY,2800-2900:N3,3600-3700:HOME'), ('xeno-journey', '600-700:N3,900-1000:PLAY,1700-1800:SEQ,2800-2900:N3,3600-3700:HOME'), ('xeno-journey-repeat', '600-700:N3,900-1000:PLAY,1700-1800:SEQ,2800-2900:N3,3600-3700:HOME'), ('xeno-idle-base', '600-700:N3,2200-2300:PLAY,3600-3700:HOME'), ('xeno-idle-journey', '600-700:N3,800-900:SEQ,2200-2300:PLAY,3600-3700:HOME'), ('xeno-idle-journey-repeat', '600-700:N3,800-900:SEQ,2200-2300:PLAY,3600-3700:HOME')],
-    'chronomorph': [('chrono-low', BASE), ('chrono-low-repeat', BASE), ('chrono-warp', BASE.replace('N3', 'N24')), ('chrono-preset', PRESET), ('chrono-preset-repeat', PRESET), ('chrono-tempo', '600-700:N3,900-1000:PLAY,1700:K1:+12,3600-3700:HOME'), ('chrono-score', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('chrono-pattern', '600-700:N3,900-1000:PLAY,1700-1800:EDIT,1900-2000:N0,2100-2200:N1,2300-2400:N2,3600-3700:HOME'), ('chrono-score-natural', '900-1000:SEQ')],
+    'chronomorph': [('chrono-low', BASE), ('chrono-low-repeat', BASE), ('chrono-warp', BASE.replace('N3', 'N24')), ('chrono-preset', PRESET), ('chrono-preset-repeat', PRESET), ('chrono-tempo', '600-700:N3,900-1000:PLAY,1700:K1:+12,3600-3700:HOME'), ('chrono-score', '600-700:N3,900-1000:PLAY,1700-1900:SEQ,3600-3700:HOME'), ('chrono-pattern', '600-700:N3,900-1000:PLAY,1700-1800:EDIT,1900-2000:N0,2100-2200:N1,2300-2400:N2,3600-3700:HOME'), ('chrono-rotate', '600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K1:+1,3600-3700:HOME'), ('chrono-rotate-repeat', '600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K1:+1,3600-3700:HOME'), ('chrono-density', '600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K2:+2,3600-3700:HOME'), ('chrono-density-repeat', '600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K2:+2,3600-3700:HOME'), ('chrono-score-natural', '900-1000:SEQ')],
 }
 
 
@@ -267,7 +267,7 @@ CONTROLS = {
     'grimoire': 'PLAY gate, note keys pitch, K1 material, SEL preset, HOME mute',
     'ecophon': 'PLAY ecology, K1 fertility, K2 pressure, K3 sharing, SEQ Tide/Score/Arc/Hold, EDIT memory (keys 1-2 capture, 3-4 recall), SEL regime/reset, HOME panic',
     'xenoresonator': 'PLAY latch, note keys select/restrike, K1 damping, K2 excitation, K3 coupling, SEQ six material journeys, SEL reset, HOME panic',
-    'chronomorph': 'PLAY transport, K1 tempo, K2 warp, K3 variation, SCL composition, SEQ 12-second score, EDIT pattern mode (keys 1-16 step, 25-27 lane), HOME mute',
+    'chronomorph': 'PLAY transport, K1 tempo, K2 warp, K3 variation, SCL composition, SEQ 12-second score, EDIT pattern mode (keys 1-16 step, 25-27 lane, K1 rotation, K2 density), HOME mute',
 }
 
 
