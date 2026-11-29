@@ -4,49 +4,34 @@
 #define APP_NAME "ORBIT GATE CYD"
 #define CYD_ENDPOINT_SERVICE 1
 #include "platform.c"
-#include "grimoire_control.h"
-#include "rate.h"
+#include "grimoire_ordered.h"
 #if BOARD_SMK37 || FS != 44100u || ORBIT_RATE != 24000u
 #error Wrong target audio contract
 #endif
-static CydOrbitCommand desired={0,0,0,48,70,0,44,0,1};
-static CydOrbitCommand commands[2]={{0,0,0,48,70,0,44,0,1},{0,0,0,48,70,0,44,0,1}};
-static volatile uint32_t command_slot,applied_version;
-static CydState observations[2];
-static volatile uint32_t observation_slot,observation_generation,telemetry_consumed;
-static uint32_t telemetry_ack;
-static CydOrbitRuntime runtime;
-static VwRate rate;
+static GrCydQueue queue;
+static GrCydRuntime runtime;
 static CydEndpoint endpoint;
 static volatile uint32_t target_audio_blocks,target_audio_max_ticks,target_reply_deferrals;
 static uint8_t queued_reply[CYD_ENDPOINT_MAX_FRAME];
 static size_t queued_size;
-static void publish(void) {
-    unsigned next=(command_slot^1u)&1u;commands[next]=desired;
-    RING_PUBLISH();command_slot=next;
-}
+static uint8_t session_cleanup;
 static int apply(void *ctx,uint8_t op,const uint8_t *payload) {
-    (void)ctx;if(!cyd_orbit_apply(&desired,op,payload))return 0;
-    publish();return 1;
+    (void)ctx;GrCydEvent e={0};
+    e.kind=session_cleanup?GCO_LOSS:op;
+    if(e.kind==CYD_SET_PARAMETER||e.kind==CYD_NOTE){e.a=payload[0];e.b=payload[1];}
+    else if(e.kind==CYD_SET_PRESET)e.a=payload[0];
+    uint32_t lock=irq_save();
+    int accepted=gr_cyd_submit(&queue,e);
+    irq_restore(lock);return accepted;
 }
 static int read_state(void *ctx,CydState *out) {
-    (void)ctx;if(applied_version!=desired.version)return 0;
-    uint32_t before=observation_generation;RING_PUBLISH();unsigned slot=observation_slot;
-    *out=observations[slot];RING_PUBLISH();uint32_t after=observation_generation;
-    if(before!=after)return 0;
-    telemetry_consumed=after;return 1;
+    (void)ctx;uint32_t lock=irq_save();
+    int ready=gr_cyd_read(&queue,&runtime,out);
+    irq_restore(lock);return ready;
 }
 static void app_audio(int32_t *out,uint32_t n) {
-    uint32_t started=fm1_ticks();CydOrbitCommand command=commands[command_slot];
-    if(telemetry_ack!=telemetry_consumed){telemetry_ack=telemetry_consumed;cyd_orbit_clear_peaks(&runtime);}
-    if(cyd_orbit_sync(&runtime,&command))vw_rate_clear(&rate);
-    if(!command.panic)for(uint32_t i=0;i<n;i++) {
-        int16_t value=vw_rate_step(&rate,cyd_orbit_next,&runtime);
-        cyd_orbit_observe(&runtime,value);out[2u*i]+=value;out[2u*i+1u]+=value;
-    }
-    unsigned next=(observation_slot^1u)&1u;
-    cyd_orbit_snapshot(&runtime,&command,&observations[next]);
-    RING_PUBLISH();observation_slot=next;observation_generation++;applied_version=command.version;
+    uint32_t started=fm1_ticks();
+    gr_cyd_boundary(&queue,&runtime,out,n);
     uint32_t elapsed=fm1_ticks()-started;
     if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;
     target_audio_blocks++;
@@ -68,8 +53,10 @@ static int try_reply(const uint8_t *data,size_t length) {
 }
 static void companion_service(void) {
     const uint8_t *body;uint32_t length,session=endpoint.session;
-    if(!usb.config){cyd_endpoint_disconnect(&endpoint);queued_size=0;return;}
+    session_cleanup=1;
+    if(!usb.config){cyd_endpoint_disconnect(&endpoint);session_cleanup=0;queued_size=0;return;}
     cyd_endpoint_tick(&endpoint,fm1_ms);
+    session_cleanup=0;
     if(session&&!endpoint.session)queued_size=0;
     if(queued_size) {
         if(!try_reply(queued_reply,queued_size)){target_reply_deferrals++;return;}
@@ -88,29 +75,46 @@ static void companion_service(void) {
     if(queued_size&&try_reply(queued_reply,queued_size))queued_size=0;
     else if(queued_size)target_reply_deferrals++;
 }
-static void panel(uint8_t op,uint8_t a,uint8_t b) {const uint8_t p[2]={a,b};(void)apply(0,op,p);}
 static void app_main(void) {
     uint32_t prior=0,shown=~0u;
+    unsigned overflow=0;
+    static const char *const materials[]={"AMBER","IRON","ABYSS"};
+    static const char *const shapes[]={"RIBBON","CROWN","PENDULUM"};
     (void)cyd_endpoint_init_profile(&endpoint,CYD_GRIMOIRE,2,0,apply,read_state);
-    desired.version++;publish();
-    draw_text_box(0,10,240,&FONT_L,"ORBIT GATE",C_WHITE,1);
-    draw_text_box(0,144,240,&FONT_S,"KEY PITCH / K1 MATERIAL",C_WHITE,1);
-    draw_text_box(0,180,240,&FONT_S,"SEL PRESET / PLAY GATE",C_WHITE,1);
-    draw_text_box(0,210,240,&FONT_S,"HOME PANIC / USB CY1",C_WHITE,1);
     for(;;) {
         companion_service();platform_poll();
-        uint32_t released,buttons=fm1_input_edges(&released),keys=fm1_in.notes;
-        uint32_t down=(keys&~prior)|fm1_input_note_edges();prior=keys;
-        for(unsigned k=0;k<27;k++)if(down&(1u<<k))panel(CYD_SET_PARAMETER,0,(uint8_t)(k*127u/26u));
-        int32_t d=fm1_enc_take(ENC_KNOB1);if(d>127)d=127;if(d< -127)d= -127;
-        if(d){int32_t y=(int32_t)desired.y+d;panel(CYD_SET_PARAMETER,1,(uint8_t)(y<0?0:y>127?127:y));}
-        if(buttons&(1u<<BTN_SEL))panel(CYD_SET_PRESET,(uint8_t)((desired.preset+1u)%3u),0);
-        if(buttons&(1u<<BTN_PLAY))panel(CYD_NOTE,desired.gate?desired.note:(uint8_t)(36u+desired.x*23u/127u),desired.gate?0:127);
-        if(buttons&(1u<<BTN_HOME))panel(CYD_PANIC,0,0);
-        uint32_t display=desired.preset|((uint32_t)desired.gate<<2);
-        if(display!=shown) {
-            draw_text_box(0,58,240,&FONT_S,desired.preset==0?"AMBER":desired.preset==1?"IRON":"ABYSS",C_WHITE,1);
-            draw_text_box(0,100,240,&FONT_S,desired.gate?"PLAYING":"STOPPED",C_WHITE,1);shown=display;
+        uint32_t released,buttons=fm1_input_edges(&released);
+        uint32_t keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();
+        prior=keys;
+        GrPanelEvent e={0};
+        for(unsigned k=0;k<27;k++)if(down&(1u<<k)){e.flags|=GRP_KEY;e.x=(uint8_t)(k*127u/26u);}
+        int32_t d=fm1_enc_take(ENC_KNOB1);
+        if(d>127)d=127;
+        if(d< -127)d= -127;
+        e.delta=(int8_t)d;
+        if(buttons&(1u<<BTN_SEL))e.flags|=GRP_PRESET;
+        if(buttons&(1u<<BTN_PLAY))e.flags|=GRP_PLAY;
+        if(buttons&(1u<<BTN_SEQ))e.flags|=GRP_SEQ;
+        if(buttons&(1u<<BTN_EDIT))e.flags|=GRP_RESUME;
+        if(buttons&(1u<<BTN_HOME))e.flags|=GRP_HOME;
+        uint32_t lock=irq_save();
+        if(e.flags||e.delta) {
+            if(!gr_cyd_submit(&queue,(GrCydEvent){GCO_PANEL,0,0,e})) {
+                (void)gr_cyd_submit(&queue,(GrCydEvent){GCO_PANEL,0,0,{GRP_HOME,0,0}});overflow=1;
+            } else overflow=0;
+        }
+        GrTargetSnapshot s=grt_snapshot(&runtime.panel.target);
+        unsigned shape=runtime.panel.shape;
+        irq_restore(lock);
+        uint32_t status=s.preset|((uint32_t)s.gate<<2)|((uint32_t)(s.left!=0)<<3)|((uint32_t)s.manual<<4)|((uint32_t)shape<<5)|((uint32_t)overflow<<7);
+        if(status!=shown) {
+            draw_text_box(0,10,240,&FONT_L,"ORBIT GATE",C_WHITE,1);
+            draw_text_box(0,58,240,&FONT_S,materials[s.preset],C_WHITE,1);
+            draw_text_box(0,100,240,&FONT_S,overflow?"INPUT FULL / MUTED":s.gate?"PLAYING":"STOPPED",C_WHITE,1);
+            draw_text_box(0,144,240,&FONT_S,s.left?(s.manual?"MANUAL TAKEOVER":shapes[shape]):"KEY PITCH / K1 MATERIAL",C_WHITE,1);
+            draw_text_box(0,180,240,&FONT_S,"SEQ GESTURE / EDIT RESUME",C_WHITE,1);
+            draw_text_box(0,210,240,&FONT_S,"SEL / PLAY / HOME / USB",C_WHITE,1);
+            shown=status;
         }
     }
 }
