@@ -1,0 +1,36 @@
+name: PLATFORM paired Xenoresonator decay target
+on:
+  pull_request:
+    paths:
+      - 'platform/qualification/xeno_decay_target.py'
+      - '.github/workflows/platform-xeno-decay-target.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired-windows:
+    runs-on: windows-2025
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify inherited runner and focused analysis guards
+        run: |
+          python platform/emulator/case_budget.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/qualification/xeno_decay_target.py --test
+      - name: Build both exact FM-1 cores and execute paired held material witnesses
+        run: python platform/qualification/xeno_decay_target.py decay-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-windows-decay-evidence
+          if-no-files-found: warn
+          path: decay-results/
+          retention-days: 14
