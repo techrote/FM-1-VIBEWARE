@@ -289,6 +289,58 @@ def diagnostic_rows(log):
                 interpretation='RAM sampled at DMA drain, not exact application or buffer-fill timestamp')
 
 
+def phase_modes():
+    # Progressively remove frontend timing shortcuts; the normal gate never uses these.
+    return [('idle-off', {'FM1_VW_NO_IDLE_SKIP':'1'}),
+            ('reference', {'FM1_VW_NO_IDLE_SKIP':'1','FM1_NO_BLOCKS':'1',
+                           'FM1_NO_JIT':'1','FM1_NO_LOOPSKIP':'1'})]
+
+
+def phase_match(h, l, p):
+    return dict(headless_exact=p==h, live_exact=p==l,
+                frames=len(p)//4)
+
+
+def frontend_timing_probe(cwd, ar, live, image, keys, h, l, env):
+    # Headless sets Options.skip_idle=false; normal live inherits true.
+    # FM1_NO_SKIP is handled by upstream shot(), not bench(). The disposable
+    # bench-only switch below changes just this one setting in the first arm.
+    # Reference is a further diagnostic (cpu0 per-step), not acceptance evidence.
+    rows = []
+    for label, switches in phase_modes():
+        work = cwd/label
+        work.mkdir()
+        raw = work/'bench.raw'
+        metrics = ar/('timing-'+label+'.json')
+        log = ar/('timing-'+label+'.log')
+        runner.run([*runner.live_args(live,image),'--bench','4500'],work,log,
+                   dict(env,**switches,FM1_BENCH_KEYS=live_keys(keys),
+                        FM1_BENCH_WAV=str(raw),FM1_BENCH_JSON=str(metrics),
+                        FM1_BENCH_FRAMES='panel frames,1000',FM1_BENCH_PANEL='final.ppm'),1200)
+        pcm = raw.read_bytes()
+        m = json.loads(metrics.read_text())
+        runner.check_bench(m,pcm)
+        require(m['starvedHalves']==0,'timing diagnostic starvation')
+        old.measure(pcm)
+        with old.wave.open(str(ar/('timing-'+label+'.wav')),'wb') as f:
+            f.setparams((2,2,44100,0,'NONE','not compressed'))
+            f.writeframes(pcm)
+        trace = log.read_text(errors='replace')
+        require(trace.count('vw timing skip_idle false')==1,'timing switch not witnessed')
+        state = diagnostic_rows(trace)
+        require(state['numeric_agrees'],'timing diagnostic state mismatch')
+        panels = [work/'panel frames'/f'{i:06}.ppm' for i in range(5)] + [work/'final.ppm']
+        panel_hashes = [runner.panel_digest(p) for p in panels]
+        require(panel_hashes[0]!=panel_hashes[2] and panel_hashes[3]!=panel_hashes[-1],
+                'timing diagnostic panel lifecycle failed')
+        rows.append(dict(mode=label,switches=switches,comparison=phase_match(h,l,pcm),
+                         phase=phase_row(pcm,trace),readback=state,metrics=m,panel_sha256=panel_hashes))
+        (ar/'timing-probe.json').write_text(json.dumps(dict(rows=rows,
+            scope='diagnostic only; normal unmodified absolute PCM gate still mandatory'),indent=2))
+        if rows[-1]['comparison']['headless_exact']:
+            break
+
+
 def dispatch_readback_probe(work, aw, ar, tc, image, keys, h, l):
     addresses = diagnostic_layout(aw,ar,tc)
     src = work/'emulator source'
@@ -311,8 +363,15 @@ def dispatch_readback_probe(work, aw, ar, tc, image, keys, h, l):
         '                }).collect();\n'
         '                eprintln!("vw state {} {} {} {:?}", self.periph.cycles, adr, words, bytes);\n'
         '            }').encode())
+    live_src = src/'crates/fm1-live/src/main.rs'
+    bench_anchor = '    usb_audio_arm(&mut m);\n    if std::env::var("FM1_BENCH_NOKEYS").is_ok() {'
+    live_src.write_bytes(replace_once(live_src.read_text(),bench_anchor,
+        '    if std::env::var_os("FM1_VW_NO_IDLE_SKIP").is_some() {\n'
+        '        m.soc.periph.skip_idle = false;\n'
+        '        eprintln!("vw timing skip_idle false");\n'
+        '    }\n' + bench_anchor).encode())
     runner.run(['git','diff','--check'],src)
-    runner.run(['git','diff','--','crates/fm1-soc/src/periph.rs','crates/fm1-soc/src/lib.rs'],
+    runner.run(['git','diff','--','crates/fm1-soc/src/periph.rs','crates/fm1-soc/src/lib.rs','crates/fm1-live/src/main.rs'],
                src,ar/'diagnostic-emulator.patch')
     runner.run(['rustup','run','1.95.0','cargo','build','--release','--locked','-p','fm1-emu','-p','fm1-live'],
                src,ar/'diagnostic-cargo.txt',timeout=1800)
@@ -343,6 +402,7 @@ def dispatch_readback_probe(work, aw, ar, tc, image, keys, h, l):
         scope='diagnostic overlay only; not an unmodified target qualification or a fill timestamp'),indent=2))
     require(transparent,'diagnostic overlay changed raw PCM; do not interpret as original run')
     require(all(x['numeric_agrees'] for x in rows.values()),'diagnostic numeric state mismatch')
+    frontend_timing_probe(cwd,ar,live,image,keys,h,l,env)
 
 
 def main(results):
@@ -469,6 +529,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(replace_once('abc','b','B'),'aBc')
         with self.assertRaises(ValueError):
             replace_once('aaa','a','b')
+
+    def test_phase_modes(self):
+        a,b=phase_modes()
+        self.assertEqual(a[1], {'FM1_VW_NO_IDLE_SKIP':'1'})
+        self.assertEqual(set(b[1]), {'FM1_VW_NO_IDLE_SKIP','FM1_NO_BLOCKS','FM1_NO_JIT','FM1_NO_LOOPSKIP'})
+        h=b'\0'*4+b'\1'*4
+        l=b'\1'*4+b'\0'*4
+        self.assertEqual(phase_match(h,l,h),dict(headless_exact=True,live_exact=False,frames=2))
+        self.assertFalse(phase_match(h,l,h[4:]+h[:4])['headless_exact'])
+        self.assertFalse(phase_match(h,l,h+b'\0'*4)['headless_exact'])
 
     def test_oracle(self):
         ref=[0]*100+[int(3000*math.sin(i*0.17)*math.exp(-i/6000)) for i in range(40000)]
