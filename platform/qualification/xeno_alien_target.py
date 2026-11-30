@@ -416,6 +416,27 @@ def corrected_bench_source(source):
     return replace_once(source,BENCH_ANCHOR,BENCH_LINE+BENCH_ANCHOR)
 
 
+def corrected_bench_bytes(original):
+    # Preserve the actual checkout's newline convention and all other bytes.
+    source = original.decode('utf-8')
+    newline = '\r\n' if '\r\n' in source else '\n'
+    normalized = source.replace('\r\n','\n')
+    require('\r' not in normalized and normalized.replace('\n',newline)==source,
+            'mixed or unsupported bench source line endings')
+    return corrected_bench_source(normalized).replace('\n',newline).encode('utf-8')
+
+
+def check_bench_paths(src, results):
+    # Git warnings on stderr are not path records. Preserve both streams.
+    p = subprocess.run(['git','diff','--name-only','-z','HEAD','--'],cwd=src,
+                       stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60)
+    (results/'phase-matched-paths.raw').write_bytes(p.stdout)
+    (results/'phase-matched-paths.stderr.txt').write_bytes(p.stderr)
+    require(p.returncode==0,'timing correction path query failed')
+    require(p.stdout==BENCH_SOURCE.encode('utf-8')+b'\0',
+            'timing correction changed unexpected paths: '+repr(p.stdout))
+
+
 def build_phase_matched_live(work, results, tc, emu, live):
     src = work/'emulator source'
     require(runner.run(['git','rev-parse','HEAD'],src)==runner.EMU,'wrong timing correction emulator pin')
@@ -425,11 +446,9 @@ def build_phase_matched_live(work, results, tc, emu, live):
             'timing correction source blob mismatch')
     headless_hash, original_live_hash = runner.sha(emu),runner.sha(live)
     p = src/BENCH_SOURCE
-    original = p.read_text(encoding='utf-8')
-    patched = corrected_bench_source(original)
-    p.write_bytes(patched.encode('utf-8'))
-    require(runner.run(['git','diff','--name-only'],src)==BENCH_SOURCE,
-            'timing correction changed unexpected paths')
+    original = p.read_bytes()
+    p.write_bytes(corrected_bench_bytes(original))
+    check_bench_paths(src, results)
     runner.run(['git','diff','--check'],src)
     runner.run(['git','diff','--',BENCH_SOURCE],src,results/'phase-matched-emulator.patch')
     runner.run(['rustup','run','1.95.0','cargo','build','--release','--locked','-p','fm1-live'],
@@ -594,6 +613,45 @@ class Tests(unittest.TestCase):
         for invalid in ('missing',BENCH_ANCHOR+'\n'+BENCH_ANCHOR):
             with self.assertRaises(ValueError):
                 corrected_bench_source(invalid)
+
+    def test_bench_checkout_line_endings(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);src=root/'checkout';src.mkdir()
+            results=root/'results';results.mkdir()
+            def git(*args):
+                return subprocess.run(['git',*args],cwd=src,check=True,
+                                      stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            git('init','-q')
+            git('config','user.name','fixture')
+            git('config','user.email','fixture@example.invalid')
+            git('config','core.autocrlf','true')
+            git('config','core.safecrlf','warn')
+            f=src/BENCH_SOURCE;f.parent.mkdir(parents=True)
+            other=src/'other.txt'
+            original=('// Café — 音\n'+BENCH_ANCHOR+'\n    }\n').encode('utf-8')
+            f.write_bytes(original);other.write_bytes(b'unchanged\n')
+            git('add','.')
+            git('-c','commit.gpgsign=false','commit','-qm','fixture')
+            f.unlink();git('checkout','--',BENCH_SOURCE)
+            checkout=f.read_bytes()
+            self.assertIn(b'\r\n',checkout)
+            # LF rewrite may trigger a git stderr warning; it is not a path.
+            f.write_bytes(corrected_bench_source(f.read_text(encoding='utf-8')).encode('utf-8'))
+            check_bench_paths(src,results)
+            f.write_bytes(corrected_bench_bytes(checkout))
+            check_bench_paths(src,results)
+            self.assertEqual(f.read_bytes().replace(BENCH_LINE.replace('\n','\r\n').encode(),b'',1),checkout)
+            self.assertEqual((results/'phase-matched-paths.raw').read_bytes(),BENCH_SOURCE.encode()+b'\0')
+            git('diff','--check')
+            other.write_bytes(b'adverse\r\n')
+            with self.assertRaises(ValueError):
+                check_bench_paths(src,results)
+            git('checkout','--','other.txt');git('checkout','--',BENCH_SOURCE)
+            with self.assertRaises(ValueError):
+                check_bench_paths(src,results)
+            self.assertEqual(corrected_bench_bytes(original),corrected_bench_source(original.decode()).encode())
+            with self.assertRaises(ValueError):
+                corrected_bench_bytes(original.replace(b'\n',b'\r\n',1))
 
     def test_oracle(self):
         ref=[0]*100+[int(3000*math.sin(i*0.17)*math.exp(-i/6000)) for i in range(40000)]
