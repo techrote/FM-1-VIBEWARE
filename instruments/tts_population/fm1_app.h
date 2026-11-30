@@ -6,6 +6,7 @@
 #endif
 #include "platform.c"
 #include "population.h"
+#include "../../platform/companion/population_endpoint.h"
 #include "rate.h"
 #if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
 #error Wrong target audio contract
@@ -36,16 +37,15 @@ static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL 
 static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
 static int space(void){return wr-rd<CAP;}
 static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
-static void enqueue(const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
-    if(!space()){overflow++;return;}
+static int enqueue(void *opaque,const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
+    (void)opaque;
+    if(!space()){overflow++;return 0;}
     uint32_t w=wr;fifo[w%CAP]=(Event){*p,controls,++event_id,wanted.version+1u,note,event_context};
     RING_PUBLISH();wr=w+1u;
-    wanted.controls=controls;wanted.mute=0;wanted.version++;publish();
+    wanted.controls=controls;wanted.mute=0;wanted.version++;publish();return 1;
 }
 static void trigger(unsigned note){
-    vf_plan plan;
     CvControls c=wanted.controls;
-    ShEvent event_context={0};
     c.pitch=(uint8_t)(note<36?36:note>84?84:note);
     if(!space()){overflow++;return;}
 #ifdef POP_HERALD
@@ -54,14 +54,13 @@ static void trigger(unsigned note){
     ShEvent e={SH_VERSION,(uint8_t)source,(uint8_t)kind,(uint8_t)urgency,(uint8_t)certainty,(uint16_t)(old.revision+1u),0};
     if(kind==SH_CHANGE||kind==SH_ACK||kind==SH_CANCEL)e.reference=old.revision;
     ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
-    int result=sh_plan(&context,&e,&p,&plan,&c);
-    if(result!=SH_PLANNED)return;
-    event_context=e;
+    (void)pop_herald_submit(&context,&e,&p,(uint8_t)note,1,enqueue,0);
 #else
+    vf_plan plan;
     int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
-    if(result!=0||!vf_plan_valid(&plan))return;
+    if(result!=0)return;
+    (void)pop_chimera_submit(&plan,c,(uint8_t)note,1,enqueue,0);
 #endif
-    enqueue(&plan,c,(uint8_t)note,event_context);
 }
 static int16_t next(void *p){return cv_next((Chimera *)p);}
 static void app_audio(int32_t *out,uint32_t n){
@@ -124,17 +123,17 @@ static void app_main(void){
             }else if(t==0xb0u&&(d1==120||d1==123))panic_now();
             else if(t==0xb0u&&d1>=16&&d1<=22){
                 switch(d1){
-                case 16:wanted.controls.identity=(uint8_t)(d2*2u);break;
-                case 17:wanted.controls.formant=(uint8_t)(d2*2u);break;
-                case 18:wanted.controls.rate=(uint8_t)(50u+d2*150u/127u);break;
-                case 19:wanted.controls.breath=(uint8_t)(d2*2u);break;
-                case 20:wanted.controls.effort=(uint8_t)(d2*2u);break;
-                case 21:wanted.controls.roughness=(uint8_t)(d2*2u);break;
+                case 16:(void)pop_chimera_parameter(&wanted.controls,POP_IDENTITY,d2*2u);break;
+                case 17:(void)pop_chimera_parameter(&wanted.controls,POP_FORMANT,d2*2u);break;
+                case 18:(void)pop_chimera_parameter(&wanted.controls,POP_RATE,50u+d2*150u/127u);break;
+                case 19:(void)pop_chimera_parameter(&wanted.controls,POP_BREATH,d2*2u);break;
+                case 20:(void)pop_chimera_parameter(&wanted.controls,POP_EFFORT,d2*2u);break;
+                case 21:(void)pop_chimera_parameter(&wanted.controls,POP_ROUGHNESS,d2*2u);break;
                 case 22:
 #ifdef POP_HERALD
                     certainty=d2%4u;
 #else
-                    wanted.controls.pitch=(uint8_t)(36u+d2*48u/127u);
+                    (void)pop_chimera_parameter(&wanted.controls,POP_PITCH,36u+d2*48u/127u);
 #endif
                     break;
                 }

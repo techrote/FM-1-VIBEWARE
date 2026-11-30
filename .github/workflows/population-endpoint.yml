@@ -1,0 +1,34 @@
+name: PLATFORM population semantic endpoint
+on:
+  pull_request:
+    paths:
+      - 'platform/companion/population_endpoint.h'
+      - 'qualification/population_endpoint.c'
+      - '.github/workflows/population-endpoint.yml'
+permissions:
+  contents: read
+jobs:
+  actual-core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Native exact-head semantic admission and PCM
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          mkdir -p endpoint-evidence
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/voxform/voxform.c instruments/tts_population/population.c qualification/population_endpoint.c -o "/tmp/endpoint-$cc"
+            "/tmp/endpoint-$cc" | tee "endpoint-evidence/$cc.txt"
+          done
+          cmp endpoint-evidence/gcc.txt endpoint-evidence/clang.txt
+          git rev-parse HEAD > endpoint-evidence/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: population-semantic-endpoint
+          path: endpoint-evidence/
