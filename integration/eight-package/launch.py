@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,7 @@ def sha(path):
 
 def inventory():
     return {p.relative_to(ROOT).as_posix(): sha(p) for p in sorted(ROOT.rglob("*"))
-            if p.is_file() and p.name != "manifest.json" and "__pycache__" not in p.parts}
+            if p.is_file() and p != ROOT/"manifest.json" and "__pycache__" not in p.parts}
 
 def verify():
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
@@ -43,13 +44,22 @@ def render(out):
     run([speech/"glossolalia.exe", "--generate", out/"glossolalia-generated.wav", 12345, 16, 128, 52, 80, 180, 35, 165])
     run([speech/"population.exe", out])
 
-def probe():
+def serve(name, probe_only=False):
     sys.path.insert(0, str(ROOT/"catalogue"))
     from selector import launch
+    folder, entry, library, flag, page, _ = LIVE[name]
+    # The retained selector writes its server log beside the executable.
+    # Use a disposable directory so repeated owner launches retain exact package identity.
+    with tempfile.TemporaryDirectory(prefix="VIBEWARE interactive ") as td:
+        runtime = Path(td)/"runtime"
+        shutil.copytree(ROOT/folder, runtime)
+        launch(runtime, dict(entry=entry, library=library, library_flag=flag, page=page, name=name), probe_only)
+
+def probe():
     for name, (folder, entry, library, flag, page, test) in LIVE.items():
         path = ROOT/folder
         run([sys.executable, path/test, path/library], cwd=path)
-        launch(path, dict(entry=entry, library=library, library_flag=flag, page=page, name=name), True)
+        serve(name, True)
     for name in ("voxform", "glossolalia"):
         run([ROOT/"speech"/(name+".exe"), "--test"])
     with tempfile.TemporaryDirectory(prefix="VIBEWARE speech replay ") as td:
@@ -75,10 +85,7 @@ def main():
     elif a.command == "probe":
         probe()
     elif a.command in LIVE:
-        sys.path.insert(0, str(ROOT/"catalogue"))
-        from selector import launch
-        folder, entry, library, flag, page, _ = LIVE[a.command]
-        launch(ROOT/folder, dict(entry=entry, library=library, library_flag=flag, page=page, name=a.command))
+        serve(a.command)
     elif a.command in SPEECH:
         if os.name != "nt":
             raise RuntimeError("Windows audition package")

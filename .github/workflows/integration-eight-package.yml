@@ -23,20 +23,21 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Verify staged delivery is tooling-only and extract exact source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$SOURCE"
-          test "$(git rev-parse HEAD^^{tree})" = "$TREE"
-          test "$(git diff --name-only HEAD^ HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-package.yml integration/eight-package/START-HERE.md integration/eight-package/launch.py "
+          git merge-base --is-ancestor "$SOURCE" HEAD
+          test "$(git rev-parse "$SOURCE^{tree}")" = "$TREE"
+          test "$(git diff --name-only "$SOURCE" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-package.yml integration/eight-package/START-HERE.md integration/eight-package/launch.py "
           mkdir -p receipts
           git rev-parse HEAD > receipts/tooling-revision.txt
-          git rev-parse HEAD^ > receipts/source-revision.txt
+          git rev-parse "$SOURCE" > receipts/source-revision.txt
           gcc --version > receipts/compiler.txt
-          git archive --format=zip --output=source.zip HEAD^ instruments companion/grimoire catalogue/selector.py qualification/tts_common_corpus.c qualification/tts_population.c docs/QUALIFICATION.md
+          git archive --format=zip --output=source.zip "$SOURCE" instruments companion/grimoire catalogue/selector.py qualification/tts_common_corpus.c qualification/tts_population.c docs/QUALIFICATION.md
           python -m zipfile -e source.zip 'fresh package'
           cp integration/eight-package/{launch.py,START-HERE.md} 'fresh package/'
           cp receipts/{source-revision.txt,tooling-revision.txt,compiler.txt} 'fresh package/'
@@ -60,6 +61,7 @@ jobs:
           set -euo pipefail
           python -c "import shutil; shutil.make_archive('VIBEWARE-56-private-native-Windows','zip','fresh package'); shutil.unpack_archive('VIBEWARE-56-private-native-Windows.zip','extracted owner path with spaces')"
           python 'extracted owner path with spaces/launch.py' probe 2>&1 | tee receipts/extracted-probe.txt
+          python 'extracted owner path with spaces/launch.py' verify
           sha256sum VIBEWARE-56-private-native-Windows.zip > receipts/package-sha256.txt
           cp 'fresh package/manifest.json' receipts/
       - uses: actions/upload-artifact@v4
