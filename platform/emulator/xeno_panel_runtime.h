@@ -7,10 +7,10 @@
 #define XENO_PANEL_CAPACITY 8u
 #define XENO_PANEL_JOURNEY_STEPS 200u
 #define XENO_PANEL_SEED 0x43594431u
-enum { XP_PRESET=1u, XP_KEY=2u, XP_PLAY=4u, XP_SEQ=8u, XP_HOME=16u };
+enum { XP_PRESET=1u, XP_KEY=2u, XP_PLAY=4u, XP_SEQ=8u, XP_HOME=16u, XP_CAPTURE=32u, XP_RECALL=64u };
 typedef struct {
     int32_t damping, excitation, coupling;
-    uint8_t flags, note;
+    uint8_t flags, note, slot;
 } XenoPanelEvent;
 typedef struct {
     XenoPanelEvent event[XENO_PANEL_CAPACITY];
@@ -23,7 +23,10 @@ typedef struct {
 } XenoPanelRuntime;
 static inline int xeno_panel_submit(XenoPanelQueue *q,const XenoPanelEvent *e) {
     if(e->flags&XP_HOME) {q->count=0;q->panic=1;return 1;}
-    if(e->flags&~31u || ((e->flags&XP_KEY) && (e->note<48u || e->note>74u)))return 0;
+    if(e->flags&~127u || ((e->flags&XP_KEY) && (e->note<48u || e->note>74u)))return 0;
+    unsigned memory=e->flags&(XP_CAPTURE|XP_RECALL);
+    if(memory && (e->slot>=2u || memory==(XP_CAPTURE|XP_RECALL) ||
+       (e->flags&(XP_KEY|XP_SEQ|XP_PRESET|XP_PLAY))))return 0;
     if(q->panic||q->count>=XENO_PANEL_CAPACITY)return 0;
     q->event[q->count++]=*e;return 1;
 }
@@ -42,6 +45,8 @@ static inline void xeno_panel_apply(XenoPanelRuntime *r,const XenoPanelEvent *e)
     if(e->damping)(void)xeno_performance_edit(&t->perf,&t->core,XENO_EDIT_DAMPING,e->damping,1);
     if(e->excitation)(void)xeno_performance_edit(&t->perf,&t->core,XENO_EDIT_EXCITATION,e->excitation,1);
     if(e->coupling)(void)xeno_performance_edit(&t->perf,&t->core,XENO_EDIT_COUPLING,e->coupling,1);
+    if(e->flags&XP_CAPTURE)(void)xeno_memory_capture(&t->perf.bank,e->slot,&t->core);
+    if(e->flags&XP_RECALL)(void)xeno_performance_recall(&t->perf,&t->core,e->slot,XENO_PANEL_JOURNEY_STEPS);
     if(e->flags&XP_SEQ) {
         if(xeno_target_factory(t,r->next_factory,XENO_PANEL_JOURNEY_STEPS))
             r->next_factory=(uint8_t)((r->next_factory+1u)%XENO_FACTORY_PATCHES);

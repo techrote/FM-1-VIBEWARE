@@ -182,7 +182,7 @@ run_chronomorph() (
 trap - EXIT
 set -e
 # Third consumer. Preserve all gates while collecting independent evidence.
-CHRONO=d72ae0401464a7fc6df68ec9c7a28e96996f8998
+CHRONO=fc82c04090d0d54fe33e7fe147af02002cf5f80d
 checkout https://github.com/techrote/FM-1-VIBEWARE.git "$TMP/chrono-core" "$CHRONO"
 ENGINE="$TMP/chrono-core/instruments/chronomorph"
 printf 'chronomorph_core=%s\n' "$CHRONO" >> "$RES/pins.txt"
@@ -201,6 +201,12 @@ for cc in gcc clang; do
   "$TMP/test-chrono-edit-ingress" | tee "$RES/chronomorph-edit-ingress-$cc.txt"
   "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_pattern_toggle.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-pattern-toggle"
   "$TMP/test-chrono-pattern-toggle" | tee "$RES/chronomorph-pattern-toggle-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_chrono_relative_panel.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-relative"
+  "$TMP/test-chrono-relative" | tee "$RES/chronomorph-relative-panel-$cc.txt"
+  mkdir -p "$TMP/chrono-producer"
+  cp "$HERE/chrono_app.c" "$HERE/tests/chrono_producer/platform.c" "$HERE/tests/chrono_producer/test_producer.c" "$TMP/chrono-producer/"
+  "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" -I"$HERE" "$TMP/chrono-producer/test_producer.c" "$ENGINE/chrono.c" -o "$TMP/test-chrono-producer"
+  "$TMP/test-chrono-producer" | tee "$RES/chronomorph-producer-$cc.txt"
 done
 cp "$HERE/chrono_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/chrono-app.o"
@@ -223,6 +229,14 @@ run_case "$TMP/chronomorph.xip.bin" chrono-score p25q80 3 "600-700:N3,900-1000:P
 live_contrast chrono-low chrono-score | tee "$RES/chrono-score-intervention.json"
 run_case "$TMP/chronomorph.xip.bin" chrono-pattern p25q80 3 "600-700:N3,900-1000:PLAY,1700-1800:EDIT,1900-2000:N0,2100-2200:N1,2300-2400:N2,3600-3700:HOME"
 live_contrast chrono-low chrono-pattern | tee "$RES/chrono-pattern-intervention.json"
+run_case "$TMP/chronomorph.xip.bin" chrono-rotate p25q80 3 "600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K1:+1,3600-3700:HOME"
+run_case "$TMP/chronomorph.xip.bin" chrono-rotate-repeat p25q80 3 "600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K1:+1,3600-3700:HOME"
+cmp "$RES/chrono-rotate.wav" "$RES/chrono-rotate-repeat.wav"
+live_contrast chrono-low chrono-rotate | tee "$RES/chrono-rotate-intervention.json"
+run_case "$TMP/chronomorph.xip.bin" chrono-density p25q80 3 "600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K2:+2,3600-3700:HOME"
+run_case "$TMP/chronomorph.xip.bin" chrono-density-repeat p25q80 3 "600-700:N3,900-1000:PLAY,1500-1600:EDIT,1700:K2:+2,3600-3700:HOME"
+cmp "$RES/chrono-density.wav" "$RES/chrono-density-repeat.wav"
+live_contrast chrono-low chrono-density | tee "$RES/chrono-density-intervention.json"
 run_case "$TMP/chronomorph.xip.bin" chrono-score-natural p25q80 3 "900-1000:SEQ" 14500
 python3 - "$RES/chrono-score-natural.wav" <<'PY_SCORE' | tee "$RES/chrono-score-natural.json"
 import json, sys, wave
@@ -262,6 +276,12 @@ for cc in gcc clang; do
   "$TMP/test-xeno-panel" | tee "$RES/xeno-panel-$cc.txt"
   "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_idle_journey.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-idle"
   "$TMP/test-xeno-idle" | tee "$RES/xeno-idle-$cc.txt"
+  "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" "$HERE/test_xeno_panel_memory.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-memory"
+  "$TMP/test-xeno-memory" | tee "$RES/xeno-memory-$cc.txt"
+  mkdir -p "$TMP/xeno-producer"
+  cp "$HERE/xeno_app.c" "$HERE/tests/xeno_producer/platform.c" "$HERE/tests/xeno_producer/test_producer.c" "$TMP/xeno-producer/"
+  "$cc" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -O2 -I"$ENGINE" -I"$HERE" "$TMP/xeno-producer/test_producer.c" "$ENGINE/xeno.c" -o "$TMP/test-xeno-producer"
+  "$TMP/test-xeno-producer" | tee "$RES/xeno-producer-$cc.txt"
 done
 cp "$HERE/xeno_app.c" firmware/src/dinghy.c
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -Ifirmware/hal -Ifirmware/src -Ifirmware/gen -I"$ENGINE" -I"$HERE" -I"$HERE/include" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c firmware/src/dinghy.c -o "$TMP/xeno-app.o"
@@ -296,6 +316,11 @@ with wave.open(sys.argv[1], 'rb') as a, wave.open(sys.argv[2], 'rb') as b:
     assert len(post_a)==len(post_b)==88200*4 and any(post_a) and any(post_b) and post_a!=post_b, 'idle material journey first strike aliased or silent'
     print(json.dumps(dict(silent_prefix_frames=44100,post_start_frame=44100,post_frames=88200,changed_stereo_frames=sum(post_a[i:i+4]!=post_b[i:i+4] for i in range(0,len(post_a),4)))))
 PY
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-empty p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N3,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-empty-repeat p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N3,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-recall p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N2,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+run_case "$TMP/xenoresonator.xip.bin" xeno-memory-recall-repeat p25q80 3 "600-700:EDIT,800-900:N0,1000-1100:SCL,1200-1300:N2,2400-2500:EDIT,2600-2700:N3,2800-2900:PLAY,3600-3700:HOME"
+python3 "$HERE/check_xeno_memory_pcm.py" "$RES/xeno-memory-empty.wav" "$RES/xeno-memory-empty-repeat.wav" "$RES/xeno-memory-recall.wav" "$RES/xeno-memory-recall-repeat.wav" | tee "$RES/xeno-memory-intervention.json"
 echo "Xenoresonator actual target repeat, material journey restrike contrast and HOME tail PASS" | tee "$RES/xenoresonator-result.txt"
 )
 
