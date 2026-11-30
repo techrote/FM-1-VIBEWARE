@@ -1,0 +1,29 @@
+name: Grimoire M-Flasher delivery
+on:
+  push:
+    branches: [delivery/grimoire-mflasher-001]
+  pull_request:
+    paths:
+      - 'delivery/grimoire/**'
+jobs:
+  package-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Unit and negative tests
+        run: python -m unittest delivery/grimoire/test_mflasher_fwsc.py -v
+      - name: Deterministic synthetic package roundtrip
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          Path('/tmp/grimoire-synthetic-flash.bin').write_bytes(bytes((i*29+7)&255 for i in range(0x6000)))
+          PY
+          python delivery/grimoire/mflasher_fwsc.py build /tmp/grimoire-synthetic-flash.bin /tmp/grimoire-p0.fwsc
+          cp /tmp/grimoire-p0.fwsc /tmp/a.fwsc
+          python delivery/grimoire/mflasher_fwsc.py build /tmp/grimoire-synthetic-flash.bin /tmp/grimoire-p0.fwsc
+          cmp /tmp/a.fwsc /tmp/grimoire-p0.fwsc
+          python delivery/grimoire/mflasher_fwsc.py verify /tmp/grimoire-p0.fwsc
+      - name: Assert no physical artifact is published from synthetic input
+        run: test ! -e grimoire-p0.fwsc
