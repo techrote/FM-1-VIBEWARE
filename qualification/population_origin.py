@@ -91,6 +91,38 @@ int main(void){
     assert(population_companion_end(e));
     assert(pcm()>0);r=readback();assert(r.event_origin==0&&r.active&&r.pending==0);
     panic_now();assert(pcm()==0);r=readback();assert(r.muted&&!r.active);
+    /* Typed parameter admission is separate from note admission, including
+     * when the FIFO is full. No stale/zero token can change command state. */
+    uint32_t f=population_companion_begin();assert(f);
+    assert(pcm()==0);r=readback();
+    uint32_t old_version=wanted.version, old_wr=wr;
+    unsigned old_slot=slot;
+    assert(!population_companion_parameter(0,POP_RATE,150));
+    assert(!population_companion_parameter(e,POP_RATE,150));
+    assert(!population_companion_parameter(f,POP_RATE,49));
+    assert(!population_companion_parameter(f,POP_PITCH,85));
+    assert(!population_companion_parameter(f,999,100));
+    assert(wanted.version==old_version&&wr==old_wr&&slot==old_slot);
+    assert(population_companion_parameter(f,POP_RATE,150));
+    assert(wanted.version==old_version+1&&wanted.mute&&wr==old_wr);
+    assert(readback().command_version==old_version);
+    assert(pcm()==0);r=readback();
+    assert(r.controls.rate==150&&r.command_version==wanted.version&&r.muted);
+    for(unsigned i=0;i<CAP;i++)assert(submit(f,16500+i)==POP_QUEUED);
+    uint32_t first_version=fifo[rd%CAP].version;
+    unsigned first_rate=fifo[rd%CAP].controls.rate;
+    old_wr=wr;
+    assert(population_companion_parameter(f,POP_RATE,175));
+    assert(wr==old_wr&&wr-rd==CAP);
+    int32_t first_pcm[512]={0};app_audio(first_pcm,256);
+    r=readback();assert(r.event_version==first_version&&r.controls.rate==first_rate&&r.pending==CAP-1);
+    assert(pcm()>0);r=readback();
+    assert(r.controls.rate==175&&r.command_version==wanted.version&&!r.pending);
+    assert(population_companion_end(f));assert(pcm()==0);
+    old_version=wanted.version;
+    assert(!population_companion_parameter(f,POP_RATE,100));
+    assert(wanted.version==old_version);
+    r=readback();assert(!r.active&&r.controls.rate==175);
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");

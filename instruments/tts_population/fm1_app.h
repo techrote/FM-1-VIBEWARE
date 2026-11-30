@@ -55,6 +55,15 @@ static int population_companion_end(uint32_t token){
     if(!pop_origin_end(&companion_origin,token))return 0;
     wanted.companion_epoch=0;wanted.version++;publish();return 1;
 }
+/* Native companion parameter ingress: unlike standalone origin zero, a
+ * transport must present a live, nonzero lease. Refusal has no side effect.
+ * Accepting a parameter never unmutes or adds a FIFO event. */
+static int population_companion_parameter(uint32_t token,unsigned id,unsigned value){
+    if(!token||!pop_origin_matches(companion_origin.live,token))return 0;
+    CvControls trial=wanted.controls;
+    if(!pop_chimera_parameter(&trial,id,value))return 0;
+    wanted.controls=trial;wanted.version++;publish();return 1;
+}
 static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
 static int enqueue(void *opaque,const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
     uint32_t origin=opaque?*(const uint32_t *)opaque:0;
