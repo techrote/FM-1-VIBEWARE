@@ -1,0 +1,92 @@
+name: QA 028 cumulative host isolation and extracted replay
+on:
+  pull_request:
+    paths:
+      - 'qualification/qa028_cumulative_isolation.c'
+      - '.github/workflows/qa028-cumulative-isolation.yml'
+permissions:
+  contents: read
+jobs:
+  host-isolation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Extract exact cumulative source, not a floating branch
+        run: |
+          set -euo pipefail
+          pin=c886d776a18b16aa794ceb61c4a30afd40a0450a
+          test "$(git rev-parse HEAD^)" = "$pin"
+          test "$(git rev-parse "$pin^{tree}")" = 743f4423f658db163a717e1af75903b75355d9a3
+          mkdir receipts
+          git rev-parse HEAD > receipts/qa-revision.txt
+          git rev-parse "$pin" > receipts/source-revision.txt
+          git archive --format=zip --output=source.zip "$pin" instruments companion
+          python -m zipfile -e source.zip 'fresh cumulative source'
+          cp qualification/qa028_cumulative_isolation.c 'fresh cumulative source/qa028.c'
+      - name: Compile actual eight native engines into independent isolation witness
+        working-directory: fresh cumulative source
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -I. qa028.c \
+            instruments/xenoresonator/xeno.c instruments/chronomorph/chrono.c \
+            instruments/ecophon/ecophon.c instruments/grimoire/orbit.c companion/grimoire/session.c \
+            instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/tts_population/population.c \
+            -o isolation.exe
+          ./isolation.exe | tee ../receipts/native.txt
+      - name: Linux UBSan cross-instrument witness
+        if: runner.os == 'Linux'
+        working-directory: fresh cumulative source
+        run: |
+          set -euo pipefail
+          gcc -std=c11 -O1 -g -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I. qa028.c \
+            instruments/xenoresonator/xeno.c instruments/chronomorph/chrono.c \
+            instruments/ecophon/ecophon.c instruments/grimoire/orbit.c companion/grimoire/session.c \
+            instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/tts_population/population.c \
+            -o isolation-sanitized
+          ./isolation-sanitized > ../receipts/ubsan.txt
+          cmp ../receipts/native.txt ../receipts/ubsan.txt
+      - name: Replay extracted executable from unrelated path with spaces
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, pathlib, subprocess, tempfile, zipfile
+          root = pathlib.Path.cwd()
+          exe = root / 'fresh cumulative source' / 'isolation.exe'
+          raw = exe.read_bytes()
+          digest = hashlib.sha256(raw).hexdigest()
+          with tempfile.TemporaryDirectory(prefix='QA 028 isolated extraction ') as d:
+              dest = pathlib.Path(d)
+              with zipfile.ZipFile(dest/'witness.zip','w') as z:
+                  z.writestr('isolation.exe',raw)
+              with zipfile.ZipFile(dest/'witness.zip') as z:
+                  assert z.testzip() is None
+                  z.extractall(dest/'extracted binary')
+              app = dest/'extracted binary'/'isolation.exe'
+              assert hashlib.sha256(app.read_bytes()).hexdigest()==digest
+              app.chmod(0o700)
+              result = subprocess.run([str(app)],cwd=dest,check=True,capture_output=True,text=True,timeout=90)
+              assert result.stdout==(root/'receipts/native.txt').read_text()
+              assert 'CUMULATIVE_HOST_ISOLATION_PASS' in result.stdout
+              (root/'receipts/extracted.txt').write_text(result.stdout)
+              (root/'receipts/executable-sha256.txt').write_text(digest+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa028-cumulative-isolation-${{ runner.os }}
+          path: receipts/
+          if-no-files-found: error
