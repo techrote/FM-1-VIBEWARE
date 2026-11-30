@@ -29,6 +29,30 @@ def enc(data: bytes, key=0xffff)->bytes:
         key=((key << 1) ^ (0x1021 if key & 0x8000 else 0)) & 0xffff
     return bytes(out)
 
+def sfc_crypt_area(data: bytes, key: int, base_off: int = 0) -> bytes:
+    """JieLi SFC cipher for app-area bytes, matching M-Flasher app_read.
+
+    Operates in 32-byte blocks. The per-block ENC key is chip_key XOR
+    ((app_offset >> 2) & 0xffff). ENC is symmetric, so this encrypts plaintext
+    target bytes and decrypts stored flash bytes.
+    """
+    if not (0 <= key <= 0xffff): raise ValueError("chip key must be 16-bit")
+    if base_off % 32 or len(data) % 32: raise ValueError("SFC area must be 32-byte aligned")
+    out=bytearray()
+    for rel in range(0,len(data),32):
+        off=base_off+rel
+        out += enc(data[rel:rel+32], key ^ ((off >> 2) & 0xffff))
+    return bytes(out)
+
+def chip_key_from_backup_json(path: str) -> int:
+    meta=json.loads(Path(path).read_text())
+    raw=meta.get("chip key")
+    if not isinstance(raw,str) or not raw.startswith("0x"):
+        raise ValueError("M-Flasher backup metadata has no chip key")
+    key=int(raw,16)
+    if not (0 <= key <= 0xffff): raise ValueError("invalid chip key")
+    return key
+
 def package(identity:str, flash:bytes)->bytes:
     if not identity.startswith(("FM-1_","MiniFM_")): raise ValueError("identity must target FM-1/MiniFM")
     if len(identity)>20: raise ValueError("identity exceeds fwsc woven identity limit")
