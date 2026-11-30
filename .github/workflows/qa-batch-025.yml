@@ -1,0 +1,125 @@
+name: QA 025 Xenoresonator Windows closure
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa-batch-025.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 133b82661662ab8f21452349065d0e8ae0549638
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify pinned source and obtain original private package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 133b82661662ab8f21452349065d0e8ae0549638
+          mkdir evidence
+          git rev-parse HEAD > evidence/source-revision.txt
+          gcc --version > evidence/compiler.txt
+          curl --fail --location --silent --show-error --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/15331457421/zip" -o original.zip
+          git fetch --no-tags --depth=1 origin 45708e906616dd2a4201b4fd69665191b26e394e
+          git show 45708e906616dd2a4201b4fd69665191b26e394e:platform/emulator/rate.h > rate.h
+          test "$(git hash-object rate.h)" = 5f568b0e76df2f1082c5b6c037617674c95c5629
+      - name: Independently execute original extracted Windows package and clean-source rebuild
+        run: |
+          set -euo pipefail
+          python -u - <<'PY' | tee evidence/execution.txt
+          import hashlib, json, os, pathlib, shutil, subprocess, sys, wave, zipfile
+          P=pathlib.Path
+          root=P.cwd()
+          evidence=root/'evidence'
+          package=root/'Independent original audition'
+          fresh=root/'Independent clean source'
+          pin='133b82661662ab8f21452349065d0e8ae0549638'
+          digest='ffb399e395a00f050c65cb25ebbde8922acb9466be98f73b482f0bf40b9daa4d'
+          def require(c,m):
+              if not c: raise RuntimeError(m)
+          def sha(b):
+              return hashlib.sha256(b).hexdigest()
+          def run(args,cwd):
+              print('EXEC',cwd,*map(str,args),flush=True)
+              subprocess.run([str(a) for a in args],cwd=cwd,check=True)
+          require(sha(P('original.zip').read_bytes())==digest,'original archive digest')
+          with zipfile.ZipFile('original.zip') as z:
+              names=z.namelist()
+              require(len(names)==len(set(names)) and z.testzip() is None,'ZIP integrity')
+              require(all(P(n).name==n and '/' not in n and chr(92) not in n and ':' not in n for n in names),'non-flat archive')
+              z.extractall(package)
+          require((package/'SOURCE-REVISION.txt').read_text().strip()==pin,'package source pin')
+          verified={}
+          for p in sorted(package.iterdir()):
+              if p.suffix not in ('.c','.h','.py','.html','.md','.json'): continue
+              expected=(root/'rate.h').read_bytes() if p.name=='rate.h' else subprocess.check_output(['git','show',pin+':instruments/xenoresonator/'+p.name])
+              require(p.read_bytes().replace(b'\r\n',b'\n')==expected.replace(b'\r\n',b'\n'),'package source mismatch '+p.name)
+              verified[p.name]=sha(expected)
+          require('xeno.c' in verified and 'live_bridge.c' in verified and 'rate.h' in verified,'source identity coverage')
+          (evidence/'source-file-sha256.json').write_text(json.dumps(verified,sort_keys=True,indent=2))
+          # Rebuild from checkout, not original archive or any author binary.
+          shutil.copytree(root/'instruments/xenoresonator',fresh)
+          shutil.copyfile(root/'rate.h',fresh/'rate.h')
+          flags=['gcc','-std=c11','-O2','-Wall','-Wextra','-Werror']
+          for src,exe in [('test.c','test.exe'),('test_material_memory.c','material-memory.exe'),('test_sample_morph.c','sample-morph.exe'),('test_sample_performance.c','sample-performance.exe'),('test_performance_control.c','performance-control.exe'),('test_target_performance.c','target-performance.exe'),('morph_demo.c','morph-demo.exe'),('render.c','render.exe')]:
+              run(flags+['xeno.c',src,'-o',exe],fresh)
+          run(flags+['-shared','-fPIC','xeno.c','live_bridge.c','-o','live.dll'],fresh)
+          gallery_names={f'material{i}.wav' for i in range(4)}|{'uncoupled.wav','morph-fixed.wav','morph-forward.wav','morph-reverse.wav'}
+          require({p.name for p in package.glob('*.wav')}==gallery_names,'original gallery membership')
+          require(len(gallery_names)==8,'gallery size')
+          expected_pcm={}
+          for line in (package/'PCM-SHA256.txt').read_text().splitlines():
+              n,h=line.split()
+              require(n not in expected_pcm,'duplicate PCM receipt')
+              expected_pcm[n]=h
+          require(set(expected_pcm)==gallery_names,'PCM receipt membership')
+          receipt={}
+          for label,folder in [('extracted',package),('rebuilt',fresh)]:
+              for exe in ['sample-performance.exe','target-performance.exe','performance-control.exe','sample-morph.exe']+(['test.exe','material-memory.exe'] if label=='rebuilt' else []):
+                  run([folder/exe],folder)
+              for script,binary in [('test_http.py','render.exe'),('test_live.py','live.dll'),('test_memory_consumer.py','live.dll')]:
+                  run([sys.executable,folder/script,folder/binary],folder)
+              imports={}
+              for binary in sorted([*folder.glob('*.exe'),*folder.glob('*.dll')]):
+                  log=subprocess.check_output(['objdump','-p',str(binary)],text=True,errors='replace')
+                  imports[binary.name]=[line.strip() for line in log.splitlines() if 'DLL Name:' in line]
+                  require(imports[binary.name],'missing PE import evidence '+binary.name)
+              (evidence/(label+'-imports.json')).write_text(json.dumps(imports,sort_keys=True,indent=2))
+              out=evidence/(label+' fresh renders')
+              out.mkdir()
+              for i in range(4):
+                  run([folder/'render.exe',out/f'material{i}.wav',i,76,12,90,48,110,'phrase'],folder)
+              run([folder/'render.exe',out/'uncoupled.wav',2,76,12,0,48,110,'phrase'],folder)
+              run([folder/'morph-demo.exe',out/'morph-fixed.wav',out/'morph-forward.wav',out/'morph-reverse.wav'],folder)
+              row={}
+              for n in sorted(gallery_names):
+                  raw=(out/n).read_bytes()
+                  require(raw==(package/n).read_bytes(),label+' full WAV mismatch '+n)
+                  with wave.open(str(out/n),'rb') as w:
+                      require(w.getnchannels()==1 and w.getsampwidth()==2 and w.getframerate()==24000,'PCM format '+n)
+                      pcm=w.readframes(144000)
+                      require(any(pcm) and sha(pcm)==expected_pcm[n],label+' PCM receipt '+n)
+                  row[n]=sha(raw)
+              receipt[label]=row
+              print(label,'8/8 WAV identity; executed native controls, panic, memory, HTTP and consumer regressions')
+          require(receipt['extracted']==receipt['rebuilt'],'cross-arm WAV identity')
+          (evidence/'receipt.json').write_text(json.dumps({'source':pin,'original_archive_sha256':digest,'archive_entries':len(names),'verified_source_files':len(verified),'wav_sha256':receipt},sort_keys=True,indent=2))
+          print('QA025_WINDOWS_NATIVE_PASS')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa025-xeno-windows-native
+          path: evidence/
+          if-no-files-found: error
