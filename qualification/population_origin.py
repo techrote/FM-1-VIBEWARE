@@ -84,6 +84,9 @@ int main(void){
     assert(submit(e,16400)==POP_BUSY);
     assert(pcm()==0);r=readback();assert(r.pending==0&&r.event_id==5);
     assert(submit(e,16400)==POP_QUEUED);
+#ifdef POP_HERALD
+    source=2; /* distinct local context; avoid duplicate SIGNAL suppression */
+#endif
     trigger(61);
     assert(population_companion_end(e));
     assert(pcm()>0);r=readback();assert(r.event_origin==0&&r.active&&r.pending==0);
