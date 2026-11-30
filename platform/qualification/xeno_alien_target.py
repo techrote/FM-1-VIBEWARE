@@ -405,6 +405,49 @@ def dispatch_readback_probe(work, aw, ar, tc, image, keys, h, l):
     frontend_timing_probe(cwd,ar,live,image,keys,h,l,env)
 
 
+# Qualification-only bench timing correction; pinned upstream is read-only.
+BENCH_SOURCE = 'crates/fm1-live/src/main.rs'
+BENCH_BLOB = '24f17e8085d178eb1ea57791146f0d60b08ba9a1'
+BENCH_ANCHOR = '    usb_audio_arm(&mut m);\n    if std::env::var("FM1_BENCH_NOKEYS").is_ok() {'
+BENCH_LINE = '    m.soc.periph.skip_idle = false;\n'
+
+
+def corrected_bench_source(source):
+    return replace_once(source,BENCH_ANCHOR,BENCH_LINE+BENCH_ANCHOR)
+
+
+def build_phase_matched_live(work, results, tc, emu, live):
+    src = work/'emulator source'
+    require(runner.run(['git','rev-parse','HEAD'],src)==runner.EMU,'wrong timing correction emulator pin')
+    require(not runner.run(['git','status','--porcelain','--untracked-files=no'],src),
+            'timing correction checkout not clean')
+    require(runner.run(['git','rev-parse','HEAD:'+BENCH_SOURCE],src)==BENCH_BLOB,
+            'timing correction source blob mismatch')
+    headless_hash, original_live_hash = runner.sha(emu),runner.sha(live)
+    p = src/BENCH_SOURCE
+    original = p.read_text(encoding='utf-8')
+    patched = corrected_bench_source(original)
+    p.write_bytes(patched.encode('utf-8'))
+    require(runner.run(['git','diff','--name-only'],src)==BENCH_SOURCE,
+            'timing correction changed unexpected paths')
+    runner.run(['git','diff','--check'],src)
+    runner.run(['git','diff','--',BENCH_SOURCE],src,results/'phase-matched-emulator.patch')
+    runner.run(['rustup','run','1.95.0','cargo','build','--release','--locked','-p','fm1-live'],
+               src,results/'phase-matched-cargo.txt',timeout=1800)
+    require(runner.sha(emu)==headless_hash,'unmodified headless binary changed')
+    corrected_hash = runner.sha(live)
+    require(corrected_hash!=original_live_hash,'corrected live binary identity unchanged')
+    runner.run([tc/'llvm-readobj.exe','--coff-imports',live],work,
+               results/'phase-matched-live-imports.txt')
+    (results/'phase-matched-emulator.json').write_text(json.dumps(dict(
+        upstream=runner.EMU,source_blob=BENCH_BLOB,source_path=BENCH_SOURCE,
+        source_sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
+        patch_sha256=runner.sha(results/'phase-matched-emulator.patch'),
+        headless_sha256=headless_hash,original_live_sha256=original_live_hash,
+        corrected_live_sha256=corrected_hash,bench_skip_idle=False,
+        scope='bench only; normal graphical live and upstream defaults unchanged; no alignment or fallback'),indent=2))
+
+
 def main(results):
     require(os.name=='nt','Windows target witness required')
     results=results.resolve()
@@ -415,12 +458,14 @@ def main(results):
         native_fixture_blob=FIXTURE_BLOB,cases=CASES,
         encoder_ms_per_detent=ENCODER_MS_PER_DETENT,settle_ms=ENCODER_SETTLE_MS,play_ms=PLAY_MS,
         numeric_target_readback='NOT RUN; PCM does not uniquely identify integer controls',
+        live_timing='bench skip_idle=false; pinned single-line correction; see phase-matched-emulator.json',
         scope='Windows virtual only; independent/physical acceptance pending'),indent=2))
     old.live_keys=live_keys
     rows={}
     with tempfile.TemporaryDirectory(prefix='VIBEWARE Alien target ') as d:
         work=Path(d).resolve()
         dinghy,tc,emu,live=runner.prepare(work,results)
+        build_phase_matched_live(work,results,tc,emu,live)
         for arm,pin in PINS.items():
             aw,ar=work/arm,results/arm
             aw.mkdir();ar.mkdir()
@@ -459,8 +504,8 @@ def main(results):
                 rows[arm]['cases'][label]=row
                 if narrow:
                     phase_repeat(aw,ar,live,image,keys,h,l,ref)
-                    if h!=l:
-                        dispatch_readback_probe(work,aw,ar,tc,image,keys,h,l)
+                    # Historical unmodified failure and diagnostic retained in run 46351766536.
+                    # No diagnostic fallback may substitute for the corrected absolute gate.
                 require(h==l,'headless/live PCM mismatch')
                 require(all(x['agrees'] for x in fits.values()),'applied-state PCM oracle mismatch')
     require(len({row['identity']['xip_sha256'] for row in rows.values()})==len(PINS),
@@ -539,6 +584,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(phase_match(h,l,h),dict(headless_exact=True,live_exact=False,frames=2))
         self.assertFalse(phase_match(h,l,h[4:]+h[:4])['headless_exact'])
         self.assertFalse(phase_match(h,l,h+b'\0'*4)['headless_exact'])
+
+    def test_bench_correction(self):
+        original='// Café — 音\n'+BENCH_ANCHOR+'\n    }\n'
+        patched=corrected_bench_source(original)
+        self.assertEqual(patched,original.replace(BENCH_ANCHOR,BENCH_LINE+BENCH_ANCHOR))
+        self.assertEqual(patched.replace(BENCH_LINE,'',1),original)
+        self.assertEqual(patched.count(BENCH_LINE),1)
+        for invalid in ('missing',BENCH_ANCHOR+'\n'+BENCH_ANCHOR):
+            with self.assertRaises(ValueError):
+                corrected_bench_source(invalid)
 
     def test_oracle(self):
         ref=[0]*100+[int(3000*math.sin(i*0.17)*math.exp(-i/6000)) for i in range(40000)]
