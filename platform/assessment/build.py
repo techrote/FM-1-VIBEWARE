@@ -117,7 +117,7 @@ def main():
  tc, sdk, sdk_revision = bootstrap(deps)
  source = deps / "dinghy-assessment"
  if source.exists(): shutil.rmtree(source)
- copy_source(deps / "dinghy", source)
+ run(["git", "clone", "--no-hardlinks", deps / "dinghy", source])
  run(["git", "apply", "--check", ROOT / "platform/assessment/runtime.patch"], cwd=source)
  run(["git", "apply", ROOT / "platform/assessment/runtime.patch"], cwd=source)
  for cc in ("gcc", "clang"):

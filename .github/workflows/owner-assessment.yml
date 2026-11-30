@@ -14,7 +14,7 @@ permissions:
   contents: read
 concurrency:
   group: owner-assessment-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   source-gates:
     runs-on: ubuntu-24.04
@@ -25,6 +25,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Package contract regression
         run: python3 -m unittest delivery/grimoire/test_mflasher_fwsc.py -v
+      - name: Reference tone, mute and amplitude ramps
+        run: |
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all platform/assessment/test_reference.c -o /tmp/reference-test
+            /tmp/reference-test
+          done
       - name: Actual Grimoire core stress under two sanitizing compilers
         run: |
           mkdir -p assessment-evidence
@@ -53,7 +59,7 @@ jobs:
           path: ${{ runner.temp }}/fm1-assessment-deps
           key: fm1-owner-deps-v1-cb896562-92f17b28-8fbece73
       - name: Build actual AC791N applications and verify M-Flasher packages
-        run: python3 platform/assessment/build.py --deps "${{ runner.temp }}/fm1-assessment-deps" --output assessment-build --candidates grimoire chronomorph ecophon
+        run: python3 platform/assessment/build.py --deps "${{ runner.temp }}/fm1-assessment-deps" --output assessment-build --candidates reference grimoire chronomorph ecophon
       - uses: actions/upload-artifact@v4
         if: always()
         with:
