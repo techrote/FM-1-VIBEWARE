@@ -1,5 +1,6 @@
 /* Actual population core + local semantic admission; no transport or ISR claim. */
 #include "../platform/companion/population_endpoint.h"
+#include "../platform/companion/population_receipt.h"
 #include <assert.h>
 #include <stdio.h>
 typedef struct { unsigned count,refuse; vf_plan plan; CvControls c; ShEvent e; uint8_t note; } Sink;
@@ -46,17 +47,30 @@ int main(void){
     s.refuse=1;assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_BUSY&&!h.seen[0]);
     s.refuse=0;assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_QUEUED);
     assert(h.last[0].revision==16383&&s.e.revision==16383);
+    PopCanonicalReceipt canonical={0};PopAppliedReceipt observation={0};
+    assert(!pop_canonical_read(&h,SH_SOURCES,&canonical));
+    assert(!pop_canonical_read(&h,1,&canonical));
+    assert(pop_canonical_read(&h,0,&canonical)&&canonical.active&&canonical.event.revision==16383);
+    assert(!observation.event_valid); /* admission does not imply audio start */
     uint64_t signal=render(&s);unsigned queued=s.count;
+    pop_receipt_started(&observation,s.e,0,12);
+    assert(observation.event_valid&&observation.event_id==0&&observation.event_version==12);
     e.revision=16384;
     assert(pop_herald_submit(&h,&e,&policy,57,0,queue,&s)==POP_BUSY&&h.last[0].revision==16383);
     assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_SUPPRESSED&&h.last[0].revision==16384&&s.count==queued&&s.e.revision==16383);
+    assert(pop_canonical_read(&h,0,&canonical)&&canonical.event.revision==16384);
+    assert(observation.event.revision==16383&&observation.event.urgency==2&&observation.event.certainty==1);
     e.kind=SH_ACK;e.revision=65535;e.reference=16383;
     assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_REFUSED&&s.count==queued);
     e.reference=16384;s.refuse=1;
     assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_BUSY&&h.last[0].revision==16384);
     s.refuse=0;assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_QUEUED);
     assert(s.e.revision==65535&&s.e.reference==16384&&h.last[0].revision==65535);
+    assert(pop_canonical_read(&h,0,&canonical)&&canonical.event.revision==65535&&canonical.event.reference==16384);
+    assert(observation.event.revision==16383);
     uint64_t ack=render(&s);assert(ack!=signal);
+    pop_receipt_started(&observation,s.e,1,13);
+    assert(observation.event.revision==65535&&observation.event.reference==16384&&observation.event.kind==SH_ACK);
     assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_REFUSED);
     e.revision=0;assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_REFUSED);
     e.source=1;e.kind=SH_SIGNAL;e.revision=1;e.reference=0;

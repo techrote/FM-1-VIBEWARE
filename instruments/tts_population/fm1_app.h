@@ -7,6 +7,7 @@
 #include "platform.c"
 #include "population.h"
 #include "../../platform/companion/population_endpoint.h"
+#include "../../platform/companion/population_receipt.h"
 #include "rate.h"
 #if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
 #error Wrong target audio contract
@@ -21,6 +22,10 @@ static Command wanted={{57,100,128,128,0,180,0},0,0,0,1},slots[2]={{{57,100,128,
 static volatile uint32_t slot,rd,wr,applied,applied_event,overflow,applied_serial;
 static volatile uint8_t owner,active;
 static uint32_t seen_serial,event_id,control_version;
+/* Single audio writer; foreground retries on a changed generation, never waits. */
+static PopAppliedReceipt audio_state;
+static volatile PopAppliedReceipt audio_receipt;
+static volatile uint32_t audio_generation;
 static volatile uint32_t target_audio_blocks,target_audio_max_ticks;
 #ifdef POP_HERALD
 static volatile uint16_t applied_context_revision,applied_context_reference;
@@ -29,6 +34,7 @@ static volatile uint8_t applied_context_source,applied_context_kind;
 #ifdef POP_HERALD
 static unsigned style;
 static ShContext context;
+static volatile PopCanonicalReceipt canonical_receipts[SH_SOURCES];
 static unsigned source,kind,urgency,certainty;
 #else
 static unsigned bank;
@@ -54,7 +60,11 @@ static void trigger(unsigned note){
     ShEvent e={SH_VERSION,(uint8_t)source,(uint8_t)kind,(uint8_t)urgency,(uint8_t)certainty,(uint16_t)(old.revision+1u),0};
     if(kind==SH_CHANGE||kind==SH_ACK||kind==SH_CANCEL)e.reference=old.revision;
     ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
-    (void)pop_herald_submit(&context,&e,&p,(uint8_t)note,1,enqueue,0);
+    PopAdmission result=pop_herald_submit(&context,&e,&p,(uint8_t)note,1,enqueue,0);
+    if(result==POP_QUEUED||result==POP_SUPPRESSED){
+        PopCanonicalReceipt receipt;
+        if(pop_canonical_read(&context,e.source,&receipt))canonical_receipts[e.source]=receipt;
+    }
 #else
     vf_plan plan;
     int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
@@ -78,6 +88,7 @@ static void app_audio(int32_t *out,uint32_t n){
         (void)cv_controls(&engine,e.controls);
         if(cv_start(&engine,&e.plan)){
             owner=e.note;control_version=e.version;applied_event=e.id;
+            pop_receipt_started(&audio_state,e.context,e.id,e.version);
 #ifdef POP_HERALD
             applied_context_source=e.context.source;applied_context_kind=e.context.kind;
             applied_context_revision=e.context.revision;applied_context_reference=e.context.reference;
@@ -92,9 +103,20 @@ static void app_audio(int32_t *out,uint32_t n){
     active=(uint8_t)cv_busy(&engine);if(!active)owner=0;
     if(rd==wr)applied=control_version;
 metrics:;
+    audio_state.controls=engine.controls;audio_state.command_version=applied;
+    audio_state.panic_serial=applied_serial;audio_state.pending=wr-rd;
+    audio_state.active=active;audio_state.owner=owner;audio_state.muted=c.mute;
+    audio_receipt=audio_state;RING_PUBLISH();audio_generation++;
     uint32_t elapsed=fm1_ticks()-started;
     if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;
     target_audio_blocks++;
+}
+static int read_audio_receipt(PopAppliedReceipt *out){
+    uint32_t before=audio_generation;
+    if(!before)return 0;
+    RING_PUBLISH();PopAppliedReceipt snapshot=audio_receipt;RING_PUBLISH();
+    if(before!=audio_generation)return 0;
+    *out=snapshot;return 1;
 }
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
@@ -160,7 +182,9 @@ static void app_main(void){
 #endif
         if(buttons&(1u<<BTN_PLAY))trigger(wanted.controls.pitch);
         if(buttons&(1u<<BTN_HOME))panic_now();
-        uint32_t display=applied^(applied_event<<8)^((uint32_t)active<<31)^(overflow<<16);
+        PopAppliedReceipt observation;
+        if(!read_audio_receipt(&observation))continue;
+        uint32_t display=observation.command_version^(observation.event_id<<8)^((uint32_t)observation.active<<31)^(overflow<<16);
 #ifdef POP_HERALD
         display^=(source<<4)^(kind<<12)^(urgency<<20)^(certainty<<22)^(style<<24);
 #else
@@ -183,7 +207,7 @@ static void app_main(void){
             draw_text_box(0,95,240,&FONT_S,"CARRIER < IDENTITY > HARMONIC",C_WHITE,1);
             draw_text_box(0,165,240,&FONT_S,"K1 MORPH K2 FORMANT K3 RATE",C_WHITE,1);
 #endif
-            draw_text_box(0,140,240,&FONT_S,active?"AUDIO ACTIVE":"AUDIO IDLE",C_WHITE,1);
+            draw_text_box(0,140,240,&FONT_S,observation.active?"AUDIO ACTIVE":"AUDIO IDLE",C_WHITE,1);
             draw_text_box(0,205,240,&FONT_S,overflow?"QUEUE FULL SEEN":"PLAY / HOME PANIC",C_WHITE,1);
             shown=display;
         }

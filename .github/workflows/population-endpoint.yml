@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'platform/companion/population_endpoint.h'
+      - 'platform/companion/population_receipt.h'
+      - 'instruments/tts_population/fm1_app.h'
       - 'qualification/population_endpoint.c'
       - '.github/workflows/population-endpoint.yml'
 permissions:

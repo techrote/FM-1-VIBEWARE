@@ -40,6 +40,12 @@ build(){
   python3 "$PLATFORM/elf_xip.py" "$TMP/$name.elf" "$TMP/$name.xip.bin" > "$RES/$name-xip.json"
   grep -E " (target_audio_blocks|target_audio_max_ticks|applied_event|applied_serial|applied|owner|overflow)$" "$RES/$name-symbols.txt" > "$RES/$name-applied-symbols.txt"
   test "$(wc -l < "$RES/$name-applied-symbols.txt")" -eq 7
+  # Presence of coherent audio and separate canonical receipts in the actual target.
+  grep -E ' (audio_receipt|audio_generation)$' "$RES/$name-symbols.txt" > "$RES/$name-receipt-symbols.txt"
+  test "$(wc -l < "$RES/$name-receipt-symbols.txt")" -eq 2
+  if [ "$name" = semantic_herald ]; then
+    grep -E ' canonical_receipts$' "$RES/$name-symbols.txt" >> "$RES/$name-receipt-symbols.txt"
+  fi
   cp "$TMP/$name.elf" "$RES/$name-target.elf"
   cp "$TMP/$name.xip.bin" "$RES/$name-emulator.xip.bin"
 }
