@@ -1,0 +1,99 @@
+name: QA Xenoresonator numeric readback independent 027
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa-xeno-numeric-independent-027.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  numeric-windows:
+    runs-on: windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ce67b2e844601a89630658744114f735e143bc20
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 84a8dca9b910499b57a041ed9be7ec6ee0ffb845
+          path: frozen
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax and focused numeric guards
+        shell: pwsh
+        run: |
+          $file = 'platform/qualification/xeno_alien_readback.py'
+          if ((git -C candidate rev-parse "HEAD:$file") -ne '4aa728ffcf5f976781ff18563d0c5a64ec0d44d5') { throw 'unexpected numeric runner' }
+          if ((git -C frozen rev-parse HEAD) -ne '84a8dca9b910499b57a041ed9be7ec6ee0ffb845') { throw 'wrong frozen source' }
+          Copy-Item "candidate/$file" "frozen/$file"
+          python -m py_compile "frozen/$file"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "frozen/$file" --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Authenticate prior author archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $env:VW_ARCHIVE = Join-Path $env:RUNNER_TEMP 'numeric author.zip'
+          python -c "import os,subprocess,pathlib; pathlib.Path(os.environ['VW_ARCHIVE']).write_bytes(subprocess.check_output(['gh','api','repos/techrote/FM-1-VIBEWARE/actions/artifacts/15354396110/zip']))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $env:VW_ARCHIVE -Algorithm SHA256).Hash.ToLower() -ne '1578f624d9f4ec8a60778ea2985db46998ab79f5158eca0b3db86dfb2ece8eef') { throw 'author archive digest' }
+          "VW_ARCHIVE=$env:VW_ARCHIVE" >> $env:GITHUB_ENV
+      - name: Instrumented state and byte-exact PCM transparency
+        shell: pwsh
+        run: python frozen/platform/qualification/xeno_alien_readback.py "$env:VW_ARCHIVE" numeric-results
+      - name: Independently compare fresh trace and PCM against authenticated numeric author evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $env:NUMERIC_REF = Join-Path $env:RUNNER_TEMP 'numeric reference.zip'
+          python -c "import os,subprocess,pathlib; pathlib.Path(os.environ['NUMERIC_REF']).write_bytes(subprocess.check_output(['gh','api','repos/techrote/FM-1-VIBEWARE/actions/artifacts/15365171314/zip']))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import hashlib, io, json, re, sys, wave, zipfile
+          from pathlib import Path
+          ref, root = Path(sys.argv[1]), Path(sys.argv[2])
+          assert hashlib.sha256(ref.read_bytes()).hexdigest() == '38de2012b0e58bd95abb8482621fcdafadb9564aa3306640c6555d7c7e496c9b'
+          def pcm(data):
+              with wave.open(io.BytesIO(data),'rb') as w:
+                  assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getnframes())==(2,2,44100,179456)
+                  return w.readframes(w.getnframes())
+          def trace(data):
+              return [line for line in data.splitlines() if line.startswith((b'vw state ',b'vw dispatch ',b'half '))]
+          with zipfile.ZipFile(ref) as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))==105
+              original=json.loads(z.read('readback.json')); fresh=json.loads((root/'readback.json').read_bytes())
+              assert fresh==original and len(fresh)==12
+              for arm in ('original','div8','div32'):
+                  for suffix in ('xenoresonator-xip.json','diagnostic-addresses.json'):
+                      name=arm+'/'+suffix
+                      assert json.loads((root/name).read_bytes())==json.loads(z.read(name)),name
+              count=0
+              for name in fresh:
+                  raw=pcm((root/(name+'-headless.wav')).read_bytes())
+                  assert raw==pcm(z.read(name+'-headless.wav'))==(root/(name+'-live.raw')).read_bytes()==z.read(name+'-live.raw'),name
+                  assert any(raw) and not any(raw[-88200:]) and hashlib.sha256(raw).hexdigest()==fresh[name]['pcm_sha256']
+                  for side in ('headless','live'):
+                      path=name+'-'+side+'.log'
+                      a=trace((root/path).read_bytes()); b=trace(z.read(path))
+                      assert a==b and sum(x.startswith(b'vw state ') for x in a)==701,path
+                      count+=701
+                  m=json.loads((root/(name+'-live.json')).read_bytes()); assert m['starvedHalves']==0 and m['audioFrames']==179456
+              print(f'PASS 12 exact numeric pairs, 24 PCM executions, {count} matching DMA state rows, 3 exact target identities')
+          '@ | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'qa_numeric_compare.py')
+          python (Join-Path $env:RUNNER_TEMP 'qa_numeric_compare.py') "$env:NUMERIC_REF" numeric-results
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-027-independent-numeric-state-evidence
+          path: numeric-results/
+          if-no-files-found: warn
+          retention-days: 14
