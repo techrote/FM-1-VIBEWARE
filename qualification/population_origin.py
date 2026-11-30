@@ -1,0 +1,122 @@
+"""Actual adapter native generation/PCM witness; not a USB or ISR timing test."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <stdint.h>
+#include "population_endpoint.h"
+#include "population_receipt.h"
+#include "population_origin.h"
+#include "rate.h"
+#define RING_PUBLISH() ((void)0)
+static uint32_t fm1_ticks(void){return 0;}
+#include "adapter.inc"
+static unsigned pcm(void){
+    unsigned nonzero=0;
+    for(unsigned b=0;b<8;b++){
+        int32_t out[512]={0};
+        app_audio(out,256);
+        for(unsigned i=0;i<512;i+=2){assert(out[i]==out[i+1]);nonzero+=out[i]!=0;}
+    }
+    return nonzero;
+}
+static PopAppliedReceipt readback(void){
+    PopAppliedReceipt r;assert(read_audio_receipt(&r));return r;
+}
+static PopAdmission submit(uint32_t origin,unsigned revision){
+#ifdef POP_HERALD
+    ShEvent e={SH_VERSION,1,SH_CONFLICT,2,1,(uint16_t)revision,0};
+    ShPolicy p={SH_ABSTRACT,60,100,0,0};
+    return population_submit_herald(origin,&e,&p,60);
+#else
+    (void)revision;
+    vf_plan p;assert(vf_plan_phonemes(&p,"AA1 IY2 UW1")==0);
+    CvControls c=wanted.controls;c.pitch=60;
+    return population_submit_chimera(origin,&p,c,60);
+#endif
+}
+int main(void){
+#ifdef POP_HERALD
+    sh_init(&context);
+#endif
+    assert(pcm()==0);
+    wanted.controls.identity=200;wanted.version++;publish();
+    assert(pcm()==0);
+    PopAppliedReceipt r=readback();
+    assert(r.controls.identity==200&&r.muted&&r.command_version==wanted.version);
+    trigger(57);assert(pcm()>0);r=readback();
+    assert(r.event_id==1&&r.event_origin==0&&r.active_origin==0&&r.active);
+    uint32_t a=population_companion_begin();assert(a&& !population_companion_begin());
+    assert(submit(a,16384)==POP_QUEUED);
+    assert(population_companion_end(a)&&!population_companion_end(a));
+    assert(submit(a,16385)==POP_REFUSED);
+    assert(pcm()>0);r=readback();
+    assert(r.event_id==1&&r.active&&r.active_origin==0&&r.pending==0);
+#ifdef POP_HERALD
+    assert(canonical_receipts[1].event.revision==16384);
+#endif
+    uint32_t b=population_companion_begin();assert(b!=a&&b);
+    assert(!population_companion_end(a));
+    assert(submit(b,16385)==POP_QUEUED);
+    assert(pcm()>0);r=readback();
+    assert(r.event_id==3&&r.event_origin==b&&r.active_origin==b);
+    assert(submit(b,16386)==POP_QUEUED);
+    assert(population_companion_end(b));
+    uint32_t c=population_companion_begin();assert(c!=b&&c);
+    assert(submit(c,16387)==POP_QUEUED);
+    assert(pcm()>0);r=readback();
+    assert(r.event_id==5&&r.active_origin==c&&r.event_origin==c&&r.pending==0);
+#ifdef POP_HERALD
+    assert(r.event.revision==16387);
+#endif
+    assert(population_companion_end(c));
+    assert(pcm()==0);r=readback();
+    assert(!r.active&&!r.owner&&!r.active_origin&&r.event_id==5&&r.event_origin==c);
+    uint32_t d=population_companion_begin();
+    for(unsigned i=0;i<CAP;i++)assert(submit(d,16388+i)==POP_QUEUED);
+    assert(population_companion_end(d));
+    uint32_t e=population_companion_begin();
+    assert(submit(e,16400)==POP_BUSY);
+    assert(pcm()==0);r=readback();assert(r.pending==0&&r.event_id==5);
+    assert(submit(e,16400)==POP_QUEUED);
+    trigger(61);
+    assert(population_companion_end(e));
+    assert(pcm()>0);r=readback();assert(r.event_origin==0&&r.active&&r.pending==0);
+    panic_now();assert(pcm()==0);r=readback();assert(r.muted&&!r.active);
+    PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
+#ifdef POP_HERALD
+    puts("HERALD_ORIGIN_PASS");
+#else
+    puts("CHIMERA_ORIGIN_PASS");
+#endif
+}
+'''
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--cc", required=True)
+    args = p.parse_args()
+    data = (ROOT / "instruments/tts_population/fm1_app.h").read_text()
+    start = data.index("enum { CAP=4 };")
+    end = data.index("static unsigned adjust", start)
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "adapter.inc").write_text(data[start:end])
+        (d / "driver.c").write_text(DRIVER)
+        for herald in (False, True):
+            exe = d / ("herald" if herald else "chimera")
+            subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                            "-Wno-unused-function", "-Wno-unused-variable",
+                            "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                            *(["-DPOP_HERALD"] if herald else []),
+                            "-I"+str(ROOT/"platform/companion"),
+                            "-I"+str(ROOT/"platform/emulator"),
+                            str(d/"driver.c"), str(ROOT/"instruments/voxform/voxform.c"),
+                            str(ROOT/"instruments/tts_population/population.c"), "-o", str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
+if __name__ == "__main__":
+    main()

@@ -13,6 +13,7 @@ typedef struct {
     CvControls controls; /* actual engine controls, even during mute */
     uint32_t event_id, event_version, command_version, panic_serial, pending;
     uint8_t event_valid, active, owner, muted;
+    uint32_t event_origin, active_origin; /* local generation; zero is standalone */
 } PopAppliedReceipt;
 
 /* Foreground-owned canonical context. Refusal leaves output untouched. */

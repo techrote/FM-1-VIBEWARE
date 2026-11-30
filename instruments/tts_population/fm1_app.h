@@ -8,17 +8,20 @@
 #include "population.h"
 #include "../../platform/companion/population_endpoint.h"
 #include "../../platform/companion/population_receipt.h"
+#include "../../platform/companion/population_origin.h"
 #include "rate.h"
 #if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
 #error Wrong target audio contract
 #endif
 enum { CAP=4 };
-typedef struct { vf_plan plan; CvControls controls; uint32_t id,version; uint8_t note; ShEvent context; } Event;
-typedef struct { CvControls controls; uint32_t version,serial,cutoff; uint8_t mute; } Command;
+typedef struct { vf_plan plan; CvControls controls; uint32_t id,version; uint8_t note; ShEvent context; uint32_t origin; } Event;
+typedef struct { CvControls controls; uint32_t version,serial,cutoff; uint8_t mute; uint32_t companion_epoch; } Command;
 static Chimera engine;
 static VwRate rate;
 static Event fifo[CAP];
-static Command wanted={{57,100,128,128,0,180,0},0,0,0,1},slots[2]={{{57,100,128,128,0,180,0},0,0,0,1},{{57,100,128,128,0,180,0},0,0,0,1}};
+static Command wanted={{57,100,128,128,0,180,0},0,0,0,1,0},slots[2]={{{57,100,128,128,0,180,0},0,0,0,1,0},{{57,100,128,128,0,180,0},0,0,0,1,0}};
+static PopOrigin companion_origin;
+static uint32_t audio_origin;
 static volatile uint32_t slot,rd,wr,applied,applied_event,overflow,applied_serial;
 static volatile uint8_t owner,active;
 static uint32_t seen_serial,event_id,control_version;
@@ -42,14 +45,43 @@ static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL 
 #endif
 static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
 static int space(void){return wr-rd<CAP;}
+/* Foreground-only native seam. A transport must retain the returned token. */
+static uint32_t population_companion_begin(void){
+    uint32_t token=pop_origin_begin(&companion_origin);
+    if(token){wanted.companion_epoch=token;wanted.version++;publish();}
+    return token;
+}
+static int population_companion_end(uint32_t token){
+    if(!pop_origin_end(&companion_origin,token))return 0;
+    wanted.companion_epoch=0;wanted.version++;publish();return 1;
+}
 static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
 static int enqueue(void *opaque,const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
-    (void)opaque;
+    uint32_t origin=opaque?*(const uint32_t *)opaque:0;
+    if(!pop_origin_matches(companion_origin.live,origin))return 0;
     if(!space()){overflow++;return 0;}
-    uint32_t w=wr;fifo[w%CAP]=(Event){*p,controls,++event_id,wanted.version+1u,note,event_context};
+    uint32_t w=wr;fifo[w%CAP]=(Event){*p,controls,++event_id,wanted.version+1u,note,event_context,origin};
     RING_PUBLISH();wr=w+1u;
     wanted.controls=controls;wanted.mute=0;wanted.version++;publish();return 1;
 }
+#ifdef POP_HERALD
+static PopAdmission population_submit_herald(uint32_t origin,const ShEvent *e,const ShPolicy *p,uint8_t note){
+    if(!pop_origin_matches(companion_origin.live,origin)||(origin&&(note<36||note>84)))return POP_REFUSED;
+    if(!space()){overflow++;return POP_BUSY;}
+    PopAdmission result=pop_herald_submit(&context,e,p,note,1,enqueue,&origin);
+    if(result==POP_QUEUED||result==POP_SUPPRESSED){
+        PopCanonicalReceipt receipt;
+        if(pop_canonical_read(&context,e->source,&receipt))canonical_receipts[e->source]=receipt;
+    }
+    return result;
+}
+#else
+static PopAdmission population_submit_chimera(uint32_t origin,const vf_plan *p,CvControls c,uint8_t note){
+    if(!pop_origin_matches(companion_origin.live,origin)||(origin&&(note<36||note>84)))return POP_REFUSED;
+    if(!space()){overflow++;return POP_BUSY;}
+    return pop_chimera_submit(p,c,note,1,enqueue,&origin);
+}
+#endif
 static void trigger(unsigned note){
     CvControls c=wanted.controls;
     c.pitch=(uint8_t)(note<36?36:note>84?84:note);
@@ -60,16 +92,12 @@ static void trigger(unsigned note){
     ShEvent e={SH_VERSION,(uint8_t)source,(uint8_t)kind,(uint8_t)urgency,(uint8_t)certainty,(uint16_t)(old.revision+1u),0};
     if(kind==SH_CHANGE||kind==SH_ACK||kind==SH_CANCEL)e.reference=old.revision;
     ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
-    PopAdmission result=pop_herald_submit(&context,&e,&p,(uint8_t)note,1,enqueue,0);
-    if(result==POP_QUEUED||result==POP_SUPPRESSED){
-        PopCanonicalReceipt receipt;
-        if(pop_canonical_read(&context,e.source,&receipt))canonical_receipts[e.source]=receipt;
-    }
+    (void)population_submit_herald(0,&e,&p,(uint8_t)note);
 #else
     vf_plan plan;
     int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
     if(result!=0)return;
-    (void)pop_chimera_submit(&plan,c,(uint8_t)note,1,enqueue,0);
+    (void)population_submit_chimera(0,&plan,c,(uint8_t)note);
 #endif
 }
 static int16_t next(void *p){return cv_next((Chimera *)p);}
@@ -77,17 +105,31 @@ static void app_audio(int32_t *out,uint32_t n){
     uint32_t started=fm1_ticks();Command c=slots[slot];
     if(!engine.carrier.sample_rate){cv_init(&engine,0x531247u);vw_rate_clear(&rate);}
     if(seen_serial!=c.serial){
-        cv_panic(&engine);vw_rate_clear(&rate);seen_serial=c.serial;
+        cv_panic(&engine);vw_rate_clear(&rate);seen_serial=c.serial;audio_origin=0;owner=0;active=0;
         if((uint32_t)(c.cutoff-rd)<0x80000000u)rd=c.cutoff;
         applied_serial=c.serial;
     }
-    if(c.mute){cv_panic(&engine);vw_rate_clear(&rate);owner=0;active=0;control_version=c.version;applied=c.version;goto metrics;}
+    if(c.mute){
+        cv_panic(&engine);vw_rate_clear(&rate);owner=0;active=0;audio_origin=0;
+        /* A muted command receipt must describe actual engine controls. */
+        (void)cv_controls(&engine,c.controls);control_version=c.version;applied=c.version;goto metrics;
+    }
+    if(!pop_origin_matches(c.companion_epoch,audio_origin)){
+        cv_panic(&engine);vw_rate_clear(&rate);owner=0;active=0;audio_origin=0;
+    }
+    /* Retire stale companion events at the head; local and new-generation
+     * events keep their FIFO order. At most CAP entries are inspected. */
+    for(unsigned i=0;i<CAP&&rd!=wr;i++){
+        RING_PUBLISH();
+        if(pop_origin_matches(c.companion_epoch,fifo[rd%CAP].origin))break;
+        rd++;
+    }
     if(rd!=wr){
         RING_PUBLISH();Event e=fifo[rd%CAP];rd++;
         cv_panic(&engine);vw_rate_clear(&rate);
         (void)cv_controls(&engine,e.controls);
         if(cv_start(&engine,&e.plan)){
-            owner=e.note;control_version=e.version;applied_event=e.id;
+            owner=e.note;control_version=e.version;applied_event=e.id;audio_origin=e.origin;audio_state.event_origin=e.origin;
             pop_receipt_started(&audio_state,e.context,e.id,e.version);
 #ifdef POP_HERALD
             applied_context_source=e.context.source;applied_context_kind=e.context.kind;
@@ -100,12 +142,12 @@ static void app_audio(int32_t *out,uint32_t n){
         (void)cv_controls(&engine,c.controls);control_version=c.version;
     }
     for(uint32_t i=0;i<n;i++){int32_t v=vw_rate_step(&rate,next,&engine);out[2u*i]+=v;out[2u*i+1u]+=v;}
-    active=(uint8_t)cv_busy(&engine);if(!active)owner=0;
+    active=(uint8_t)cv_busy(&engine);if(!active){owner=0;audio_origin=0;}
     if(rd==wr)applied=control_version;
 metrics:;
     audio_state.controls=engine.controls;audio_state.command_version=applied;
     audio_state.panic_serial=applied_serial;audio_state.pending=wr-rd;
-    audio_state.active=active;audio_state.owner=owner;audio_state.muted=c.mute;
+    audio_state.active=active;audio_state.owner=owner;audio_state.muted=c.mute;audio_state.active_origin=audio_origin;
     audio_receipt=audio_state;RING_PUBLISH();audio_generation++;
     uint32_t elapsed=fm1_ticks()-started;
     if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;

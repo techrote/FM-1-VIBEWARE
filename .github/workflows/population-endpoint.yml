@@ -4,6 +4,8 @@ on:
     paths:
       - 'platform/companion/population_endpoint.h'
       - 'platform/companion/population_receipt.h'
+      - 'platform/companion/population_origin.h'
+      - 'qualification/population_origin.py'
       - 'instruments/tts_population/fm1_app.h'
       - 'qualification/population_endpoint.c'
       - '.github/workflows/population-endpoint.yml'
@@ -28,6 +30,10 @@ jobs:
             "/tmp/endpoint-$cc" | tee "endpoint-evidence/$cc.txt"
           done
           cmp endpoint-evidence/gcc.txt endpoint-evidence/clang.txt
+          for cc in gcc clang; do
+            python3 qualification/population_origin.py --cc "$cc" | tee "endpoint-evidence/origin-$cc.txt"
+          done
+          cmp endpoint-evidence/origin-gcc.txt endpoint-evidence/origin-clang.txt
           git rev-parse HEAD > endpoint-evidence/source-revision.txt
       - uses: actions/upload-artifact@v4
         if: always()
