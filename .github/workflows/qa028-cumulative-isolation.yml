@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -29,7 +30,8 @@ jobs:
         run: |
           set -euo pipefail
           pin=c886d776a18b16aa794ceb61c4a30afd40a0450a
-          test "$(git rev-parse HEAD^)" = "$pin"
+          git merge-base --is-ancestor "$pin" HEAD
+          test "$(git diff --name-only "$pin" HEAD)" = "$(printf '%s\n' .github/workflows/qa028-cumulative-isolation.yml qualification/qa028_cumulative_isolation.c)"
           test "$(git rev-parse "$pin^{tree}")" = 743f4423f658db163a717e1af75903b75355d9a3
           mkdir receipts
           git rev-parse HEAD > receipts/qa-revision.txt
