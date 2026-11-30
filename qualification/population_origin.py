@@ -123,6 +123,40 @@ int main(void){
     assert(!population_companion_parameter(f,POP_RATE,100));
     assert(wanted.version==old_version);
     r=readback();assert(!r.active&&r.controls.rate==175);
+    /* Feedback is scoped to the live lease and waits for actual audio
+     * observation of that lease; historical event identity is not relabelled. */
+    uint32_t historical_id=r.event_id, historical_origin=r.event_origin;
+    uint32_t g=population_companion_begin();assert(g&&g!=f);
+    PopAppliedReceipt feedback={0};feedback.command_version=UINT32_MAX;
+    assert(!population_companion_read_audio(0,&feedback));
+    assert(!population_companion_read_audio(f,&feedback));
+    assert(!population_companion_read_audio(g,&feedback));
+    assert(!population_companion_read_audio(g,0));
+    assert(feedback.command_version==UINT32_MAX);
+#ifdef POP_HERALD
+    PopCanonicalReceipt cr={0};cr.event.revision=65535;
+    assert(!population_companion_read_canonical(f,1,&cr));
+    assert(!population_companion_read_canonical(0,1,&cr));
+    assert(!population_companion_read_canonical(g,SH_SOURCES,&cr));
+    assert(!population_companion_read_canonical(g,3,&cr));
+    assert(!population_companion_read_canonical(g,1,0));
+    assert(cr.event.revision==65535);
+    assert(population_companion_read_canonical(g,1,&cr));
+    assert(cr.event.revision==16503);
+#endif
+    assert(pcm()==0);
+    assert(population_companion_read_audio(g,&feedback));
+    assert(feedback.companion_epoch==g&&feedback.event_id==historical_id);
+    assert(feedback.event_origin==historical_origin&&!feedback.active_origin&&!feedback.active);
+    assert(feedback.controls.rate==175&&feedback.command_version==wanted.version);
+    assert(population_companion_end(g));
+    feedback.command_version=UINT32_MAX;
+    assert(!population_companion_read_audio(g,&feedback)&&feedback.command_version==UINT32_MAX);
+#ifdef POP_HERALD
+    cr.event.revision=65535;
+    assert(!population_companion_read_canonical(g,1,&cr)&&cr.event.revision==65535);
+#endif
+    assert(pcm()==0);assert(readback().companion_epoch==0);
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");

@@ -157,6 +157,7 @@ metrics:;
     audio_state.controls=engine.controls;audio_state.command_version=applied;
     audio_state.panic_serial=applied_serial;audio_state.pending=wr-rd;
     audio_state.active=active;audio_state.owner=owner;audio_state.muted=c.mute;audio_state.active_origin=audio_origin;
+    audio_state.companion_epoch=c.companion_epoch;
     audio_receipt=audio_state;RING_PUBLISH();audio_generation++;
     uint32_t elapsed=fm1_ticks()-started;
     if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;
@@ -169,6 +170,19 @@ static int read_audio_receipt(PopAppliedReceipt *out){
     if(before!=audio_generation)return 0;
     *out=snapshot;return 1;
 }
+/* Native transport read seam. No wire layout or transport authentication implied. */
+static int population_companion_read_audio(uint32_t token,PopAppliedReceipt *out){
+    if(!out||!token||token!=companion_origin.live)return 0;
+    PopAppliedReceipt trial;
+    if(!read_audio_receipt(&trial)||trial.companion_epoch!=token)return 0;
+    *out=trial;return 1;
+}
+#ifdef POP_HERALD
+static int population_companion_read_canonical(uint32_t token,unsigned source_id,PopCanonicalReceipt *out){
+    if(!out||!token||token!=companion_origin.live||source_id>=SH_SOURCES||!context.seen[source_id])return 0;
+    *out=canonical_receipts[source_id];return 1;
+}
+#endif
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
 }
