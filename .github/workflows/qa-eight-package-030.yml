@@ -1,0 +1,116 @@
+name: QA 030 independent eight-instrument extracted Windows package
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa-eight-package-030.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: techrote/FM-1-VIBEWARE
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Authenticate exact delivered archive and independently compare committed source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = fd29944d4e3ad3279a35f20d6fdbf0adb4869efe
+          test "$(git rev-parse c886d776a18b16aa794ceb61c4a30afd40a0450a^{tree})" = 743f4423f658db163a717e1af75903b75355d9a3
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/15384843857/zip > "$RUNNER_TEMP/owner.zip"
+          printf '%s  %s\n' 9b74c3f1b407bf584a81a32a7ca51b1d8aa76c8849bb942526a4b852ae2cfd5a "$RUNNER_TEMP/owner.zip" | sha256sum -c -
+          git archive --format=zip --output="$RUNNER_TEMP/source.zip" c886d776a18b16aa794ceb61c4a30afd40a0450a instruments companion/grimoire catalogue/selector.py qualification/tts_common_corpus.c qualification/tts_population.c docs/QUALIFICATION.md
+          mkdir -p qa030-receipts
+          python - <<'PY' | tee qa030-receipts/integrity.json
+          import io, os, json, hashlib, pathlib, zipfile, wave
+          t=pathlib.Path(os.environ['RUNNER_TEMP'])
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          with zipfile.ZipFile(t/'owner.zip') as outer:
+              assert outer.testzip() is None
+              assert outer.namelist()==['VIBEWARE-56-private-native-Windows.zip']
+              raw=outer.read(outer.namelist()[0])
+          with zipfile.ZipFile(io.BytesIO(raw)) as z, zipfile.ZipFile(t/'source.zip') as s:
+              assert z.testzip() is None
+              names=[n for n in z.namelist() if not n.endswith('/')]
+              assert len({n.casefold() for n in names})==len(names)
+              assert all(not pathlib.PurePosixPath(n).is_absolute() and '..' not in pathlib.PurePosixPath(n).parts and '\\' not in n and ':' not in n for n in names)
+              manifest=json.loads(z.read('manifest.json'))
+              assert manifest['source']=='c886d776a18b16aa794ceb61c4a30afd40a0450a'
+              assert manifest['tree']=='743f4423f658db163a717e1af75903b75355d9a3'
+              assert {n:sha(z.read(n)) for n in names if n!='manifest.json'}==manifest['files']
+              src=[n for n in s.namelist() if not n.endswith('/')]
+              assert all(s.read(n)==z.read(n) for n in src)
+              for n in ('launch.py','START-HERE.md'):
+                  assert z.read(n)==pathlib.Path('integration/eight-package',n).read_bytes()
+              assert z.read('tooling-revision.txt').strip()==b'fd29944d4e3ad3279a35f20d6fdbf0adb4869efe'
+              assert not any(n.lower().endswith(('.elf','.xip.bin','.fwsc')) for n in names)
+              gallery={}
+              for n in names:
+                  if n.startswith('speech/gallery/') and n.endswith('.wav'):
+                      with wave.open(io.BytesIO(z.read(n))) as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          f=w.getnframes(); b=w.readframes(f)
+                          assert f>0 and any(b)
+                          gallery[n]={'frames':f,'pcm_sha256':sha(b)}
+              assert len(gallery)==11
+              z.extractall(t/'QA relocated owner path with spaces')
+              print(json.dumps({'archive_sha256':sha(raw),'manifest_entries':len(manifest['files']),'committed_source_matches':len(src),'gallery':gallery},indent=2))
+          PY
+      - name: Independently execute original package and exercise failure recovery
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee qa030-receipts/replay.txt
+          import os, pathlib, subprocess, sys, json
+          t=pathlib.Path(os.environ['RUNNER_TEMP'])
+          root=t/'QA relocated owner path with spaces'
+          def invoke(cmd, good=True):
+              p=subprocess.run([sys.executable,str(root/'launch.py'),cmd],cwd=t,capture_output=True,text=True,timeout=420)
+              print(p.stdout,flush=True)
+              if good:
+                  assert p.returncode==0,p.stderr
+              else:
+                  assert p.returncode!=0 and 'Package source or file manifest mismatch' in p.stderr,p.stderr
+              return p.stdout
+          assert 'PACKAGE_INTEGRITY_PASS' in invoke('verify')
+          assert 'PACKAGE_PROBE_PASS' in invoke('probe')
+          assert 'PACKAGE_INTEGRITY_PASS' in invoke('verify')
+          for rel, fault in [('speech/voxform.exe','flip'),('speech/gallery/chimera-0.wav','remove'),('unexpected.txt','extra'),('manifest.json','pin')]:
+              p=root/rel
+              old=p.read_bytes() if p.exists() else None
+              try:
+                  if fault=='flip': p.write_bytes(old[:-1]+bytes([old[-1]^1]))
+                  elif fault=='remove': p.unlink()
+                  elif fault=='extra': p.write_text('unexpected')
+                  else:
+                      m=json.loads(old);m['source']='0'*40;p.write_text(json.dumps(m))
+                  invoke('probe',False)
+                  print('REJECTED',fault,rel,flush=True)
+              finally:
+                  if old is None: p.unlink()
+                  else: p.write_bytes(old)
+              invoke('verify')
+          assert 'PACKAGE_PROBE_PASS' in invoke('probe')
+          invoke('verify')
+          print('QA030 PASS: original extracted package, four injected faults, restored replay')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa030-independent-extracted-package-receipts
+          path: qa030-receipts/
+          if-no-files-found: error
