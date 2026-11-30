@@ -31,8 +31,11 @@ class Fixture:
         self.lib.ecof_memory_get.restype = C.c_int
         self.lib.ecof_arc_start.argtypes = []
         self.lib.ecof_arc_start.restype = C.c_int
+        self.lib.ecof_arc_start_score.argtypes = [C.c_uint]
+        self.lib.ecof_arc_start_score.restype = C.c_int
         self.lib.ecof_arc_step.argtypes = [C.POINTER(C.c_int16),C.POINTER(C.c_uint32)]
         self.lib.ecof_arc_step.restype = C.c_int
+        self.arc_score = None
         self.gen = 0
         self.active = False
 
@@ -52,6 +55,7 @@ class Fixture:
             self.gen += 1
             self.lib.ecof_reset(d["seed"],d["preset"])
             self.active = True
+            self.arc_score = None
             return {"generation":self.gen,"controls":PRESETS[d["preset"]],
                     "memory_slots":[self.memory_slot(i) for i in range(2)]}
         spec = {"generation":(1,2**53-1)}
@@ -59,6 +63,8 @@ class Fixture:
             spec.update({"fertility":(0,255),"sharing":(0,255),"pressure":(0,255),"frozen":(0,1)})
         elif route in ("/memory/capture","/memory/recall"):
             spec["slot"] = (0,1)
+        elif route == "/arc/start" and type(d) is dict and "score" in d:
+            spec["score"] = (0,1)
         elif route not in ("/panic","/memory/step","/arc/start","/arc/step"):
             raise ValueError("unknown command")
         fields(spec)
@@ -75,9 +81,15 @@ class Fixture:
             return {"generation":self.gen,"slot":d["slot"],"accepted":True,
                     "controls":self.memory_slot(d["slot"])}
         if route == "/arc/start":
-            if not self.lib.ecof_arc_start():
+            score = d.get("score")
+            ok = self.lib.ecof_arc_start() if score is None else self.lib.ecof_arc_start_score(score)
+            if not ok:
                 raise RuntimeError("native arc rejected request")
-            return {"generation":self.gen,"accepted":True,"total_blocks":240}
+            self.arc_score = score
+            receipt = {"generation":self.gen,"accepted":True,"total_blocks":240}
+            if score is not None:
+                receipt["score"] = score
+            return receipt
         pcm=(C.c_int16*FRAMES)()
         snap=(C.c_uint32*56)()
         arc_block = 0
@@ -100,6 +112,8 @@ class Fixture:
                 "state_source":"local native core (not device telemetry)"}
         if arc_block:
             receipt.update(arc_block=arc_block,arc_remaining=240-arc_block)
+            if self.arc_score is not None:
+                receipt["score"] = self.arc_score
         return receipt
 
 class Handler(BaseHTTPRequestHandler):

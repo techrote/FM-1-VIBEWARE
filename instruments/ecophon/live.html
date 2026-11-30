@@ -18,8 +18,9 @@
 <fieldset><legend>Habitat Arc — live environment cues</legend>
 <button id="cueBase" disabled>Mutualism</button> <button id="cueDrought" disabled>Drought</button> <button id="cueRecovery" disabled>Recovery</button>
 <button id="cueArc" disabled>Play whole Habitat Arc (24 s)</button>
+<button id="cueShelter" disabled>Play Shelter Arc (24 s)</button>
 <p id="cueStatus" role="status">Manual environment.</p>
-<small>Each cue ramps from the current environment over 40 native block requests (four seconds of model audio when completed). The whole Arc runs on the native audio-block clock: it blends from the last committed environment into Mutualism, transitions to Drought, holds, recovers and sustains. No reset. Manual sliders, XY, freeze, feedback or panic cancel the active performance.</small></fieldset>
+<small>Each cue ramps from the current environment over 40 native block requests (four seconds of model audio when completed). Both whole scores run on the native audio-block clock and share the same timing and recovery. Shelter retains some fertility and sharing during drought, with less survival pressure. Select either score to start from the last committed environment without resetting the habitat. Manual sliders, XY, freeze, feedback, memory recall or panic cancel the active performance.</small></fieldset>
 <fieldset><legend>Environment memories — local session</legend>
 <p><button id="storeA" disabled>Capture A</button> <button id="recallA" disabled>Recall A</button> <output id="memoryA">Empty</output></p>
 <p><button id="storeB" disabled>Capture B</button> <button id="recallB" disabled>Recall B</button> <output id="memoryB">Empty</output></p>
@@ -119,13 +120,14 @@ function cancelCue(){
  if(pendingMemory?.kind==="recall")pendingMemory=null;
  $("cueStatus").textContent="Manual environment.";
 }
-function startArc(){
+function startArc(score){
  if(!live||$("frozen").checked)return;
  manualOverride();
- nativeArc={started:false,block:0};
- $("cueStatus").textContent="Habitat Arc · 0/"+ARC_BLOCKS;
+ nativeArc={score, name:score===1?"Shelter Arc":"Habitat Arc",started:false,block:0};
+ $("cueStatus").textContent=nativeArc.name+" · 0/"+ARC_BLOCKS;
 }
-$("cueArc").onclick=startArc;
+$("cueArc").onclick=()=>startArc(0);
+$("cueShelter").onclick=()=>startArc(1);
 function startCue(id){
  if(!live||$("frozen").checked||!Object.prototype.hasOwnProperty.call(habitatCues,id))return;
  manualOverride();
@@ -140,7 +142,7 @@ function populationControls(previous,living,goal){
 }
 function feedbackStatus(){
  $("feedback").disabled=!live||$("frozen").checked;
- [...Object.keys(habitatCues),"cueArc"].forEach(id=>$(id).disabled=!live||$("frozen").checked);
+ [...Object.keys(habitatCues),"cueArc","cueShelter"].forEach(id=>$(id).disabled=!live||$("frozen").checked);
  for(const slot of ["A","B"]){
   $("store"+slot).disabled=!live||!!pendingMemory||memoryBusy;
   $("recall"+slot).disabled=!live||$("frozen").checked||!memories[slot]||!!pendingMemory||memoryBusy;
@@ -210,9 +212,9 @@ async function pump(e){
   // completed block was frozen, commit the unfreeze through /step first.
   let arc=nativeArc;
   if(arc&&!arc.started&&!committedFrozen){
-   const started=await post("/arc/start",{generation});
+   const started=await post("/arc/start",{generation,score:arc.score});
    if(!live||e!==epoch)return;
-   if(started.generation!==generation||started.accepted!==true||started.total_blocks!==ARC_BLOCKS)throw Error("bad Arc start receipt");
+   if(started.generation!==generation||started.accepted!==true||started.total_blocks!==ARC_BLOCKS||started.score!==arc.score)throw Error("bad Arc start receipt");
    arc.started=true;
   }
   // A manual action or recall may have superseded the pending start.
@@ -226,7 +228,7 @@ async function pump(e){
   }else if(arc){
    d=await post("/arc/step",{generation});
    if(!live||e!==epoch)return;
-   if(d.arc_block!==arc.block+1||d.arc_remaining!==ARC_BLOCKS-d.arc_block||!validMemory(d.controls)||d.frozen!==0)throw Error("bad Arc block receipt");
+   if(d.score!==arc.score||d.arc_block!==arc.block+1||d.arc_remaining!==ARC_BLOCKS-d.arc_block||!validMemory(d.controls)||d.frozen!==0)throw Error("bad Arc block receipt");
   }else{
    expected=stepControls();
    const [fertility,sharing,pressure,frozen]=expected;
@@ -250,7 +252,7 @@ async function pump(e){
   if(arc&&nativeArc===arc){
    sliders([...d.controls,d.frozen]);
    arc.block=d.arc_block;
-   $("cueStatus").textContent="Habitat Arc · "+arcSegment(arc.block)+" · "+arc.block+"/"+ARC_BLOCKS+(arc.block===ARC_BLOCKS?" complete":"");
+   $("cueStatus").textContent=arc.name+" · "+arcSegment(arc.block)+" · "+arc.block+"/"+ARC_BLOCKS+(arc.block===ARC_BLOCKS?" complete":"");
    if(arc.block===ARC_BLOCKS)nativeArc=null;
   }
   lastLiving=d.agents.reduce((n,a)=>n+(a.alive?1:0),0);feedbackStatus();

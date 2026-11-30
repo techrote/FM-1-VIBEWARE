@@ -99,7 +99,7 @@ with make_server(Path(sys.argv[1]),0) as server:
                     if(path==='/memory/capture')window.ecoCaptures.push({...result,preceding:window.ecoWitness.at(-1)});
                     if(path==='/step'||path==='/memory/step'||path==='/arc/step'){
                         window.ecoWitness.push({path,controls:path==='/step'?[data.fertility,data.sharing,data.pressure,data.frozen]:[...result.controls,result.frozen],
-                            living:result.agents.reduce((n,a)=>n+(a.alive?1:0),0),ticks:result.ticks,echo:[...result.controls,result.frozen],generation:result.generation,arcBlock:path==='/arc/step'?result.arc_block:null,arcRemaining:path==='/arc/step'?result.arc_remaining:null,memoryBlock:memory});
+                            living:result.agents.reduce((n,a)=>n+(a.alive?1:0),0),ticks:result.ticks,echo:[...result.controls,result.frozen],generation:result.generation,arcBlock:path==='/arc/step'?result.arc_block:null,arcRemaining:path==='/arc/step'?result.arc_remaining:null,score:path==='/arc/step'?result.score:null,memoryBlock:memory});
                         if(window.ecoWitness.length>256)window.ecoWitness.shift();
                     }
                     return result;
@@ -198,6 +198,51 @@ with make_server(Path(sys.argv[1]),0) as server:
             page.keyboard.press("Home")
             assert "Manual" in page.locator("#cueStatus").inner_text()
             page.wait_for_function("window.ecoWitness.slice(-2).length===2 && window.ecoWitness.slice(-2).every(r=>r.path==='/step' && r.arcBlock===null && r.controls[1]===0)")
+            # Distinct score selection: full native Shelter journey and a
+            # delayed real response superseded by a manual environment edit.
+            origin=tuple(page.evaluate("window.ecoWitness.at(-1).echo.slice(0,3)"))
+            page.evaluate("window.ecoWitness=[]")
+            page.click("#cueShelter")
+            page.wait_for_function("document.querySelector('#cueStatus').textContent.includes('Shelter Arc') && document.querySelector('#cueStatus').textContent.includes('240/240 complete')",timeout=60000)
+            rows=page.evaluate("window.ecoWitness.filter(r=>r.arcBlock!==null)")
+            assert [r["arcBlock"] for r in rows]==list(range(1,241))
+            assert all(r["score"]==1 and r["arcRemaining"]==240-i for i,r in enumerate(rows,1))
+            drought,recovery=(48,32,195),(255,220,0)
+            for i,row in enumerate(rows,1):
+                expected=(ramp(origin,BASE,i,40) if i<=40 else
+                          ramp(BASE,drought,i-40,40) if i<=80 else
+                          drought if i<=120 else ramp(drought,recovery,i-120,40) if i<=160 else recovery)
+                assert row["echo"]==[*expected,0],(i,row,expected)
+                assert row["generation"]==rows[0]["generation"]
+                assert row["ticks"]==rows[0]["ticks"]+(i-1)*10
+            page.evaluate("""() => {
+                const original=post;
+                window.ecoHoldScore=1;
+                window.ecoRelease=null;
+                post=async(path,data)=>{
+                    const result=await original(path,data);
+                    if(path==='/arc/step' && result.score===window.ecoHoldScore){
+                        window.ecoHoldScore=null;
+                        await new Promise(resolve=>{window.ecoRelease=resolve;});
+                        window.ecoRelease=null;
+                    }
+                    return result;
+                };
+            }""")
+            page.click("#cueShelter")
+            page.wait_for_function("typeof window.ecoRelease==='function'")
+            page.click("#cueArc")
+            assert "Habitat Arc" in page.locator("#cueStatus").inner_text()
+            page.evaluate("window.ecoRelease()")
+            page.wait_for_function("nativeArc?.score===0 && nativeArc.block>=3")
+            page.evaluate("window.ecoHoldScore=0")
+            page.wait_for_function("typeof window.ecoRelease==='function'")
+            page.locator("#sharing").focus()
+            page.keyboard.press("Home")
+            assert "Manual" in page.locator("#cueStatus").inner_text()
+            page.evaluate("window.ecoRelease()")
+            page.wait_for_function("window.ecoWitness.slice(-2).length===2 && window.ecoWitness.slice(-2).every(r=>r.path==='/step' && r.echo[1]===0)")
+            assert page.input_value("#sharing")=="0" and "Manual" in page.locator("#cueStatus").inner_text()
             # User environment memory: two independent slots, exact native
             # ramp, snapshot isolation during capture, no habitat reset.
             def set_environment(keys):
@@ -241,7 +286,7 @@ with make_server(Path(sys.argv[1]),0) as server:
             page.click("#stop")
             page.wait_for_function("window.ecoRms()<0.000001")
             assert page.is_disabled("#recallA") and page.is_disabled("#recallB")
-            assert page.is_disabled("#cueArc")
+            assert page.is_disabled("#cueArc") and page.is_disabled("#cueShelter")
             remembered=page.locator("#memoryA").inner_text()
             page.reload()
             page.click("#start")
