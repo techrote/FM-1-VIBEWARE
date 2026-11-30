@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+/* TTS-INSTRUMENTS-002 qualification recovery trigger; no protocol semantic change. */
 #ifndef VIBEWARE_CYD_ENDPOINT_H
 #define VIBEWARE_CYD_ENDPOINT_H
 #include <stdint.h>
@@ -7,14 +8,15 @@
 extern "C" {
 #endif
 /* CY1 compatibility is exercised against FM-1-CYDaux's C++ codec in test_contract.cpp.
- * Profiles: Xenoresonator identity 2 and Grimoire identity 3, both 1.0.
+ * Profiles: Xenoresonator 2, Grimoire 3, VOXFORM 4 and GLOSSOLALIA 5.
  * Source is declared by the build: 1 native, 2 emulated firmware, 3 device.
  * A source tag is never a physical qualification receipt. */
 #define CYD_ENDPOINT_MAX_FRAME 63u
 #define CYD_ENDPOINT_LEASE_MS 1500u
-enum { CYD_XENORESONATOR=2, CYD_GRIMOIRE=3 };
+enum { CYD_XENORESONATOR=2, CYD_GRIMOIRE=3, CYD_VOXFORM=4, CYD_GLOSSOLALIA=5 };
 enum { CYD_DISCOVER=1, CYD_IDENTITY, CYD_GET_STATE, CYD_STATE,
-       CYD_SET_PARAMETER, CYD_SET_PRESET, CYD_NOTE, CYD_PANIC, CYD_ERROR };
+       CYD_SET_PARAMETER, CYD_SET_PRESET, CYD_NOTE, CYD_PANIC, CYD_ERROR,
+       CYD_TEXT_CHUNK, CYD_TEXT_COMMIT };
 typedef struct {
     uint8_t values[8], preset, note, gate, meters[6], output_peak;
     uint16_t revision;

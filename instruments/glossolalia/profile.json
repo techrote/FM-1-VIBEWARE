@@ -1,0 +1,43 @@
+{
+  "instrument": "glossolalia",
+  "profileVersion": 1,
+  "sampleRate": 24000,
+  "modes": [
+    "generated",
+    "text",
+    "phonemes"
+  ],
+  "grammar": "bounded seeded onset-vowel[-coda] syllables",
+  "quantisation": "16th-note base grid at 40..240 BPM",
+  "limits": {
+    "syllables": 32,
+    "segments": 192
+  },
+  "fm1Controls": {
+    "notes": "root pitch plus phrase retrigger",
+    "midiNoteOn": "USB/TRS note selects root 36..84 and retriggers",
+    "midiPanicCc": [
+      120,
+      123
+    ],
+    "midiCc16_23": [
+      "syllables",
+      "complexity",
+      "mutation",
+      "density",
+      "bpm",
+      "scale",
+      "seed",
+      "inventory"
+    ],
+    "knob1": "mutation",
+    "knob2": "complexity",
+    "knob3": "seed plus live evolution in generative mode",
+    "selectButton": "next operating mode",
+    "glo": "next phonetic inventory plus regenerate",
+    "play": "deterministic regenerate",
+    "home": "panic"
+  },
+  "semanticClaim": "none; generated pseudo-language is musical material",
+  "liveEvolution": "changing seed while generative mode is active atomically admits a replacement generated plan; queue-full is explicit"
+}

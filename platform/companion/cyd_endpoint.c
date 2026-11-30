@@ -1,13 +1,19 @@
 /* SPDX-License-Identifier: MIT */
 #include "cyd_endpoint.h"
 
-typedef struct { uint8_t mask,presets,note_min,note_max,meters; } Profile;
-static const Profile xeno_profile={15,4,36,84,6}, grimoire_profile={3,3,36,59,2};
+typedef struct { uint8_t mask,presets,note_min,note_max,meters,text; uint16_t caps; } Profile;
+static const Profile xeno_profile={15,4,36,84,6,0,31}, grimoire_profile={3,3,36,59,2,0,31};
+static const Profile voxform_profile={31,4,36,84,2,1,159}, gloss_profile={255,3,36,84,2,1,159};
 static const Profile *profile(uint8_t instrument) {
-    return instrument==CYD_XENORESONATOR?&xeno_profile:instrument==CYD_GRIMOIRE?&grimoire_profile:0;
+    if(instrument==CYD_XENORESONATOR)return &xeno_profile;
+    if(instrument==CYD_GRIMOIRE)return &grimoire_profile;
+    if(instrument==CYD_VOXFORM)return &voxform_profile;
+    if(instrument==CYD_GLOSSOLALIA)return &gloss_profile;
+    return 0;
 }
 
 static void put14(uint8_t *p, uint16_t v) { p[0]=(uint8_t)(v&127u);p[1]=(uint8_t)((v>>7)&127u); }
+static uint16_t get14(const uint8_t *p) { return (uint16_t)(p[0]|((uint16_t)p[1]<<7)); }
 static size_t frame(uint8_t *out,uint8_t op,uint32_t session,uint16_t sequence,uint8_t size) {
     unsigned i;
     out[0]=0xf0;out[1]=0x7d;out[2]='C';out[3]='Y';out[4]=1;out[5]=0;out[6]=op;
@@ -51,7 +57,7 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
              * handshake must not keep notes alive by renewing the lease. */
             s->accepted++;
             *out_n=frame(out,CYD_IDENTITY,session,sequence,6);
-            out[14]=s->instrument;out[15]=1;out[16]=0;out[17]=31;out[18]=0;out[19]=s->source;
+            out[14]=s->instrument;out[15]=1;out[16]=0;out[17]=(uint8_t)(p->caps&127u);out[18]=(uint8_t)((p->caps>>7)&127u);out[19]=s->source;
             return 1;
         }
     } else if(!p||!s->session||session!=s->session)code=3;
@@ -67,9 +73,20 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
             case CYD_SET_PARAMETER:if(bytes!=2)code=1;else if(d[14]>=8||!(p->mask&(1u<<d[14])))code=5;break;
             case CYD_SET_PRESET:if(bytes!=1)code=1;else if(d[14]>=p->presets)code=5;break;
             case CYD_NOTE:if(bytes!=2)code=1;else if(d[14]<p->note_min||d[14]>p->note_max)code=5;break;
+            case CYD_TEXT_CHUNK:
+                if(!p->text)code=4;
+                else if(bytes<5||bytes>48||d[14]>1u||d[17]==0||d[17]>43||
+                        bytes!=(uint8_t)(4u+d[17])||get14(d+15)>384u||
+                        get14(d+15)+(uint16_t)d[17]>384u)code=1;
+                else for(i=0;i<d[17];i++)if(d[18+i]<32u||d[18+i]>126u){code=1;break;}
+                break;
+            case CYD_TEXT_COMMIT:
+                if(!p->text)code=4;
+                else if(bytes!=3||d[14]>1u||!get14(d+15)||get14(d+15)>384u)code=1;
+                break;
             default:code=4;break;
             }
-            if(!code && op!=CYD_GET_STATE && (!s->apply||!s->apply(s->context,op,d+14)))code=4;
+            if(!code && op!=CYD_GET_STATE){int applied=s->apply?s->apply(s->context,op,d+14):0;if(!applied)code=4;else if(applied==2)code=7;}
             if(!code) {
                 s->reply_sequence=sequence;s->reply_pending=1;
                 s->last_ms=now;s->accepted++;return 1;
@@ -88,7 +105,7 @@ size_t cyd_endpoint_reply(CydEndpoint *s,uint8_t out[CYD_ENDPOINT_MAX_FRAME]) {
     for(i=0;i<8;i++)if(state.values[i]>127)return 0;
     for(i=0;i<6;i++)if(state.meters[i]>127)return 0;
     n=frame(out,CYD_STATE,s->session,s->reply_sequence,23);
-    out[14]=p->mask;out[15]=0;
+    out[14]=(uint8_t)(p->mask&127u);out[15]=(uint8_t)((p->mask>>7)&127u);
     for(i=0;i<8;i++)out[16+i]=(p->mask&(1u<<i))?state.values[i]:0;
     out[24]=state.preset;out[25]=state.note;out[26]=state.gate;out[27]=p->meters;
     for(i=0;i<6;i++)out[28+i]=i<p->meters?state.meters[i]:0;

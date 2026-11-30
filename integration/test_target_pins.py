@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from check_target_pins import LEDGERS, check, effective_pins
+from check_target_pins import LEDGERS, SPEECH_PATHS, RETAINED_PATHS, check, effective_pins, speech_pins
 
 
 class TargetPins(unittest.TestCase):
@@ -35,7 +35,17 @@ class TargetPins(unittest.TestCase):
         a6 = self.pin('platform/a.c', '100644')
         self.put('platform/a.c', 'four-target convergence')
         a7 = self.pin('platform/a.c', '100644')
-        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c]), self.batch([a3]), self.batch([a4]), self.batch([a5]), self.batch([a6]), self.batch([a7])]
+        self.put('platform/a.c', 'relative encoder and material memory successor')
+        a8 = self.pin('platform/a.c', '100644')
+        self.put('platform/a.c', 'speech endpoint successor')
+        a9 = self.pin('platform/a.c', '100644')
+        self.batches = [self.batch([a, b]), self.batch([a2]), self.batch([a3, c]), self.batch([a3]), self.batch([a4]), self.batch([a5]), self.batch([a6]), self.batch([a7]), self.batch([a8]), self.batch([a9])]
+        for field, paths in (('speech_sources', SPEECH_PATHS),
+                             ('preserved_divergent_paths', RETAINED_PATHS)):
+            self.batches[-1][field] = []
+            for path in sorted(paths):
+                self.put(path, path + ' frozen bytes')
+                self.batches[-1][field].append(self.pin(path, '100644'))
         self.assertEqual(len(LEDGERS), len(self.batches))
         for path, data in zip(LEDGERS, self.batches):
             self.put(path, json.dumps(data))
@@ -63,7 +73,7 @@ class TargetPins(unittest.TestCase):
     def test_latest_import_wins_and_worktree_is_not_authority(self):
         self.put('platform/a.c', 'uncommitted')
         result = check(self.root, 'HEAD')
-        self.assertEqual(result['imported_paths'], 3)
+        self.assertEqual(result['imported_paths'], 58)
         self.assertEqual(result['mismatches'], [])
 
     def test_committed_blob_drift(self):
@@ -91,6 +101,39 @@ class TargetPins(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 effective_pins([self.batch([dict(self.batches[0]['imported'][0], path=path)])])
 
+
+    def test_speech_core_drift(self):
+        path = 'instruments/voxform/voxform.c'
+        self.put(path, 'changed speech core')
+        self.commit()
+        self.assertEqual([x['path'] for x in check(self.root, 'HEAD')['mismatches']], [path])
+
+    def test_retained_policy_drift(self):
+        path = 'docs/QUALIFICATION.md'
+        self.put(path, 'changed policy')
+        self.commit()
+        self.assertEqual([x['path'] for x in check(self.root, 'HEAD')['mismatches']], [path])
+
+    def test_speech_pin_inventory_missing_duplicate_or_outside(self):
+        batch = self.batches[-1]
+        pins = batch['speech_sources']
+        for invalid in (pins[1:], pins + [pins[0]],
+                        pins[:-1] + [dict(pins[-1], path='instruments/other.c')]):
+            with self.subTest(invalid=len(invalid)), self.assertRaises(ValueError):
+                speech_pins(dict(batch, speech_sources=invalid), {})
+
+    def test_retained_inventory_missing(self):
+        batch = self.batches[-1]
+        with self.assertRaises(ValueError):
+            speech_pins(dict(batch, preserved_divergent_paths=[]), {})
+
+    def test_shared_pin_conflict(self):
+        batch = self.batches[-1]
+        item = next(x for x in batch['speech_sources'] if x['path'] == 'platform/companion/cyd_endpoint.c')
+        with self.assertRaises(ValueError):
+            speech_pins(batch, {item['path']: ('100644', '0' * 40)})
+        matching = speech_pins(batch, {item['path']: (item['mode'], item['sha'])})
+        self.assertEqual(len(matching), 55)
 
 if __name__ == '__main__':
     unittest.main()
