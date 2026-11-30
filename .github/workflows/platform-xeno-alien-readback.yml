@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           $file = 'platform/qualification/xeno_alien_readback.py'
-          if ((git -C candidate rev-parse "HEAD:$file") -ne '19ca7111a470451ed77bc64b2568412125a51683') { throw 'unexpected numeric runner' }
+          if ((git -C candidate rev-parse "HEAD:$file") -ne '4aa728ffcf5f976781ff18563d0c5a64ec0d44d5') { throw 'unexpected numeric runner' }
           if ((git -C frozen rev-parse HEAD) -ne '84a8dca9b910499b57a041ed9be7ec6ee0ffb845') { throw 'wrong frozen source' }
           Copy-Item "candidate/$file" "frozen/$file"
           python -m py_compile "frozen/$file"

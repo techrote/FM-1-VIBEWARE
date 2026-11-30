@@ -27,6 +27,13 @@ def require(ok, msg):
         raise ValueError(msg)
 
 
+def check_identity(identity, reference):
+    # flatten() returns segment tuples; JSON receipts contain arrays.
+    # Compare the complete canonical receipt, including both digests and every segment.
+    require(json.loads(json.dumps(identity)) == reference,
+            'ELF/XIP identity differs from author')
+
+
 def expected_dispatch(args):
     note, damping, coupling = args
     out = []
@@ -121,7 +128,7 @@ def main(archive, results):
             aw,ar=work/arm,results/arm;aw.mkdir();ar.mkdir()
             r.CORES['xenoresonator']=('xenoresonator_core',pin,'xeno','xeno')
             image,identity=r.build_target('xenoresonator',aw,dinghy,tc,ar)
-            require(identity==json.loads(z.read(arm+'/xenoresonator-xip.json')),'ELF/XIP identity differs from author')
+            check_identity(identity,json.loads(z.read(arm+'/xenoresonator-xip.json')))
             addresses=a.diagnostic_layout(aw,ar,tc)
             env=dict(a.trace_env(),FM1_VW_TRACE_ADDRS=','.join(map(str,addresses)))
             for label,args in CASES.items():
@@ -163,6 +170,22 @@ class Tests(unittest.TestCase):
         for bad in [log.replace('clicks: 27','clicks: 26'),log.replace('2450000','2450001'),log.replace('105, 6, 127','105, 5, 127',1),log.replace('105, 6, 127','105, 6, 126'),log.replace('half 1 ms 2801000','half 1 ms 2801001'),log.replace('[2, 105, 6, 127, 68, 0, 0, 1]\n','[2, 105, 6, 127, 68, 1, 0, 1]\n'),log.replace('vw state 3800000','vw state 3800001')]:
             with self.assertRaises(ValueError):readback(bad,args,768)
         with self.assertRaises(ValueError):readback(log,args,1024)
+
+    def test_identity(self):
+        identity = dict(entry='0x2000120', purpose='emulator-only', bytes=58048,
+                        xip_sha256='a'*64, elf_sha256='b'*64,
+                        segments=[(33554720,54804,4384,33554720,5)])
+        reference = json.loads(json.dumps(identity))
+        self.assertNotEqual(identity, reference)  # regression: tuple vs JSON list
+        check_identity(identity, reference)
+        for key,value in [('elf_sha256','c'*64),('xip_sha256','d'*64),
+                          ('entry','0x2000124'),('purpose','other'),('bytes',58049),
+                          ('segments',[(33554720,54804,4384,33554720,6)]),
+                          ('unexpected',True)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_identity(dict(identity,**{key:value}), reference)
+        with self.assertRaises(ValueError):
+            check_identity({k:v for k,v in identity.items() if k!='elf_sha256'},reference)
 
     def test_patch(self):
         for nl in ('\n','\r\n'):
