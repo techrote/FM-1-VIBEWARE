@@ -153,6 +153,68 @@ def native_exe(work,results):
     return exe
 
 
+
+def phase_row(raw, log):
+    halves = [(int(ms), int(cyc)) for ms,cyc in re.findall(r'^half (\d+) ms (\d+)\s*$', log, re.M)]
+    samples = [i for i,(a,b) in enumerate(struct.iter_unpack('<hh',raw)) if a or b]
+    if not halves or not samples or len(raw)%4:
+        raise ValueError('missing DMA trace or active PCM')
+    if any(b[1]<=a[1] for a,b in zip(halves,halves[1:])):
+        raise ValueError('nonmonotonic DMA trace')
+    frames = len(raw)//4
+    first,last = samples[0],samples[-1]
+    width = frames//len(halves) if frames%len(halves)==0 else None
+    return dict(frames=frames,halves=len(halves),first=first,last=last,
+                first_half=halves[0],last_half=halves[-1],
+                inferred_frames_per_half=width,
+                first_active_half=halves[first//width] if width==256 else None,
+                extent_sha256=hashlib.sha256(raw[first*4:(last+1)*4]).hexdigest(),
+                trace_sha256=hashlib.sha256(repr(halves).encode()).hexdigest())
+
+
+def trace_env():
+    # Both pinned frontends use FM1_AUDIO_TRACE in Soc.advance; the live
+    # checkpoint stream is supplementary, not an exact PLAY-application trace.
+    return dict(runner.clean_env(), FM1_AUDIO_TRACE='1', FM1_BENCH_TRACE='1')
+
+
+def phase_repeat(work, results, live, image, keys, h, l, ref):
+    label = 'low-live-repeat'
+    cwd = work/label
+    cwd.mkdir()
+    raw = cwd/'bench.raw'
+    metrics = results/(label+'.json')
+    log = results/(label+'.log')
+    env = dict(trace_env(), FM1_BENCH_KEYS=live_keys(keys), FM1_BENCH_WAV=str(raw),
+               FM1_BENCH_JSON=str(metrics), FM1_BENCH_FRAMES='panel frames,1000',
+               FM1_BENCH_PANEL='final.ppm')
+    runner.run([*runner.live_args(live,image),'--bench','4500'],cwd,log,env,300)
+    pcm = raw.read_bytes()
+    m = json.loads(metrics.read_text())
+    runner.check_bench(m,pcm)
+    require(m['starvedHalves']==0,'repeat live starvation')
+    old.measure(pcm)
+    with old.wave.open(str(results/(label+'.wav')),'wb') as f:
+        f.setparams((2,2,44100,0,'NONE','not compressed'))
+        f.writeframes(pcm)
+    panels = [cwd/'panel frames'/f'{i:06}.ppm' for i in range(5)] + [cwd/'final.ppm']
+    panel_hashes = [runner.panel_digest(p) for p in panels]
+    require(panel_hashes[0]!=panel_hashes[2] and panel_hashes[3]!=panel_hashes[-1],
+            'repeat panel lifecycle did not visibly change')
+    captures = {'headless0': (h,'low-0'), 'headless1': (old.read_wav(results/'low-1.wav'),'low-1'),
+                'live0': (l,'low-live'), 'live1': (pcm,label)}
+    rows = {k: phase_row(v,(results/(name+'.log')).read_text(errors='replace'))
+            for k,(v,name) in captures.items()}
+    oracle = waveform(ref,mono(pcm))
+    (results/'low-phase.json').write_text(json.dumps(dict(
+        rows=rows,headless_live_exact=(h==l),live_repeat_exact=(l==pcm),
+        headless_repeat_exact=(h==captures['headless1'][0]),
+        repeat_oracle=oracle,repeat_metrics=m,repeat_panel_sha256=panel_hashes,
+        interpretation='DMA drain checkpoints, not exact input application or numeric readback; no timing waiver'),indent=2))
+    require(oracle['agrees'],'repeat applied-state PCM oracle mismatch')
+    require(l==pcm,'live PCM repeat mismatch')
+
+
 def main(results):
     require(os.name=='nt','Windows target witness required')
     results=results.resolve()
@@ -187,7 +249,16 @@ def main(results):
                 (ar/(label+'-native.raw')).write_bytes(native)
                 keys=scripts(*args)
                 check_settlement(keys)
-                receipt=old.capture(aw,ar,emu,live,image,label,keys)
+                narrow = arm=='original' and label=='low'
+                if narrow:
+                    clean = runner.clean_env
+                    try:
+                        runner.clean_env = lambda: dict(clean(),FM1_AUDIO_TRACE='1',FM1_BENCH_TRACE='1')
+                        receipt=old.capture(aw,ar,emu,live,image,label,keys)
+                    finally:
+                        runner.clean_env = clean
+                else:
+                    receipt=old.capture(aw,ar,emu,live,image,label,keys)
                 h=old.read_wav(ar/(label+'-0.wav'))
                 l=old.read_wav(ar/(label+'-live.wav'))
                 fits=dict(headless=waveform(ref,mono(h)),live=waveform(ref,mono(l)))
@@ -196,6 +267,8 @@ def main(results):
                          signal=signal(h),live_exact=(h==l))
                 (ar/(label+'-analysis.json')).write_text(json.dumps(row,indent=2))
                 rows[arm]['cases'][label]=row
+                if narrow:
+                    phase_repeat(aw,ar,live,image,keys,h,l,ref)
                 require(h==l,'headless/live PCM mismatch')
                 require(all(x['agrees'] for x in fits.values()),'applied-state PCM oracle mismatch')
     require(len({row['identity']['xip_sha256'] for row in rows.values()})==len(PINS),
@@ -242,6 +315,18 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_settlement(keys)
         check_settlement('2450:K1:+6,2450:K3:+27,2778-2878:PLAY')
+    def test_phase(self):
+        x=bytes(256*4)+struct.pack('<hh',2,2)+bytes(255*4)
+        t='half 10 ms 1000\nhalf 16 ms 1600\n'
+        a=phase_row(x,t)
+        self.assertEqual((a['first'],a['first_active_half']),(256,(16,1600)))
+        self.assertIsNone(phase_row(x,t+'half 22 ms 2200\n')['first_active_half'])
+        for bad in ('','half 10 ms 1000\nhalf 16 ms 999\n'):
+            with self.assertRaises(ValueError):
+                phase_row(x,bad)
+        with self.assertRaises(ValueError):
+            phase_row(bytes(len(x)),t)
+
     def test_oracle(self):
         ref=[0]*100+[int(3000*math.sin(i*0.17)*math.exp(-i/6000)) for i in range(40000)]
         obs=[0]*500+[round(0.38538*x) for x in ref[100:]]
