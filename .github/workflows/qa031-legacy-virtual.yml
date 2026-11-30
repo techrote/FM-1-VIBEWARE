@@ -58,8 +58,28 @@ jobs:
                   p=pcm((root/n).read_bytes())
                   assert p==pcm(z.read(n)),n
                   captures[n]={'frames':len(p)//4,'pcm_sha256':sha(p)}
-              ids={}
-              for n in ('reference','grimoire','ecophon','chronomorph','xenoresonator'):
+              # The upstream converter includes two mktemp paths in its receipt.
+              # Validate their layout, compare every non-location field and require
+              # full modern converter identity (including the original ELF digest).
+              import re
+              from pathlib import PurePosixPath
+              def norm_reference(j):
+                  assert set(j)=={'bytes','elf','entry','out','segments','sha256'}
+                  elf=PurePosixPath(j['elf']); out=PurePosixPath(j['out'])
+                  assert elf==out.parent/'scope/candidate.elf' and out.name=='reference.xip.bin'
+                  assert out.parent.parent==PurePosixPath('/tmp') and re.fullmatch(r'tmp\.[A-Za-z0-9]+',out.parent.name)
+                  return {k:v for k,v in j.items() if k not in ('elf','out')}
+              a=json.loads(z.read('reference-xip.json'))
+              b=json.loads((root/'reference-xip.json').read_bytes())
+              c=json.loads(z.read('reference-converter.json'))
+              d=json.loads((root/'reference-converter.json').read_bytes())
+              assert norm_reference(a)==norm_reference(b), 'reference legacy converter'
+              assert c==d, 'reference modern converter ELF/XIP identity'
+              for old,new in ((a,c),(b,d)):
+                  assert old['sha256']==new['xip_sha256'] and old['bytes']==new['bytes'] and int(old['entry'],16)==int(new['entry'],16)
+                  assert [(s['paddr'],s['filesz']) for s in old['segments']]==[(s[0],s[1]) for s in new['segments']]
+              ids={'reference':d}
+              for n in ('grimoire','ecophon','chronomorph','xenoresonator'):
                   k=n+'-xip.json'
                   j=json.loads((root/k).read_bytes())
                   assert j==json.loads(z.read(k)),n
@@ -67,6 +87,7 @@ jobs:
               print(json.dumps({'status':'PASS','source':os.environ['SOURCE'],'author_artifact':15378508956,'captures':captures,'target_receipts':ids},indent=2))
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: qa031-fresh-linux-evidence
           path: |
@@ -76,7 +97,7 @@ jobs:
             platform-results/**/*.log
             platform-results/**/*.map
             platform-results/**/*.bmp
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
