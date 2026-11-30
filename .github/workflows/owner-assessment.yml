@@ -1,0 +1,41 @@
+name: FM-1 owner assessment
+on:
+  push:
+    branches: ['integration/owner-assessment-readiness-001']
+  pull_request:
+    paths:
+      - 'platform/assessment/**'
+      - 'delivery/assessment/**'
+      - 'delivery/grimoire/**'
+      - 'qualification/owner_assessment_dsp/**'
+      - '.github/workflows/owner-assessment.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owner-assessment-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source-gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Package contract regression
+        run: python3 -m unittest delivery/grimoire/test_mflasher_fwsc.py -v
+      - name: Actual Grimoire core stress under two sanitizing compilers
+        run: |
+          mkdir -p assessment-evidence
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/grimoire/orbit.c qualification/owner_assessment_dsp/grimoire_assessment.c -lm -o /tmp/grimoire-assessment
+            /tmp/grimoire-assessment "assessment-evidence/grimoire-$cc" > "assessment-evidence/grimoire-$cc.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assessment-source-evidence-${{ github.sha }}
+          path: assessment-evidence/
+          if-no-files-found: error
+          retention-days: 30

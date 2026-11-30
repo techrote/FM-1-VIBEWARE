@@ -35,6 +35,11 @@ void orbit_render(Orbit *s,int16_t *out,size_t n){
         if(p==0) raw=(c*3+b*2+m)/6;
         else if(p==1) raw=(c+b)/2 + (c*b)/65536;
         else raw=(c*2+b+m*3)/6;
+        /* Material mixes have different coherent peak bounds: 32767 for
+         * Amber/Abyss and 49150 for Iron's ring term. Normalize before the
+         * filter/envelope, leaving the final clamp as an emergency guard.
+         * This preserves the mix ratios and keeps normal peaks below 28000. */
+        raw=p==1 ? raw*9/16 : raw*3/4;
         const int32_t cut=(int32_t)(8u+y/2u);
         s->low+=(raw-s->low)*cut/128;
         int32_t z=s->low*(int32_t)s->env/32768;
