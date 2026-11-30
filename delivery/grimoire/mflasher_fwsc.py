@@ -21,13 +21,12 @@ def crc16(data: bytes)->int:
     return crc
 
 def enc(data: bytes, key=0xffff)->bytes:
-    # JieLi ENC is involutive. Kept in sync with pinned M-Flasher semantics.
-    out=bytearray(data)
-    for i in range(0,len(out),2):
-        w=out[i] | ((out[i+1] if i+1<len(out) else 0)<<8)
-        w ^= key
-        out[i]=w&255
-        if i+1<len(out): out[i+1]=(w>>8)&255
+    # JieLi ENC, pinned to M-Flasher 0.12.1 src/formats.rs.
+    # Involutive because the key stream depends only on the evolving key.
+    out=bytearray()
+    for b in data:
+        out.append(b ^ (key & 0xff))
+        key=((key << 1) ^ (0x1021 if key & 0x8000 else 0)) & 0xffff
     return bytes(out)
 
 def package(identity:str, flash:bytes)->bytes:
