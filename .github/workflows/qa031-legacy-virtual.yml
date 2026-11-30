@@ -1,0 +1,205 @@
+name: QA 031 independent cumulative legacy virtual targets
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa031-legacy-virtual.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: c886d776a18b16aa794ceb61c4a30afd40a0450a
+  TREE: 743f4423f658db163a717e1af75903b75355d9a3
+  GH_REPO: techrote/FM-1-VIBEWARE
+  PYTHONOPTIMIZE: '0'
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c886d776a18b16aa794ceb61c4a30afd40a0450a
+      - name: Authenticate author Linux evidence and exact clean source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test -z "$(git status --porcelain)"
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/15378508956/zip > "$RUNNER_TEMP/author-linux.zip"
+          printf '%s  %s\n' 20d06c5846d1a9a74b05f2ba0de3c9eccd0a836ded78cc4450814eeef3dd8c06 "$RUNNER_TEMP/author-linux.zip" | sha256sum -c -
+      - name: Fresh independently scheduled legacy Linux actual target execution
+        run: bash platform/emulator/ci.sh
+      - name: Compare all fresh decoded captures, target identities and pins
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee qa031-linux-receipt.json
+          import hashlib, io, json, os, wave, zipfile
+          from pathlib import Path
+          root=Path('platform-results')
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          def pcm(b):
+              with wave.open(io.BytesIO(b)) as w:
+                  assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getcomptype())==(2,2,44100,'NONE')
+                  n=w.getnframes()
+                  p=w.readframes(n)
+              assert n>=4*44100 and len(p)==4*n and any(p[:-88200]) and not any(p[-88200:])
+              return p
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'author-linux.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              assert (root/'pins.txt').read_bytes()==z.read('pins.txt')
+              assert (root/'downstream-status.txt').read_text().splitlines()==['Ecophon exit=0','Chronomorph exit=0']
+              assert (root/'xeno-status.txt').read_text().splitlines()==['Xenoresonator exit=0']
+              names={n for n in z.namelist() if n.endswith('.wav')}
+              assert len(names)==38 and names=={p.relative_to(root).as_posix() for p in root.rglob('*.wav')}
+              captures={}
+              for n in sorted(names):
+                  p=pcm((root/n).read_bytes())
+                  assert p==pcm(z.read(n)),n
+                  captures[n]={'frames':len(p)//4,'pcm_sha256':sha(p)}
+              # The upstream converter includes two mktemp paths in its receipt.
+              # Validate their layout, compare every non-location field and require
+              # full modern converter identity (including the original ELF digest).
+              import re
+              from pathlib import PurePosixPath
+              def norm_reference(j):
+                  assert set(j)=={'bytes','elf','entry','out','segments','sha256'}
+                  elf=PurePosixPath(j['elf']); out=PurePosixPath(j['out'])
+                  assert elf==out.parent/'scope/candidate.elf' and out.name=='reference.xip.bin'
+                  assert out.parent.parent==PurePosixPath('/tmp') and re.fullmatch(r'tmp\.[A-Za-z0-9]+',out.parent.name)
+                  return {k:v for k,v in j.items() if k not in ('elf','out')}
+              a=json.loads(z.read('reference-xip.json'))
+              b=json.loads((root/'reference-xip.json').read_bytes())
+              c=json.loads(z.read('reference-converter.json'))
+              d=json.loads((root/'reference-converter.json').read_bytes())
+              assert norm_reference(a)==norm_reference(b), 'reference legacy converter'
+              assert c==d, 'reference modern converter ELF/XIP identity'
+              for old,new in ((a,c),(b,d)):
+                  assert old['sha256']==new['xip_sha256'] and old['bytes']==new['bytes'] and int(old['entry'],16)==int(new['entry'],16)
+                  assert [(s['paddr'],s['filesz']) for s in old['segments']]==[(s[0],s[1]) for s in new['segments']]
+              ids={'reference':d}
+              for n in ('grimoire','ecophon','chronomorph','xenoresonator'):
+                  k=n+'-xip.json'
+                  j=json.loads((root/k).read_bytes())
+                  assert j==json.loads(z.read(k)),n
+                  ids[n]=j
+              print(json.dumps({'status':'PASS','source':os.environ['SOURCE'],'author_artifact':15378508956,'captures':captures,'target_receipts':ids},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa031-fresh-linux-evidence
+          path: |
+            platform-results/**/*.wav
+            platform-results/**/*.json
+            platform-results/**/*.txt
+            platform-results/**/*.log
+            platform-results/**/*.map
+            platform-results/**/*.bmp
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa031-linux-comparison
+          path: qa031-linux-receipt.json
+          if-no-files-found: error
+          retention-days: 14
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 130
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c886d776a18b16aa794ceb61c4a30afd40a0450a
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa031-fresh-linux-evidence
+          path: linux-evidence
+      - name: Authenticate author Windows evidence and exact clean source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git diff --exit-code HEAD
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/15387044092/zip > "$RUNNER_TEMP/author-windows.zip"
+          printf '%s  %s\n' 3f2f1779994ab44baa876eaf2bfafd0b45e117da32980c9f6b8a3c4e5f7349ba "$RUNNER_TEMP/author-windows.zip" | sha256sum -c -
+          python platform/emulator/case_budget.py --test
+          python platform/emulator/ci_windows.py --test
+      - name: Fresh independently scheduled Windows headless and native live execution
+        run: python platform/emulator/ci_windows.py linux-evidence windows-results
+      - name: Compare fresh headless PCM and identities; separately disposition live benchmarks
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee qa031-windows-receipt.json
+          import hashlib, io, json, math, os, wave, zipfile
+          from pathlib import Path
+          root=Path('windows-results')
+          linux=Path('linux-evidence')
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          def pcm(b):
+              with wave.open(io.BytesIO(b)) as w:
+                  assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getcomptype())==(2,2,44100,'NONE')
+                  n=w.getnframes()
+                  p=w.readframes(n)
+              assert n>=4*44100 and len(p)==4*n and any(p[:-88200]) and not any(p[-88200:])
+              return p
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'author-windows.zip') as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
+              pins=json.loads((root/'pins.json').read_bytes())
+              assert pins==json.loads(z.read('pins.json')) and pins['platform']==os.environ['SOURCE']
+              instruments=('grimoire','ecophon','chronomorph','xenoresonator')
+              assert json.loads((root/'status.json').read_bytes())==dict.fromkeys(instruments,'PASS')
+              names={n for n in z.namelist() if n.endswith('.wav')}
+              assert len(names)==41 and names=={p.relative_to(root).as_posix() for p in root.rglob('*.wav')}
+              captures={}
+              for n in sorted(names):
+                  if n.endswith('-live.wav'): continue
+                  b=(root/n).read_bytes()
+                  p=pcm(b)
+                  assert p==pcm(z.read(n))==pcm((linux/n).read_bytes()),n
+                  match=json.loads((root/(n[:-4]+'-match.json')).read_bytes())
+                  assert match=={'frames':len(p)//4,'sha256':sha(b)},n
+                  captures[n]={'frames':len(p)//4,'pcm_sha256':sha(p)}
+              assert len(captures)==37
+              ids={}
+              live={}
+              for n in instruments:
+                  k=n+'-xip.json'
+                  j=json.loads((root/k).read_bytes())
+                  assert j==json.loads(z.read(k))==json.loads((linux/k).read_bytes()),n
+                  ids[n]=j
+                  key=n+'-live.wav'
+                  p=pcm((root/key).read_bytes())
+                  m=json.loads((root/(n+'-live.json')).read_bytes())
+                  assert m['audioFrames']==len(p)//4 and m['emulatedMs']>=4500 and m['starvedHalves']==0,n
+                  assert math.isfinite(m['steadyRealtime']) and m['steadyRealtime']>0,n
+                  panel=json.loads((root/(n+'-panel.json')).read_bytes())
+                  assert panel['width']==1280 and panel['height']==820 and len(panel['frames'])==5,n
+                  live[n]={'metrics':m,'pcm_sha256':sha(p),'exact_author_live_pcm':p==pcm(z.read(key))}
+              print(json.dumps({'status':'PASS','source':os.environ['SOURCE'],'author_artifact':15387044092,'headless_captures':captures,'target_receipts':ids,'live':live},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa031-fresh-windows-evidence
+          path: |
+            qa031-windows-receipt.json
+            windows-results/**/*.wav
+            windows-results/**/*.json
+            windows-results/**/*.txt
+            windows-results/**/*.log
+            windows-results/**/*.map
+            windows-results/**/*.bmp
+            windows-results/**/*.ppm
+          if-no-files-found: warn
+          retention-days: 14
