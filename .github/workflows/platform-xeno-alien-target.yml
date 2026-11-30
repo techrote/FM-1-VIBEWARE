@@ -1,0 +1,38 @@
+name: PLATFORM Xenoresonator Alien encoder target
+on:
+  pull_request:
+    paths:
+      - 'platform/qualification/xeno_alien_target.py'
+      - 'platform/qualification/xeno_alien_native_fixture.c'
+      - '.github/workflows/platform-xeno-alien-target.yml'
+permissions:
+  contents: read
+jobs:
+  alien-windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Focused guards
+        run: |
+          python platform/emulator/case_budget.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/qualification/xeno_decay_target.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/qualification/xeno_alien_target.py --test
+      - name: Actual target and native applied-state witness
+        run: python platform/qualification/xeno_alien_target.py alien-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alien-windows-encoder-evidence
+          if-no-files-found: warn
+          path: alien-results/
+          retention-days: 14
