@@ -21,13 +21,13 @@ int main(int argc,char **argv){assert(argc==3);unsigned block=(unsigned)atoi(arg
     until(&r,&q,&at,2450,block);
     assert(r.target.core.material==2&&r.target.core.excitation==105&&r.target.core.damping==0&&r.target.core.coupling==100&&!r.target.perf.morph.active);
     assert(xeno_panel_submit(&q,&(XenoPanelEvent){.damping=(int32_t)damps[c],.coupling=(int32_t)coups[c]-100}));
-    until(&r,&q,&at,2600,block);
+    until(&r,&q,&at,2800,block);
     assert(r.target.core.material==2&&r.target.core.excitation==105&&r.target.core.damping==damps[c]&&r.target.core.coupling==coups[c]&&r.note==notes[c]);
     assert(xeno_panel_submit(&q,&(XenoPanelEvent){.flags=XP_PLAY}));
     until(&r,&q,&at,3700,block);assert(r.playing&&r.target.core.note==notes[c]&&r.target.core.velocity==110);
     assert(xeno_panel_submit(&q,&(XenoPanelEvent){.flags=XP_HOME}));
     until(&r,&q,&at,4500,block);assert(!r.playing);
-    for(unsigned i=0;i<2600*RATE/1000;i++)assert(pcm[i]==0);
+    for(unsigned i=0;i<2800*RATE/1000;i++)assert(pcm[i]==0);
     for(unsigned i=3700*RATE/1000;i<at;i++)assert(pcm[i]==0);
     assert(fwrite(pcm,sizeof *pcm,at,stdout)==at);return 0;
 }

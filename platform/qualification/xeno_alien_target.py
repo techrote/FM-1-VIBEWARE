@@ -21,7 +21,10 @@ PINS = {'original': old.BASE, 'div8': old.CANDIDATE,
 CASES = {'matched': (3,0,100), 'low': (0,0,127),
          'moderate': (16,6,100), 'moderate-high': (20,6,127)}
 FIXTURE = Path(__file__).with_name('xeno_alien_native_fixture.c')
-FIXTURE_BLOB = '6fad336e7c9c802a2aa895e3d4627b7406a063fe'
+FIXTURE_BLOB = '99e6eef96c024bd84e1b003f5ba6a01eb794b8a3'
+ENCODER_MS_PER_DETENT = 8  # pinned fm1-emu quadrature: 4 transitions * 2 ms
+ENCODER_SETTLE_MS = 64
+PLAY_MS = 2800
 
 
 def scripts(note,damping,coupling):
@@ -31,7 +34,23 @@ def scripts(note,damping,coupling):
         parts.append(f'2450:K1:{damping:+d}')
     if coupling != 100:
         parts.append(f'2450:K3:{coupling-100:+d}')
-    return ','.join(parts+['2600-2700:PLAY','3700-3800:HOME'])
+    return ','.join(parts+[f'{PLAY_MS}-{PLAY_MS+100}:PLAY','3700-3800:HOME'])
+
+
+def check_settlement(keys):
+    events = keys.split(',')
+    plays = [int(m.group(1)) for event in events
+             if (m := re.fullmatch(r'(\d+)-\d+:PLAY',event))]
+    require(len(plays)==1,'expected exactly one strike')
+    edits = [(int(m.group(1)),abs(int(m.group(2)))) for event in events
+             if (m := re.fullmatch(r'(\d+):K[13]:([+-]\d+)',event))]
+    if not edits:
+        return
+    # Conservatively serialize both encoders even when emulator can overlap them.
+    latest = max(t for t,_ in edits)
+    budget = sum(delta for _,delta in edits)*ENCODER_MS_PER_DETENT
+    require(plays[0]-latest>=budget+ENCODER_SETTLE_MS,
+            'encoder motion not settled before strike')
 
 
 def live_keys(keys):
@@ -142,6 +161,8 @@ def main(results):
         platform=runner.run(['git','rev-parse','HEAD'],runner.ROOT),cores=PINS,
         emulator=runner.EMU,dinghy=runner.DINGHY,compiler_archive_sha256=runner.TC,
         native_fixture_blob=FIXTURE_BLOB,cases=CASES,
+        encoder_ms_per_detent=ENCODER_MS_PER_DETENT,settle_ms=ENCODER_SETTLE_MS,play_ms=PLAY_MS,
+        numeric_target_readback='NOT RUN; PCM does not uniquely identify integer controls',
         scope='Windows virtual only; independent/physical acceptance pending'),indent=2))
     old.live_keys=live_keys
     rows={}
@@ -155,13 +176,17 @@ def main(results):
             image,identity=runner.build_target('xenoresonator',aw,dinghy,tc,ar)
             exe=native_exe(aw,ar)
             rows[arm]=dict(identity=identity,cases={})
-            for index,(label,args) in enumerate(CASES.items()):
+            for label in ('low','matched','moderate','moderate-high'):
+                # Fail first on the previously failing original low journey.
+                index=list(CASES).index(label)
+                args=CASES[label]
                 native=subprocess.check_output([str(exe),'1',str(index)],cwd=aw,timeout=60)
                 repeat=subprocess.check_output([str(exe),'257',str(index)],cwd=aw,timeout=60)
                 require(native==repeat,'native block partition mismatch')
                 ref=native_samples(native)
                 (ar/(label+'-native.raw')).write_bytes(native)
                 keys=scripts(*args)
+                check_settlement(keys)
                 receipt=old.capture(aw,ar,emu,live,image,label,keys)
                 h=old.read_wav(ar/(label+'-0.wav'))
                 l=old.read_wav(ar/(label+'-live.wav'))
@@ -185,7 +210,7 @@ def main(results):
                            scoped_positive=improved,disposition='positive' if improved else 'adverse or mixed',
                            steady_realtime=[x['capture']['metrics']['steadyRealtime'] for x in (a,b,c)])
     (results/'paired.json').write_text(json.dumps(dict(rows=rows,paired=paired,
-        scope='technical virtual witness; adverse moderate cases retained; QA and owner disposition pending'),indent=2))
+        scope='technical virtual witness; exact numeric readback NOT RUN; adverse moderate cases retained; QA and owner disposition pending'),indent=2))
     print(json.dumps(paired,indent=2))
     for label in ('matched','low'):
         old.compare(rows['original']['cases'][label]['capture']['headless'],
@@ -205,9 +230,18 @@ class Tests(unittest.TestCase):
         for label,args in CASES.items():
             s=scripts(*args)
             self.assertIn('3700-3800:HOME',s)
-            self.assertIn('2600:PLAY',live_keys(s))
+            self.assertIn('2800:PLAY',live_keys(s))
+            check_settlement(s)
             self.assertEqual('2450:K1:' in s,args[1]!=0)
             self.assertEqual('2450:K3:' in s,args[2]!=100)
+    def test_settlement(self):
+        for keys in (scripts(0,0,127).replace('2800-2900','2600-2700'),
+                     scripts(20,6,127).replace('2800-2900','2777-2877'),
+                     '2800-2900:PLAY,2850:K3:+1',
+                     '2450:K3:+27', '2450:K3:+27,2800-2900:PLAY,3000-3100:PLAY'):
+            with self.assertRaises(ValueError):
+                check_settlement(keys)
+        check_settlement('2450:K1:+6,2450:K3:+27,2778-2878:PLAY')
     def test_oracle(self):
         ref=[0]*100+[int(3000*math.sin(i*0.17)*math.exp(-i/6000)) for i in range(40000)]
         obs=[0]*500+[round(0.38538*x) for x in ref[100:]]
