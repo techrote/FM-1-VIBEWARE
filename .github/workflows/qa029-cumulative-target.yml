@@ -1,0 +1,178 @@
+name: QA 029 cumulative speech and companion target replay
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa029-cumulative-target.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: speech
+            artifact: 15374574871
+            digest: f08b89f35a3dac2f39e531aa6f97618a5b77be31620fb7d5b8e50a34363aec68
+            output: tts-target-results
+          - arm: population
+            artifact: 15375892916
+            digest: e9a9ad9d6e935dbe0cc44d3171ca5aeb0b635813bbfd2db92902948903f62b3a
+            output: tts-population-target-results
+          - arm: xeno
+            artifact: 15375362178
+            digest: 8836682015bef1107ce4bf6776c47af1a0e88944e09832da5b958876ad97b9b7
+            output: companion-results
+          - arm: grimoire
+            artifact: 15375951950
+            digest: f7167dbe18ff7cc50027ea2b5f0f4d1bce630abecfe149c571e56a94871bc3ea
+            output: companion-results
+    env:
+      ARM: ${{ matrix.arm }}
+      AUTHOR_ID: ${{ matrix.artifact }}
+      AUTHOR_DIGEST: ${{ matrix.digest }}
+      OUT: ${{ matrix.output }}
+      CYDAUX_REF: da4af8cd782eac347b405179eff280a7982d3be0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c886d776a18b16aa794ceb61c4a30afd40a0450a
+          persist-credentials: false
+      - name: Verify candidate and authenticate actual author evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c886d776a18b16aa794ceb61c4a30afd40a0450a
+          test "$(git rev-parse 'HEAD^{tree}')" = 743f4423f658db163a717e1af75903b75355d9a3
+          git diff --exit-code HEAD
+          gh api "repos/techrote/FM-1-VIBEWARE/actions/artifacts/$AUTHOR_ID/zip" > "$RUNNER_TEMP/author.zip"
+          printf '%s  %s\n' "$AUTHOR_DIGEST" "$RUNNER_TEMP/author.zip" | sha256sum -c -
+      - name: Independently rebuild and execute actual pinned target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-VIBEWARE.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_1=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          case "$ARM" in
+            speech) bash qualification/tts_target.sh ;;
+            population) bash qualification/tts_population_target.sh ;;
+            xeno|grimoire) VIBEWARE_USB_INSTRUMENT="$ARM" bash platform/companion/ci.sh ;;
+            *) exit 2 ;;
+          esac
+      - name: Compare fresh decoded PCM, identity and lifecycle evidence independently
+        run: |
+          set -euo pipefail
+          mkdir qa029-receipts
+          python3 - <<'PY' | tee qa029-receipts/comparison.json
+          import hashlib, io, json, os, wave, zipfile
+          from pathlib import Path
+          root = Path(os.environ['OUT'])
+          arm = os.environ['ARM']
+          ref = Path(os.environ['RUNNER_TEMP'])/'author.zip'
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          def pcm(b):
+              with wave.open(io.BytesIO(b),'rb') as w:
+                  assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getcomptype())==(2,2,44100,'NONE')
+                  n=w.getnframes()
+                  data=w.readframes(n)
+              assert len(data)==4*n and n>0 and any(data)
+              return data
+          def bridge(j):
+              assert j['status']=='PASS' and j['physical']=='NOT RUN'
+              assert j['instrument']==arm
+              w=j['witnesses']
+              assert w['simulatorMockIndicator'] is True
+              quiet=('panic','socket_drop','pre_discovery_stale_forward','stale_session','version_profile_refusal','bridge_timeout','malformed_frame','malformed_stale_replay','malformed_recovery_panic','discovery_retry_panic','pressure_panic','pressure_stale_note','pressure_recovery_panic')
+              audible=('strike','malformed_recovery_strike','discovery_retry_strike','pressure_strike','pressure_recovery_strike')
+              for k in quiet+audible:
+                  v=w[k]
+                  assert v['samples']>0 and 0<=v['nonzero']<=v['samples'], k
+                  assert (v['nonzero']==0) if k in quiet else (v['nonzero']>0),k
+              q=w['pressure_queue']
+              assert q['accepted_frames']*q['frame_bytes']==q['peak_bytes']<=q['limit_bytes']
+              assert q['overflow_frames']==1 and q['retired_queue_bytes']==0
+              assert q['peak_bytes']+q['frame_bytes']>q['limit_bytes']
+              assert w['malformed_cy1_bridge_refusals']==3
+              assert len(w['touch_performance'])==2
+              a,b=w['touch_performance']
+              assert a['device_xy']!=b['device_xy'] and a['pcm']['hash']!=b['pcm']['hash']
+              for t in (a,b):
+                  assert t['pcm']['nonzero']>0 and t['panic_tail']['nonzero']==0
+              s=w['local_sequence']
+              assert all(s[k]['nonzero']>0 for k in ('first','second','manual'))
+              assert s['panic_tail']['nonzero']==s['retired_tail']['nonzero']==0
+              assert set(w['bridge_refusals'])=={'protocol','token','preauth MIDI','unknown profile','out-of-range MIDI'}
+              return len(quiet),len(audible)
+          assert digest(ref.read_bytes())==os.environ['AUTHOR_DIGEST']
+          with zipfile.ZipFile(ref) as z:
+              names=z.namelist()
+              assert z.testzip() is None and len(names)==len(set(names))
+              assert (root/'pins.txt').read_bytes()==z.read('pins.txt')
+              wavs={n for n in names if n.endswith('.wav')}
+              assert wavs and wavs=={p.relative_to(root).as_posix() for p in root.rglob('*.wav')}
+              fresh={n:pcm((root/n).read_bytes()) for n in sorted(wavs)}
+              orig={n:pcm(z.read(n)) for n in sorted(wavs)}
+              identical=[n for n in fresh if fresh[n]==orig[n]]
+              rec={'arm':arm,'source':'c886d776a18b16aa794ceb61c4a30afd40a0450a','author_artifact':os.environ['AUTHOR_ID'],'author_sha256':os.environ['AUTHOR_DIGEST'],'author_zip_entries':len(names),'fresh_wavs':len(wavs),'fresh_frames':sum(len(b)//4 for b in fresh.values()),'identical_pcm':identical,'other_pcm':sorted(wavs-set(identical)),'pcm_sha256':{n:digest(b) for n,b in fresh.items()}}
+              if arm in ('speech','population'):
+                  instruments=('voxform','glossolalia') if arm=='speech' else ('chimeravox','semantic_herald')
+                  for n in instruments:
+                      receipt=json.loads((root/(n+'-xip.json')).read_bytes())
+                      assert receipt==json.loads(z.read(n+'-xip.json')),n
+                      assert receipt['purpose']=='emulator-only'
+                      for suffix,key in (('-target.elf','elf_sha256'),('-emulator.xip.bin','xip_sha256')):
+                          assert digest((root/(n+suffix)).read_bytes())==receipt[key]==digest(z.read(n+suffix)),n
+                      a,b=n+'.wav',n+'-repeat.wav'
+                      assert fresh[a]==fresh[b]==orig[a]==orig[b] and len(fresh[a])==179456*4
+                      assert not any(fresh[a][-88200:]),n
+                      if arm=='speech':
+                          q=json.loads((root/(n+'-usb/qualification.json')).read_bytes())
+                          old=json.loads(z.read(n+'-usb/qualification.json'))
+                          assert q['status']=='PASS' and q['checks']==old['checks'] and q['instrument']==n
+                  assert fresh[instruments[0]+'.wav']!=fresh[instruments[1]+'.wav']
+                  rec['deterministic_pcm_pairs']=2
+                  rec['target_identities']=2
+              else:
+                  receipt=json.loads((root/'xip.json').read_bytes())
+                  assert receipt==json.loads(z.read('xip.json')) and receipt['purpose']=='emulator-only'
+                  for mode in ('instruction','strict'):
+                      n=mode+'/qualification.json'
+                      q=json.loads((root/n).read_bytes())
+                      old=json.loads(z.read(n))
+                      assert q['status']=='PASS' and q['mode']==mode and q['checks']==old['checks']
+                      assert q['usb_audio_underruns']==0
+                  for source,read in ((root,lambda n:(root/n).read_bytes()),(ref,z.read)):
+                      hashes=json.loads(read('sha256.json'))
+                      assert hashes and all(digest(read(n))==v for n,v in hashes.items())
+                  rec['bridge_silent_witnesses'],rec['bridge_audible_witnesses']=bridge(json.loads((root/'bridge-usb.json').read_bytes()))
+                  bridge(json.loads(z.read('bridge-usb.json')))
+                  rec['target_identities']=1
+              rec['status']='PASS'
+              print(json.dumps(rec,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa029-${{ matrix.arm }}-independent-replay
+          path: |
+            qa029-receipts/
+            ${{ matrix.output }}/**/*.wav
+            ${{ matrix.output }}/**/qualification.json
+            ${{ matrix.output }}/bridge-usb.json
+            ${{ matrix.output }}/**/*xip.json
+            ${{ matrix.output }}/pins.txt
+            ${{ matrix.output }}/**/*.log
+          if-no-files-found: warn
+          retention-days: 14
