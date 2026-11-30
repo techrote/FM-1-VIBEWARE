@@ -39,3 +39,25 @@ jobs:
           path: assessment-evidence/
           if-no-files-found: error
           retention-days: 30
+
+  production-build:
+    needs: source-gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm1-assessment-deps
+          key: fm1-owner-deps-v1-cb896562-92f17b28-8fbece73
+      - name: Build actual AC791N applications and verify M-Flasher packages
+        run: python3 platform/assessment/build.py --deps "${{ runner.temp }}/fm1-assessment-deps" --output assessment-build --candidates grimoire chronomorph ecophon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assessment-build-evidence-${{ github.sha }}
+          path: assessment-build/
+          if-no-files-found: error
+          retention-days: 30

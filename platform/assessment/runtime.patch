@@ -1,0 +1,66 @@
+diff --git a/firmware/src/platform.c b/firmware/src/platform.c
+--- a/firmware/src/platform.c
++++ b/firmware/src/platform.c
+@@ -106,6 +106,14 @@
+ #define HALF_FRAMES 256u                        /* I2S half buffer: 5.8 ms (as sloopDX: the USB audio band is set for it) */
+ #define HALF_WORDS (HALF_FRAMES * 2u)
+ #define FELUCCA_OTA 1
++/* Owner-assessment builds use M-Flasher and retain its bootloader/VM.
++ * The normal Dinghy build remains unchanged unless this is explicitly set. */
++#ifndef VIBEWARE_MFLASHER_ONLY
++#define VIBEWARE_MFLASHER_ONLY 0
++#endif
++#if VIBEWARE_MFLASHER_ONLY != 0 && VIBEWARE_MFLASHER_ONLY != 1
++#error VIBEWARE_MFLASHER_ONLY must be 0 or 1
++#endif
+ #define FELUCCA_CDC 0
+ #ifndef FELUCCA_UAC
+ #define FELUCCA_UAC 1                           /* USB audio to the computer (0: MIDI only, as zp12) */
+@@ -383,7 +391,7 @@
+         for (b = 0; b < HALF_FRAMES; b += 32u)
+             UAC_ONLY(uac_tap(o + 2u * b, 32u));   /* the computer records what the speaker plays */
+         for (i = 0; i < HALF_WORDS; i++)
+-            o[i] <<= 7;
++            o[i] *= 128;                       /* bounded signed Q15; no negative signed shift */
+         fm1_audio_ack_half();
+     }
+     in_audio = 0;
+@@ -400,7 +408,7 @@
+     ota_service();
+     if (usb.ota_req) {
+         usb.ota_req = 0;
+-        if (flash_ok)
++        if (flash_ok && !VIBEWARE_MFLASHER_ONLY)
+             ota_session();                      /* returns only if nothing was committed */
+     }
+     if (usb.uboot_req) {
+@@ -471,7 +479,8 @@
+ #else
+     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
+ #endif
+-    ota_boot_cleanup();
++    if (!VIBEWARE_MFLASHER_ONLY)
++        ota_boot_cleanup();
+     lcd_init();
+     lcd_fill(0, 0, 240, 240, C_BLACK);
+     fm1_input_init();
+diff --git a/firmware/src/recovery.c b/firmware/src/recovery.c
+--- a/firmware/src/recovery.c
++++ b/firmware/src/recovery.c
+@@ -34,7 +34,7 @@
+     ota_service();
+     if (usb.ota_req) {
+         usb.ota_req = 0;
+-        if (flash_ok) ota_session();         /* same validated updater as normal mode */
++        if (flash_ok && !VIBEWARE_MFLASHER_ONLY) ota_session();         /* same validated updater as normal mode */
+     }
+ }
+ 
+@@ -62,6 +62,7 @@
+     draw_text_box(0, 64, 240, &FONT_S, APP_NAME " USB RESCUE", C_WHITE, 1);
+     draw_text_box(0, 96, 240, &FONT_S, "CONNECT USB", C_WHITE, 1);
+     draw_text_box(0, 124, 240, &FONT_S,
++                  VIBEWARE_MFLASHER_ONLY ? "USE M-FLASHER" :
+                   flash_ok ? "OPEN THE INSTALLER" : "UNKNOWN FLASH", C_WHITE, 1);
+     draw_text_box(0, 164, 240, &FONT_S, "AUDIO OFF", C_WHITE, 1);
+     lcd_sync();
