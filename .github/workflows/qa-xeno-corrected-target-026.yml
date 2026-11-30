@@ -1,0 +1,96 @@
+name: QA 026 independent corrected Xenoresonator target
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa-xeno-corrected-target-026.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  independent-windows:
+    runs-on: windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 84a8dca9b910499b57a041ed9be7ec6ee0ffb845
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Authenticate frozen source and author archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '84a8dca9b910499b57a041ed9be7ec6ee0ffb845') { throw 'wrong source' }
+          if ((git rev-parse HEAD:platform/qualification/xeno_alien_target.py) -ne 'a0758651d41a0b59b4c3f2a220175c7a55fc7184') { throw 'wrong runner' }
+          if ((git rev-parse HEAD:platform/qualification/xeno_alien_native_fixture.c) -ne '99e6eef96c024bd84e1b003f5ba6a01eb794b8a3') { throw 'wrong fixture' }
+          $env:QA_ARCHIVE = Join-Path $env:RUNNER_TEMP 'author 026.zip'
+          python -c "import os,subprocess,pathlib; pathlib.Path(os.environ['QA_ARCHIVE']).write_bytes(subprocess.check_output(['gh','api','repos/techrote/FM-1-VIBEWARE/actions/artifacts/15354396110/zip']))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $env:QA_ARCHIVE -Algorithm SHA256).Hash.ToLower() -ne '1578f624d9f4ec8a60778ea2985db46998ab79f5158eca0b3db86dfb2ece8eef') { throw 'author archive digest' }
+          "QA_ARCHIVE=$env:QA_ARCHIVE" >> $env:GITHUB_ENV
+      - name: Independent clean rebuild and actual corrected benchmark
+        run: python platform/qualification/xeno_alien_target.py qa026-results
+      - name: Independent raw output comparison, no alignment or trimming
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, io, json, os, struct, wave, zipfile
+          from pathlib import Path
+          root=Path('qa026-results')
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def pcm(data):
+              with wave.open(io.BytesIO(data)) as w:
+                  assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getnframes())==(2,2,44100,179456)
+                  raw=w.readframes(w.getnframes())
+              assert len(raw)==179456*4 and not any(raw[-22050*4:])
+              assert all(l==r for l,r in struct.iter_unpack('<hh',raw))
+              assert any(raw)
+              return raw
+          rows={}; count=0
+          with zipfile.ZipFile(os.environ['QA_ARCHIVE']) as z:
+              assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))==234
+              for name in ('pins.json','phase-matched-paths.raw','phase-matched-emulator.patch'):
+                  if name=='pins.json':
+                      a=json.loads(z.read(name)); b=json.loads((root/name).read_bytes())
+                      assert a==b and a['numeric_target_readback'].startswith('NOT RUN')
+                  else:
+                      assert z.read(name)==(root/name).read_bytes(), name
+              phase=json.loads((root/'phase-matched-emulator.json').read_bytes())
+              assert phase['bench_skip_idle'] is False and phase['source_blob']=='24f17e8085d178eb1ea57791146f0d60b08ba9a1'
+              assert phase['patch_sha256']==sha((root/'phase-matched-emulator.patch').read_bytes())=='3b0873e9cba7afdb69031f563fa1f44daeaac2d69f613aceb6a6a307ba696867'
+              assert not (root/'phase-matched-paths.stderr.txt').read_bytes()
+              for arm in ('original','div8','div32'):
+                  name=arm+'/xenoresonator-xip.json'
+                  assert json.loads(z.read(name))==json.loads((root/name).read_bytes()),name
+                  for case in ('matched','low','moderate','moderate-high'):
+                      p=arm+'/'+case
+                      expected=None
+                      for suffix in ('-0','-1','-live')+(('-live-repeat',) if p=='original/low' else ()):
+                          name=p+suffix+'.wav'
+                          a=pcm(z.read(name)); b=pcm((root/name).read_bytes())
+                          assert a==b and (expected is None or b==expected),name
+                          expected=b; count+=1
+                      name=p+'-native.raw'
+                      assert z.read(name)==(root/name).read_bytes(),name
+                      for i in range(6):
+                          name=p+'-panel-'+str(i)+'.ppm'
+                          assert z.read(name)==(root/name).read_bytes(),name
+                      receipt=json.loads((root/(p+'-receipt.json')).read_bytes())
+                      assert receipt['metrics']['starvedHalves']==0
+                      assert sha(expected)==receipt['headless']['sha256']==receipt['live']['sha256']
+                      rows[p]={'pcm_sha256':sha(expected),'native_sha256':sha((root/(p+'-native.raw')).read_bytes()),'steady_realtime':receipt['metrics']['steadyRealtime']}
+          assert count==37 and len(rows)==12
+          (root/'qa-comparison.json').write_text(json.dumps({'scope':'corrected benchmark only; exact numeric target readback NOT RUN; no physical or graphical-live qualification','wav_count':count,'frames':count*179456,'rows':rows},indent=2))
+          print('PASS 37 fresh exact PCM captures, 12 native raw files, 72 panels, three ELF/XIP identity receipts')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa026-independent-corrected-target
+          path: qa026-results/
+          if-no-files-found: warn
+          retention-days: 14
