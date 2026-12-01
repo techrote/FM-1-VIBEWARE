@@ -6,7 +6,7 @@ These are first physical-assessment candidates. Software checks are recorded in 
 
 ## Install and switch with M-Flasher
 
-1. Open M-Flasher on your computer and connect the FM-1 with a USB data cable.
+1. Open M-Flasher on your computer and connect the FM-1 with a USB data cable. With the unit running, click **DOWNLOAD MODE** when offered and wait for identification.
 2. Check **Device info** identifies FM-1 and your installed bootloader. M-Flasher is the desktop application; **m-bootloader** is the on-device recovery component.
 3. Before the first candidate, use **Back up the whole flash**. Keep its 1 MiB file and JSON on your computer.
 4. With m-bootloader installed, confirm **hold REC while switching on** brings the unit into download mode and M-Flasher detects it. Complete this recovery check before experimenting.
@@ -15,7 +15,7 @@ These are first physical-assessment candidates. Software checks are recorded in 
 
 Use **Install firmware**, which preserves the installed bootloader. The expected application write range is **0x04000–0x92FFF**. These packages use the standard **0x980F** key; a model, key, integrity or flash-layout refusal is a stop condition, not something to override.
 
-To switch instruments, use M-Flasher's **DOWNLOAD MODE** button while the firmware is running, or hold **REC** during power-on with m-bootloader. The runtime also retains **OCT− + OCT+ for five seconds** to request download mode and **OCT− at power-on** for USB rescue. The latter shows **USE M-FLASHER**. The REC route is the independent recovery path to verify first.
+To switch instruments, use M-Flasher's **DOWNLOAD MODE** button while the firmware is running, or hold **REC** during power-on with m-bootloader. The runtime also retains **OCT− at power-on** for USB rescue. The latter shows **USE M-FLASHER**. The REC route is the independent recovery path to verify first.
 
 To recover the earlier firmware and its data, use **Restore a backup** and retain **Keep this unit's bootloader**. Do not select Flash bootloader for an ordinary instrument change.
 

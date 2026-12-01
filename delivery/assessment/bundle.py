@@ -80,6 +80,8 @@ def assemble(build,virtual,evidence,out):
   shutil.copyfile(virtual/name/"qualification.json",out/"evidence"/(name+"-virtual.json"))
   shutil.copyfile(build/name/"size.txt",out/"evidence"/(name+"-size.txt"))
  shutil.copyfile(build/"reproducibility.json",out/"evidence"/"reproducibility.json")
+ for cc in ("gcc","clang"):
+  shutil.copyfile(build/("hardware-runtime-"+cc+".txt"),out/"evidence"/("hardware-runtime-"+cc+".txt"))
  for p in sorted(evidence.glob("*.json")): shutil.copyfile(p,out/"evidence"/p.name)
  baseline=ROOT/"qualification/owner_assessment_dsp/ecophon_dc_baseline.json"
  if baseline.exists(): shutil.copyfile(baseline,out/"evidence"/baseline.name)
