@@ -4,7 +4,14 @@
 #else
 #define APP_NAME "CHIMERAVOX"
 #endif
+#ifdef POP_TYPED_USB_CANDIDATE
+#define CYD_ENDPOINT_SERVICE 1
+#define POP_TYPED_FRAME_CANDIDATE 1
+#endif
 #include "platform.c"
+#ifdef POP_TYPED_FRAME_CANDIDATE
+#include "cyd_endpoint.h"
+#endif
 #include "population.h"
 #include "../../platform/companion/population_endpoint.h"
 #include "../../platform/companion/population_receipt.h"
@@ -347,15 +354,94 @@ static int population_wire_dispatch(uint32_t token,unsigned op,const uint8_t *p,
     }
     out[0]=(uint8_t)admission;*out_n=1;*reply_op=POP_WIRE_ADMISSION;return 0;
 }
+#ifdef POP_TYPED_FRAME_CANDIDATE
+#ifdef POP_HERALD
+enum { POP_CANDIDATE_PROFILE=7 };
+#else
+enum { POP_CANDIDATE_PROFILE=6 };
+#endif
+typedef struct { uint32_t session, token; } PopFrameLease;
+static int population_frame_open(void *context,uint32_t session){
+    PopFrameLease *lease=context;
+    if(!session||lease->token)return 0;
+    uint32_t token=population_companion_begin();
+    if(!token)return 0;
+    lease->session=session;lease->token=token;return 1;
+}
+static void population_frame_close(void *context,uint32_t session){
+    PopFrameLease *lease=context;
+    if(!lease->token||session!=lease->session)return;
+    (void)population_companion_end(lease->token);
+    lease->token=0;lease->session=0;
+}
+static int population_frame_dispatch(void *context,uint8_t op,const uint8_t *p,size_t n,
+        uint8_t *reply_op,uint8_t *out,size_t *out_n){
+    PopFrameLease *lease=context;
+    return population_wire_dispatch(lease->token,op,p,n,reply_op,out,out_n);
+}
+static int population_frame_init(CydEndpoint *endpoint,PopFrameLease *lease,uint8_t source){
+    return cyd_endpoint_init_typed_candidate(endpoint,POP_CANDIDATE_PROFILE,source,lease,
+        population_frame_open,population_frame_close,population_frame_dispatch);
+}
+#endif
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
 }
+#ifdef POP_TYPED_USB_CANDIDATE
+/* Reuse the reviewed first-pair foreground USB packet route. This opt-in
+ * evaluator has no physical source tag or production registry activation. */
+static CydEndpoint population_usb_endpoint;
+static PopFrameLease population_usb_lease;
+static uint8_t population_usb_reply[CYD_ENDPOINT_MAX_FRAME];
+static size_t population_usb_reply_size;
+static int population_usb_send(const uint8_t *data,size_t length){
+    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
+    if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;
+    sx_busy=1;
+    while(at<length){
+        uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
+        uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
+        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|
+            (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
+        RING_PUBLISH();so_w++;at+=k;
+    }
+    sx_busy=0;return 1;
+}
+static void population_usb_service(void){
+    const uint8_t *body;uint32_t length,session=population_usb_endpoint.session;
+    if(!usb.config){cyd_endpoint_disconnect(&population_usb_endpoint);population_usb_reply_size=0;return;}
+    cyd_endpoint_tick(&population_usb_endpoint,fm1_ms);
+    if(session&&!population_usb_endpoint.session)population_usb_reply_size=0;
+    if(population_usb_reply_size){
+        if(!population_usb_send(population_usb_reply,population_usb_reply_size))return;
+        population_usb_reply_size=0;
+    }
+    if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'){
+        if(length<=CYD_ENDPOINT_MAX_FRAME-2u){
+            uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;
+            for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
+            message[length+1]=0xf7;
+            cyd_endpoint_receive(&population_usb_endpoint,message,length+2u,fm1_ms,
+                population_usb_reply,&population_usb_reply_size);
+        }else population_usb_endpoint.rejected++;
+        ota_frame_done();
+    }
+    if(population_usb_reply_size&&population_usb_send(population_usb_reply,population_usb_reply_size))
+        population_usb_reply_size=0;
+}
+#endif
 static void app_main(void){
     uint32_t prior=0,shown=~0u;slots[0]=wanted;slots[1]=wanted;
 #ifdef POP_HERALD
     sh_init(&context);
 #endif
+#ifdef POP_TYPED_USB_CANDIDATE
+    (void)population_frame_init(&population_usb_endpoint,&population_usb_lease,2);
+#endif
     for(;;){
+#ifdef POP_TYPED_USB_CANDIDATE
+        population_usb_service();
+#endif
         platform_poll();uint32_t released,buttons=fm1_input_edges(&released),keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();prior=keys;
         for(unsigned k=0;k<27;k++)if(down&(1u<<k)){
 #ifdef POP_HERALD

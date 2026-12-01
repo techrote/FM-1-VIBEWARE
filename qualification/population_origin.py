@@ -13,10 +13,25 @@ DRIVER = r'''
 #include "population_receipt.h"
 #include "population_wire.h"
 #include "population_origin.h"
+#include "cyd_endpoint.h"
 #include "rate.h"
 #define RING_PUBLISH() ((void)0)
 static uint32_t fm1_ticks(void){return 0;}
 #include "adapter.inc"
+static size_t frame_request(CydEndpoint *ep,uint32_t session,uint16_t seq,uint8_t op,
+        const uint8_t *payload,size_t n,uint32_t now,uint8_t expected,uint8_t *out){
+    uint8_t msg[CYD_ENDPOINT_MAX_FRAME]={0xf0,0x7d,'C','Y',1,0,op};
+    assert(n<=48);
+    for(unsigned i=0;i<4;i++)msg[7+i]=(uint8_t)((session>>(7u*i))&127u);
+    msg[11]=(uint8_t)(seq&127u);msg[12]=(uint8_t)(seq>>7);msg[13]=(uint8_t)n;
+    for(size_t i=0;i<n;i++)msg[14+i]=payload[i];
+    msg[14+n]=0xf7;size_t got=0;
+    assert(cyd_endpoint_receive(ep,msg,15+n,now,out,&got));
+    assert(got>=15&&got==15u+out[13]&&out[6]==expected&&out[got-1]==0xf7);
+    for(unsigned i=7;i<13;i++)assert(out[i]==msg[i]);
+    assert(!ep->reply_pending&&cyd_endpoint_reply(ep,msg)==0);
+    return out[13];
+}
 static unsigned pcm(void){
     unsigned nonzero=0;
     for(unsigned b=0;b<8;b++){
@@ -526,6 +541,44 @@ int main(void){
     assert(response[17]==15&&response[22]==8);
     assert(population_companion_end(fresh_wire)&&pcm()==0);
     puts("POPULATION_TYPED_DISPATCH_PASS");
+    CydEndpoint ep;
+    PopFrameLease lease={0};
+    uint8_t framed[CYD_ENDPOINT_MAX_FRAME],profile_id=POP_CANDIDATE_PROFILE;
+    assert(!cyd_endpoint_init_profile(&ep,profile_id,1,0,0,0));
+    assert(population_frame_init(&ep,&lease,1));
+    assert(frame_request(&ep,42,16382,CYD_DISCOVER,&profile_id,1,10,CYD_IDENTITY,framed)==6);
+    uint32_t framed_token=lease.token;assert(framed_token&&lease.session==42);
+    assert(framed[14]==profile_id&&framed[15]==1&&framed[16]==0&&framed[19]==1);
+    assert((framed[17]+128u*framed[18])==(profile_id==6?386u:768u));
+    query=0;
+    assert(frame_request(&ep,42,16383,POP_WIRE_APPLIED_QUERY,&query,1,11,POP_WIRE_APPLIED_REPLY,framed)==1);
+    assert(frame_request(&ep,43,0,POP_WIRE_PANIC,0,0,12,CYD_ERROR,framed)==1&&framed[14]==3);
+#ifdef POP_HERALD
+    ShEvent framed_event={SH_VERSION,1,SH_CONFLICT,3,3,65535,0};
+    assert(pop_wire_event_encode(payload,POP_EVENT_BYTES,&framed_event));
+    assert(frame_request(&ep,42,0,POP_WIRE_HERALD,payload,sizeof payload,13,POP_WIRE_ADMISSION,framed)==1&&framed[14]==1);
+#else
+    assert(frame_request(&ep,42,0,POP_WIRE_CHUNK,chunk,sizeof chunk,13,POP_WIRE_ADMISSION,framed)==1&&framed[14]==3);
+    assert(frame_request(&ep,42,1,POP_WIRE_COMMIT,commit,sizeof commit,14,POP_WIRE_ADMISSION,framed)==1&&framed[14]==1);
+#endif
+    assert(pcm()>0);
+    assert(frame_request(&ep,42,2,POP_WIRE_APPLIED_QUERY,&query,1,16,POP_WIRE_APPLIED_REPLY,framed)==POP_WIRE_CURRENT_BYTES);
+    assert(framed[14+28]==2);
+    assert(frame_request(&ep,42,2,POP_WIRE_PANIC,0,0,17,CYD_ERROR,framed)==1&&framed[14]==6);
+    assert(frame_request(&ep,42,3,CYD_DISCOVER,&profile_id,1,100,CYD_IDENTITY,framed)==6);
+    assert(lease.token==framed_token&&ep.last_ms==16&&ep.sequence==2);
+    assert(frame_request(&ep,42,3,POP_WIRE_PANIC,0,0,1516,CYD_ERROR,framed)==1&&framed[14]==3);
+    assert(!lease.token&&!ep.session&&ep.expired==1&&pcm()==0);
+    assert(frame_request(&ep,44,0,CYD_DISCOVER,&profile_id,1,1517,CYD_IDENTITY,framed)==6);
+    assert(lease.token!=framed_token&&lease.token);
+    query=1;
+    assert(frame_request(&ep,44,1,POP_WIRE_APPLIED_QUERY,&query,1,1518,POP_WIRE_APPLIED_REPLY,framed)==1);
+    assert(pcm()==0);
+    assert(frame_request(&ep,44,2,POP_WIRE_APPLIED_QUERY,&query,1,1519,POP_WIRE_APPLIED_REPLY,framed)==POP_WIRE_HISTORY_BYTES);
+    assert(framed[14+23]==3);
+    cyd_endpoint_disconnect(&ep);
+    assert(!lease.token&&!companion_origin.live&&pcm()==0);
+    puts("POPULATION_FRAMED_CANDIDATE_PASS");
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");
@@ -550,11 +603,12 @@ def main():
             subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                             "-Wno-unused-function", "-Wno-unused-variable",
                             "-fsanitize=undefined", "-fno-sanitize-recover=all",
-                            *(["-DPOP_HERALD"] if herald else []),
+                            "-DPOP_TYPED_FRAME_CANDIDATE", *(["-DPOP_HERALD"] if herald else []),
                             "-I"+str(ROOT/"platform/companion"),
                             "-I"+str(ROOT/"platform/emulator"),
                             str(d/"driver.c"), str(ROOT/"instruments/voxform/voxform.c"),
-                            str(ROOT/"instruments/tts_population/population.c"), "-o", str(exe)],check=True)
+                            str(ROOT/"instruments/tts_population/population.c"),
+                            str(ROOT/"platform/companion/cyd_endpoint.c"), "-o", str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
 if __name__ == "__main__":
     main()
