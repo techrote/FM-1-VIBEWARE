@@ -114,6 +114,11 @@ static PopAdmission population_submit_chimera(uint32_t origin,const vf_plan *p,C
 #ifdef POP_HERALD
 static PopAdmission population_companion_submit_herald(uint32_t token,const ShEvent *e,const ShPolicy *p,unsigned note){
     if(!token||token!=companion_origin.live||note<36u||note>84u||!e||!p)return POP_REFUSED;
+    if(e->version!=SH_VERSION||e->source>=SH_SOURCES||e->kind>=SH_KIND_COUNT||
+       e->urgency>3u||e->certainty>3u||!e->revision||
+       p->style>=SH_STYLE_COUNT||p->pitch<36u||p->pitch>84u||p->rate<50u||p->rate>200u)return POP_REFUSED;
+    int needs_reference=e->kind==SH_ACK||e->kind==SH_CANCEL||e->kind==SH_CHANGE;
+    if(needs_reference?(!e->reference||e->reference>=e->revision):e->reference!=0)return POP_REFUSED;
     return population_submit_herald(token,e,p,(uint8_t)note);
 }
 /* Length-delimited policy ingress for a future registered transport. The
@@ -130,6 +135,10 @@ static PopAdmission population_companion_submit_policy(uint32_t token,const ShEv
 #else
 static PopAdmission population_companion_submit_chimera(uint32_t token,const vf_plan *p,CvControls c,unsigned note){
     if(!token||token!=companion_origin.live||note<36u||note>84u||!p)return POP_REFUSED;
+    if(c.pitch<36u||c.pitch>84u||c.rate<50u||c.rate>200u||p->truncated)return POP_REFUSED;
+    /* The normal queue path validates the plan when there is space. If full,
+     * validate here before reporting BUSY/overflow; audio can only free space. */
+    if(!space()&&!vf_plan_valid(p))return POP_REFUSED;
     return population_submit_chimera(token,p,c,(uint8_t)note);
 }
 /* Foreground text-commit seam: explicit byte count, current native controls,
