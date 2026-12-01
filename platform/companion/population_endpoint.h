@@ -45,6 +45,44 @@ static inline int pop_chimera_plan_bytes(vf_plan *out,unsigned mode,
     return result==0&&!out->truncated&&vf_plan_valid(out);
 }
 
+/* Explicit-length foreground policy construction. Local selectors, not wire
+ * IDs. The caller owns scratch until synchronous admission returns. */
+enum { POP_HERALD_DEFAULT, POP_HERALD_RULE, POP_HERALD_PHONEMES };
+static inline int pop_herald_policy_bytes(ShPolicy *out,char scratch[VF_TEXT_MAX+1u],
+        unsigned style,unsigned pitch,unsigned rate,unsigned mode,
+        const char *bytes,size_t length){
+    if(!out||!scratch||style>=SH_STYLE_COUNT||pitch<36u||pitch>84u||
+       rate<50u||rate>200u||mode>POP_HERALD_PHONEMES)return 0;
+    ShPolicy trial={(uint8_t)style,(uint8_t)pitch,(uint8_t)rate,0,0};
+    if(mode==POP_HERALD_DEFAULT){
+        if(length)return 0;
+    }else{
+        if(!bytes||!length||length>VF_TEXT_MAX)return 0;
+        /* The core's rule scan includes its terminating NUL. Abstract style
+         * does not consume rules; reject that unused input explicitly. */
+        if(mode==POP_HERALD_RULE&&(length>=SH_RULE_MAX||style==SH_ABSTRACT))return 0;
+        for(size_t i=0;i<length;i++){
+            unsigned char b=(unsigned char)bytes[i];
+            if(b<32u||b>126u)return 0;
+            scratch[i]=(char)b;
+        }
+        scratch[length]=0;
+        if(mode==POP_HERALD_RULE){
+            for(size_t i=0;i<length;i++)if(scratch[i]=='$'){
+                if(++i==length)return 0;
+                char c=scratch[i];
+                if(c!='s'&&c!='e'&&c!='u'&&c!='c')return 0;
+            }
+            trial.rule=scratch;
+        }else{
+            vf_plan plan;
+            if(vf_plan_phonemes(&plan,scratch)!=0||plan.truncated||!vf_plan_valid(&plan))return 0;
+            trial.phonemes=scratch;
+        }
+    }
+    *out=trial;return 1;
+}
+
 /* A successful callback has copied the complete event before returning.
  * Caller must not invoke from audio/ISR. One-shot release remains a no-op;
  * panic/cutoff belongs to the existing target queue owner. */

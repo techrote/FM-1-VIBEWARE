@@ -270,6 +270,82 @@ int main(void){
     assert(!r.pending&&r.owner==68&&r.active_origin==text_token);
     assert(population_companion_end(text_token));assert(pcm()==0);
     puts("CHIMERA_LENGTH_TEXT_PASS");
+#else
+    /* Real bounded policy ingress, including the parser and actual target
+     * adapter. Source 1 has prior canonical state from the origin witness. */
+    uint32_t policy_token=population_companion_begin();assert(policy_token);
+    ShEvent pe={SH_VERSION,1,SH_CONFLICT,2,1,16700,0};
+    const char rule[]={'$','s',' ','$','e'};
+    const char badrule[]={'$','q'};
+    const char dollar[]={'$'};
+    const char embedded_policy[]={'A',0,'A'};
+    const char badphone[]={'Z','Z','Z'};
+    char maxrule[SH_RULE_MAX-1u],maxphone[VF_TEXT_MAX];
+    for(unsigned i=0;i<sizeof maxrule;i++)maxrule[i]=i<sizeof rule?rule[i]:' ';
+    for(unsigned i=0;i<sizeof maxphone;i++)maxphone[i]=i==0?'A':i==1?'A':i==2?'1':' ';
+    saved_wr=wr;saved_version=wanted.version;saved_slot=slot;
+    unsigned saved_overflow=overflow;
+    uint16_t prior_revision=context.last[1].revision;
+    assert(population_companion_submit_policy(0,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,rule,sizeof rule)==POP_REFUSED);
+    assert(population_companion_submit_policy(h,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,rule,sizeof rule)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,0,SH_SPOKEN,62,125,64,POP_HERALD_RULE,rule,sizeof rule)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,256,62,125,64,POP_HERALD_DEFAULT,0,0)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,318,125,64,POP_HERALD_DEFAULT,0,0)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,381,64,POP_HERALD_DEFAULT,0,0)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,320,POP_HERALD_DEFAULT,0,0)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,99,0,0)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_DEFAULT,rule,sizeof rule)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_ABSTRACT,62,125,64,POP_HERALD_RULE,rule,sizeof rule)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,maxrule,SH_RULE_MAX)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,0,1)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,badrule,sizeof badrule)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,dollar,sizeof dollar)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,embedded_policy,sizeof embedded_policy)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_PHONEMES,badphone,sizeof badphone)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_PHONEMES,maxphone,VF_TEXT_MAX+1u)==POP_REFUSED);
+    assert(wr==saved_wr&&wanted.version==saved_version&&slot==saved_slot&&overflow==saved_overflow&&context.last[1].revision==prior_revision);
+    ShContext expected_context=context;
+    ShPolicy expected_policy={SH_SPOKEN,62,125,"$s $e",0};
+    CvControls expected_controls;vf_plan expected_plan;
+    assert(sh_plan(&expected_context,&pe,&expected_policy,&expected_plan,&expected_controls)==SH_PLANNED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,62,125,64,POP_HERALD_RULE,maxrule,sizeof maxrule)==POP_QUEUED);
+    Event *pq=&fifo[rd%CAP];
+    assert(pq->plan.count==expected_plan.count&&pq->controls.pitch==62&&pq->controls.rate==125&&pq->note==64&&pq->origin==policy_token);
+    for(unsigned i=0;i<expected_plan.count;i++){
+        const vf_segment *a=&pq->plan.segments[i],*b=&expected_plan.segments[i];
+        assert(a->phoneme==b->phoneme&&a->stress==b->stress&&a->pitch_semitones==b->pitch_semitones&&a->duration_ms==b->duration_ms);
+    }
+    for(unsigned i=0;i<sizeof maxrule;i++)maxrule[i]='?';
+    assert(pcm()>0);r=readback();
+    assert(r.active_origin==policy_token&&r.owner==64&&r.controls.pitch==62&&r.controls.rate==125&&r.event.revision==16700);
+    pe.revision=16701;
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SUNG,65,150,65,POP_HERALD_PHONEMES,maxphone,sizeof maxphone)==POP_QUEUED);
+    for(unsigned i=0;i<sizeof maxphone;i++)maxphone[i]='?';
+    assert(pcm()>0);r=readback();
+    assert(r.event.revision==16701&&r.controls.identity==255&&r.controls.pitch==65&&r.owner==65);
+    for(unsigned i=0;i<CAP;i++){
+        pe.revision=(uint16_t)(16702+i);
+        assert(population_companion_submit_policy(policy_token,&pe,SH_ABSTRACT,60,100,60,POP_HERALD_DEFAULT,0,0)==POP_QUEUED);
+    }
+    saved_wr=wr;saved_version=wanted.version;saved_slot=slot;saved_overflow=overflow;
+    prior_revision=context.last[1].revision;pe.revision=16710;
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,60,100,60,POP_HERALD_RULE,badrule,sizeof badrule)==POP_REFUSED);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,60,100,60,POP_HERALD_PHONEMES,badphone,sizeof badphone)==POP_REFUSED);
+    assert(wr==saved_wr&&wanted.version==saved_version&&slot==saved_slot&&overflow==saved_overflow&&context.last[1].revision==prior_revision);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_ABSTRACT,60,100,60,POP_HERALD_DEFAULT,0,0)==POP_BUSY);
+    assert(overflow==saved_overflow+1u&&wr==saved_wr&&wanted.version==saved_version&&context.last[1].revision==prior_revision);
+    assert(pcm()>0);r=readback();assert(!r.pending&&r.event.revision==16705&&r.active_origin==policy_token);
+    /* Suppression must not publish a command, and malformed lexical input
+     * must not advance canonical context even on a suppressible SIGNAL. */
+    pe.kind=SH_SIGNAL;pe.revision=16711;
+    assert(population_companion_submit_policy(policy_token,&pe,SH_ABSTRACT,60,100,60,POP_HERALD_DEFAULT,0,0)==POP_QUEUED);
+    assert(pcm()>0);saved_wr=wr;saved_version=wanted.version;pe.revision++;
+    assert(population_companion_submit_policy(policy_token,&pe,SH_SPOKEN,60,100,60,POP_HERALD_RULE,badrule,sizeof badrule)==POP_REFUSED);
+    assert(context.last[1].revision==16711&&wr==saved_wr&&wanted.version==saved_version);
+    assert(population_companion_submit_policy(policy_token,&pe,SH_ABSTRACT,60,100,60,POP_HERALD_DEFAULT,0,0)==POP_SUPPRESSED);
+    assert(context.last[1].revision==16712&&wr==saved_wr&&wanted.version==saved_version);
+    assert(population_companion_end(policy_token));assert(pcm()==0);
+    puts("HERALD_LENGTH_POLICY_PASS");
 #endif
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD

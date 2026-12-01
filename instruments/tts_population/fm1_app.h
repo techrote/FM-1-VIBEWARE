@@ -104,6 +104,17 @@ static PopAdmission population_companion_submit_herald(uint32_t token,const ShEv
     if(!token||token!=companion_origin.live||note<36u||note>84u||!e||!p)return POP_REFUSED;
     return population_submit_herald(token,e,p,(uint8_t)note);
 }
+/* Length-delimited policy ingress for a future registered transport. The
+ * typed event is copied by the existing queue; no policy pointer is retained. */
+static PopAdmission population_companion_submit_policy(uint32_t token,const ShEvent *e,
+        unsigned style,unsigned pitch,unsigned rate,unsigned note,unsigned mode,
+        const char *bytes,size_t length){
+    if(!token||token!=companion_origin.live||!e||note<36u||note>84u)return POP_REFUSED;
+    char scratch[VF_TEXT_MAX+1u];
+    ShPolicy policy;
+    if(!pop_herald_policy_bytes(&policy,scratch,style,pitch,rate,mode,bytes,length))return POP_REFUSED;
+    return population_companion_submit_herald(token,e,&policy,note);
+}
 #else
 static PopAdmission population_companion_submit_chimera(uint32_t token,const vf_plan *p,CvControls c,unsigned note){
     if(!token||token!=companion_origin.live||note<36u||note>84u||!p)return POP_REFUSED;
