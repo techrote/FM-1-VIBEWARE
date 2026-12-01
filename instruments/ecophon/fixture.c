@@ -6,7 +6,7 @@
 static Eco model;
 static EcoMemory memory;
 /* Next committed block, 0 when no score is armed. Local fixture only. */
-static unsigned arc_next;
+static unsigned arc_next, arc_score;
 static EcoEnvironment arc_origin;
 void ecof_reset(uint32_t seed, unsigned preset) {
     arc_next=0;
@@ -68,16 +68,20 @@ static EcoEnvironment arc_mix(EcoEnvironment a,EcoEnvironment b,unsigned n) {
     return (EcoEnvironment){eco_memory_mix(a.f,b.f,n),
         eco_memory_mix(a.s,b.s,n),eco_memory_mix(a.p,b.p,n)};
 }
-int ecof_arc_start(void) {
-    if(!memory.running || memory.frozen) return 0;
+/* Score 0 preserves the original ABI and trajectory; 1 selects Shelter. */
+int ecof_arc_start_score(unsigned score) {
+    if(score>1 || !memory.running || memory.frozen) return 0;
+    arc_score=score;
     eco_memory_cancel(&memory);
     arc_origin=memory.current;
     arc_next=1;
     return 1;
 }
+int ecof_arc_start(void) { return ecof_arc_start_score(0); }
 /* Returns the actual rendered block (1..240), or 0 without advancing. */
 int ecof_arc_step(int16_t *pcm,uint32_t *snap) {
-    const EcoEnvironment base={180,200,40}, drought={0,0,255}, recovery={255,220,0};
+    const EcoEnvironment base={180,200,40}, recovery={255,220,0};
+    const EcoEnvironment drought=arc_score?(EcoEnvironment){48,32,195}:(EcoEnvironment){0,0,255};
     if(!memory.running || memory.frozen || !arc_next || !pcm || !snap) return 0;
     const unsigned n=arc_next;
     EcoEnvironment env;
