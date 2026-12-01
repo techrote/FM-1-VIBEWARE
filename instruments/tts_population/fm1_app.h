@@ -41,6 +41,10 @@ static volatile PopCanonicalReceipt canonical_receipts[SH_SOURCES];
 static unsigned source,kind,urgency,certainty;
 #else
 static unsigned bank;
+static char staged_text[VF_TEXT_MAX];
+static size_t staged_length;
+static unsigned staged_mode;
+static void clear_staged_text(void){staged_length=0;}
 static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL V OW1 K AH L","a breath becomes a tone","AA1 IY2 UW1 OW2 SH HH"};
 #endif
 static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
@@ -53,6 +57,9 @@ static uint32_t population_companion_begin(void){
 }
 static int population_companion_end(uint32_t token){
     if(!pop_origin_end(&companion_origin,token))return 0;
+#ifndef POP_HERALD
+    clear_staged_text();
+#endif
     wanted.companion_epoch=0;wanted.version++;publish();return 1;
 }
 /* Native companion parameter ingress: unlike standalone origin zero, a
@@ -64,7 +71,12 @@ static int population_companion_parameter(uint32_t token,unsigned id,unsigned va
     if(!pop_chimera_parameter(&trial,id,value))return 0;
     wanted.controls=trial;wanted.version++;publish();return 1;
 }
-static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
+static void panic_now(void){
+#ifndef POP_HERALD
+    clear_staged_text();
+#endif
+    wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();
+}
 /* Companion panic is the existing global safety action, not lease retirement.
  * A delayed request from a retired lease must not cut newer local audio. */
 static int population_companion_panic(uint32_t token){
@@ -129,6 +141,26 @@ static PopAdmission population_companion_submit_text(uint32_t token,unsigned mod
     if(!pop_chimera_plan_bytes(&plan,mode,bytes,length))return POP_REFUSED;
     CvControls c=wanted.controls;c.pitch=(uint8_t)note;
     return population_companion_submit_chimera(token,&plan,c,note);
+}
+/* Local staging for existing text chunk/commit semantics. Not a wire codec.
+ * No audio command or FIFO debt is created until successful admission. */
+static int population_companion_text_chunk(uint32_t token,unsigned mode,size_t offset,
+        const char *bytes,size_t length){
+    if(!token||token!=companion_origin.live||mode>POP_TEXT_PHONEMES||!bytes||
+       !length||length>43u||offset>VF_TEXT_MAX||length>VF_TEXT_MAX-offset)return 0;
+    if(offset&&(mode!=staged_mode||offset!=staged_length))return 0;
+    for(size_t i=0;i<length;i++){
+        unsigned char b=(unsigned char)bytes[i];if(b<32u||b>126u)return 0;
+    }
+    if(!offset){staged_mode=mode;staged_length=0;}
+    for(size_t i=0;i<length;i++)staged_text[offset+i]=bytes[i];
+    staged_length=offset+length;return 1;
+}
+static PopAdmission population_companion_text_commit(uint32_t token,unsigned mode,size_t total,unsigned note){
+    if(!token||token!=companion_origin.live||!total||total!=staged_length||mode!=staged_mode)return POP_REFUSED;
+    PopAdmission result=population_companion_submit_text(token,mode,staged_text,total,note);
+    if(result==POP_QUEUED)clear_staged_text();
+    return result;
 }
 #endif
 static void trigger(unsigned note){

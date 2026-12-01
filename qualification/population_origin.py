@@ -270,6 +270,54 @@ int main(void){
     assert(!r.pending&&r.owner==68&&r.active_origin==text_token);
     assert(population_companion_end(text_token));assert(pcm()==0);
     puts("CHIMERA_LENGTH_TEXT_PASS");
+    /* Stage the existing speech chunk semantics without allocating wire IDs. */
+    uint32_t staged_token=population_companion_begin();assert(staged_token);
+    saved_wr=wr;saved_version=wanted.version;saved_slot=slot;saved_overflow=overflow;
+    for(size_t at=0;at<sizeof maximum;){
+        size_t count=sizeof maximum-at>43u?43u:sizeof maximum-at;
+        assert(population_companion_text_chunk(staged_token,POP_TEXT_ASCII,at,maximum+at,count));
+        at+=count;
+    }
+    assert(staged_length==sizeof maximum);
+    assert(!population_companion_text_chunk(staged_token,POP_TEXT_ASCII,SIZE_MAX,word,1));
+    assert(!population_companion_text_chunk(staged_token,POP_TEXT_ASCII,0,maximum,44));
+    assert(!population_companion_text_chunk(staged_token,POP_TEXT_ASCII,0,embedded,sizeof embedded));
+    assert(staged_length==sizeof maximum&&staged_mode==POP_TEXT_ASCII);
+    assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,sizeof maximum,60)==POP_REFUSED);
+    assert(population_companion_text_commit(staged_token,POP_TEXT_ASCII,sizeof maximum-1u,60)==POP_REFUSED);
+    assert(wr==saved_wr&&wanted.version==saved_version&&slot==saved_slot&&overflow==saved_overflow);
+    assert(population_companion_text_commit(staged_token,POP_TEXT_ASCII,sizeof maximum,66)==POP_QUEUED);
+    assert(!staged_length&&population_companion_text_commit(staged_token,POP_TEXT_ASCII,sizeof maximum,66)==POP_REFUSED);
+    assert(pcm()>0);r=readback();assert(r.owner==66&&r.active_origin==staged_token);
+    char partial[]={'A','A'};
+    assert(population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,partial,sizeof partial));
+    partial[0]='Z';
+    assert(!population_companion_text_chunk(staged_token,POP_TEXT_ASCII,2,"1",1));
+    assert(!population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,3,"1",1));
+    assert(!population_companion_text_chunk(text_token,POP_TEXT_PHONEMES,2,"1",1));
+    assert(population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,2,"1",1));
+    for(unsigned i=0;i<CAP;i++)assert(population_companion_submit_text(staged_token,POP_TEXT_PHONEMES,phones,sizeof phones,60+i)==POP_QUEUED);
+    saved_wr=wr;saved_version=wanted.version;saved_overflow=overflow;
+    assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,3,316)==POP_REFUSED);
+    assert(overflow==saved_overflow&&staged_length==3&&wr==saved_wr&&wanted.version==saved_version);
+    assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,3,67)==POP_BUSY);
+    assert(overflow==saved_overflow+1u&&staged_length==3&&wr==saved_wr&&wanted.version==saved_version);
+    assert(pcm()>0);
+    assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,3,67)==POP_QUEUED);
+    assert(!staged_length&&pcm()>0);r=readback();assert(r.owner==67&&r.active_origin==staged_token);
+    assert(population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,phones,sizeof phones));
+    assert(!population_companion_panic(text_token)&&staged_length==sizeof phones);
+    assert(population_companion_panic(staged_token)&&!staged_length&&pcm()==0);
+    assert(population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,phones,sizeof phones));
+    panic_now();assert(!staged_length&&pcm()==0);
+    assert(population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,phones,sizeof phones));
+    assert(population_companion_end(staged_token)&&!staged_length);
+    uint32_t next_token=population_companion_begin();assert(next_token);
+    assert(population_companion_text_commit(next_token,POP_TEXT_PHONEMES,3,60)==POP_REFUSED);
+    assert(!population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,phones,sizeof phones));
+    assert(!population_companion_text_chunk(next_token,POP_TEXT_PHONEMES,2,"1",1));
+    assert(population_companion_end(next_token)&&pcm()==0);
+    puts("CHIMERA_STAGED_TEXT_PASS");
 #else
     /* Real bounded policy ingress, including the parser and actual target
      * adapter. Source 1 has prior canonical state from the origin witness. */
