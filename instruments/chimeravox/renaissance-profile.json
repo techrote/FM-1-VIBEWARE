@@ -1,0 +1,133 @@
+{
+  "schema": "vibeware.instrument-side-proposal",
+  "version": 1,
+  "wire_ids_assigned": false,
+  "physical_evidence": false,
+  "companion_required": false,
+  "variants": [
+    {
+      "instrument": "voxform",
+      "variant": "mouth-renaissance-001",
+      "portable_rate": 24000,
+      "controls": {
+        "pitch": {
+          "min": 36,
+          "max": 84,
+          "default": 57,
+          "unit": "MIDI note"
+        },
+        "rate": {
+          "min": 50,
+          "max": 200,
+          "default": 100,
+          "unit": "percent"
+        },
+        "mouth": {
+          "min": 0,
+          "max": 255,
+          "default": 128
+        },
+        "breath": {
+          "min": 0,
+          "max": 255,
+          "default": 12
+        },
+        "brightness": {
+          "min": 0,
+          "max": 255,
+          "default": 170
+        },
+        "legato": {
+          "min": 0,
+          "max": 255,
+          "default": 160
+        }
+      },
+      "events": [
+        "start validated phrase",
+        "repeat",
+        "panic",
+        "factory reset"
+      ],
+      "local_state": [
+        "playing",
+        "segment_index",
+        "formant increments",
+        "pitch increment"
+      ]
+    },
+    {
+      "instrument": "chimeravox",
+      "variant": "renaissance-001",
+      "portable_rate": 24000,
+      "controls": {
+        "pitch": {
+          "min": 36,
+          "max": 84,
+          "default": 57,
+          "unit": "MIDI note"
+        },
+        "rate": {
+          "min": 50,
+          "max": 200,
+          "default": 100,
+          "unit": "percent"
+        },
+        "identity": {
+          "min": 0,
+          "max": 255,
+          "default": 128
+        },
+        "mouth": {
+          "min": 0,
+          "max": 255,
+          "default": 128
+        },
+        "coupling": {
+          "min": 0,
+          "max": 255,
+          "default": 128
+        },
+        "breath": {
+          "min": 0,
+          "max": 255,
+          "default": 12
+        },
+        "effort": {
+          "min": 0,
+          "max": 255,
+          "default": 190
+        }
+      },
+      "scenes": [
+        "DUET",
+        "ANTIPHON",
+        "MOLT",
+        "CHOIR"
+      ],
+      "events": [
+        "start validated phrase",
+        "repeat",
+        "freeze",
+        "perturb",
+        "panic",
+        "factory reset"
+      ],
+      "local_state": [
+        "playing",
+        "role",
+        "remembered_vowel",
+        "posture",
+        "syllable",
+        "exchange_count",
+        "frozen"
+      ]
+    }
+  ],
+  "capability_status": {
+    "portable_semantics": "implemented",
+    "panel_and_basic_midi": "separate target adapter qualification",
+    "enhanced_cydaux": "not qualified",
+    "numeric_profile_ids": "unassigned"
+  }
+}

@@ -20,11 +20,11 @@ static const uint8_t notes[RESERVOIR_SCENES][4]={
     {0,7,12,19},{0,5,9,14},{0,12,19,28},{0,2,13,19},{0,7,10,17},{0,4,7,11}
 };
 static const uint32_t base[12]={
-    11704966u,12400966u,13138336u,13919550u,14747674u,15625066u,
-    16554634u,17539066u,18582015u,19685267u,20855893u,22096055u
+    11704930u,12400941u,13138339u,13919586u,14747287u,15624207u,
+    16553270u,17537579u,18580418u,19685267u,20855814u,22095965u
 };
 static const int16_t quarter[65]={
-    0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8740,9512,10278,11039,11793,
+    0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,10278,11039,11793,
     12539,13279,14010,14732,15446,16151,16846,17530,18204,18868,19519,20159,20787,
     21403,22005,22594,23170,23731,24279,24811,25329,25832,26319,26790,27245,
     27683,28105,28510,28898,29268,29621,29956,30273,30571,30852,31113,31356,
@@ -88,6 +88,7 @@ void reservoir_panic(Reservoir *s){
     memset(s->energy,0,sizeof s->energy);memset(s->flow,0,sizeof s->flow);
     memset(s->voice,0,sizeof s->voice);memset(s->amplitude,0,sizeof s->amplitude);
     memset(s->siphon,0,sizeof s->siphon);
+    memset(s->colour_q8,0,sizeof s->colour_q8);
     s->held=0;s->frozen=0;s->muted=1;s->dc_in=0;s->dc_out=0;s->countdown=0;
 }
 static void transfer(Reservoir *s,unsigned a,unsigned b,uint32_t amount){
@@ -113,7 +114,7 @@ static void tick(Reservoir *s){
         Edge edge=graphs[s->scene][k];if(!edge.mode)continue;
         unsigned a=edge.a,b=edge.b;
         if(edge.mode==3u){
-            if(s->siphon[a])transfer(s,a,b,s->energy[a]*(4u+valves)/4096u);
+            if(s->siphon[a])transfer(s,a,b,s->energy[a]*(4u+valves)/2048u);
         }else{
             int32_t d=(int32_t)(s->energy[a]/volumes[s->scene][a])-(int32_t)(s->energy[b]/volumes[s->scene][b]);
             if(d<0){if(edge.mode!=1u)continue;unsigned swap=a;a=b;b=swap;d=-d;}
@@ -122,6 +123,8 @@ static void tick(Reservoir *s){
     }
     for(unsigned i=0;i<RESERVOIR_CELLS;++i){
         uint32_t leak=s->energy[i]?(1u+s->energy[i]/(512u+memory*64u)):0u;
+        /* Outlet prevents a pumped closed network simply filling to capacity. */
+        if(i==3u)leak+=s->energy[i]/(64u+memory*4u);
         leak=minimum(leak,s->energy[i]);s->energy[i]-=leak;s->leaked+=leak;
         uint32_t target=minimum(32767u,s->flow[i]*16u+leak*24u);
         if(target>s->voice[i])s->voice[i]=target;
@@ -136,7 +139,9 @@ void reservoir_render(Reservoir *s,int16_t *out,size_t frames){
             uint32_t e=s->voice[i],loss=e?1u+e/8192u:0u;s->voice[i]=e>loss?e-loss:0u;
             s->amplitude[i]=(uint32_t)approach((int32_t)s->amplitude[i],(int32_t)e,64);
             s->phase[i]+=s->increment[i];
-            int32_t colour=(int32_t)minimum(192u,s->flow[i]/8u+(s->siphon[i]?64u:0u));
+            int32_t colour_target=(int32_t)minimum(192u,s->flow[i]/8u+(s->siphon[i]?64u:0u));
+            s->colour_q8[i]=approach(s->colour_q8[i],colour_target*256,128);
+            int32_t colour=s->colour_q8[i]/256;
             int32_t wave=(sinq(s->phase[i])*(256-colour)+sinq(s->phase[i]*2u)*colour)/256;
             mix+=wave*(int32_t)(s->amplitude[i]/4u)/32768;
         }

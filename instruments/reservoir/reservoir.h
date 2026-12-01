@@ -12,6 +12,7 @@ typedef struct {
     uint32_t energy[RESERVOIR_CELLS], flow[RESERVOIR_CELLS];
     uint32_t phase[RESERVOIR_CELLS], increment[RESERVOIR_CELLS];
     uint32_t voice[RESERVOIR_CELLS], amplitude[RESERVOIR_CELLS];
+    int32_t colour_q8[RESERVOIR_CELLS];
     uint64_t injected, leaked, drained, rejected;
     int32_t macro[3], dc_in, dc_out;
     uint32_t seed, ticks, siphon_events, transfers, clipped;
