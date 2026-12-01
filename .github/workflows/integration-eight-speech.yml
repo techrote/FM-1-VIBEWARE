@@ -1,0 +1,63 @@
+name: Integration private speech audition add-on
+on:
+  pull_request:
+    paths:
+      - 'integration/eight-speech/**'
+      - '.github/workflows/integration-eight-speech.yml'
+permissions:
+  contents: read
+jobs:
+  windows-speech-addon:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+      BASE: aecf208e64e03a0a5be4406495e2b2ae149a81c4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard exact baseline and isolated changed paths
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$BASE" HEAD
+          test "$(git diff --name-only "$BASE" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c integration/eight-speech/speech_audition_gallery.py "
+          mkdir receipts
+          git rev-parse HEAD > receipts/tooling-revision.txt
+          git rev-parse HEAD^{tree} > receipts/tree.txt
+          gcc --version > receipts/compiler.txt
+      - name: Build native actual-core speech add-on
+        run: |
+          set -euo pipefail
+          python integration/eight-speech/package.py build . 'fresh add-on' 2>&1 | tee receipts/build.txt
+      - name: Execute extracted add-on from unrelated cwd
+        run: |
+          set -euo pipefail
+          python -c "import shutil; shutil.make_archive('VIBEWARE-private-speech-addon-Windows','zip','fresh add-on'); shutil.unpack_archive('VIBEWARE-private-speech-addon-Windows.zip','extracted owner path with spaces')"
+          mkdir 'unrelated cwd'
+          cd 'unrelated cwd'
+          python '../extracted owner path with spaces/package.py' probe 2>&1 | tee ../receipts/extracted-probe.txt
+          cd ..
+          sha256sum VIBEWARE-private-speech-addon-Windows.zip > receipts/package-sha256.txt
+          cp 'fresh add-on/manifest.json' receipts/
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-private-speech-addon-windows
+          path: VIBEWARE-private-speech-addon-Windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-private-speech-addon-receipts
+          path: receipts/
+          if-no-files-found: error
