@@ -220,6 +220,57 @@ int main(void){
     assert(population_companion_end(h));
     assert(!population_companion_panic(h));
     assert(pcm()==0);
+#ifndef POP_HERALD
+    /* Real text and phoneme planners behind length-delimited ingress; no
+     * implicit terminator reads, no partial commit and no invalid FIFO debt. */
+    uint32_t text_token=population_companion_begin();assert(text_token);
+    const char word[]={'v','o','i','c','e'};
+    const char phones[]={'A','A','1'};
+    const char embedded[]={'A',0,'A'};
+    const char nonascii[]={(char)255};
+    const char invalid[]={'#'};
+    const char invalid_phone[]={'Z','Z','Z'};
+    const char blank[]={' '};
+    char maximum[VF_TEXT_MAX];
+    for(unsigned i=0;i<VF_TEXT_MAX;i++)maximum[i]=i<sizeof word?word[i]:' ';
+    saved_wr=wr;saved_version=wanted.version;saved_slot=slot;
+    unsigned saved_overflow=overflow;
+    assert(population_companion_submit_text(0,POP_TEXT_ASCII,word,sizeof word,60)==POP_REFUSED);
+    assert(population_companion_submit_text(h,POP_TEXT_ASCII,word,sizeof word,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,99,word,sizeof word,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,word,sizeof word,316)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,word,VF_TEXT_MAX+1u,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,word,0,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,0,sizeof word,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_PHONEMES,embedded,sizeof embedded,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,nonascii,sizeof nonascii,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,invalid,sizeof invalid,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_PHONEMES,invalid_phone,sizeof invalid_phone,60)==POP_REFUSED);
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,blank,sizeof blank,60)==POP_REFUSED);
+    assert(wr==saved_wr&&wanted.version==saved_version&&slot==saved_slot&&overflow==saved_overflow);
+    assert(population_companion_parameter(text_token,POP_RATE,125));
+    assert(population_companion_parameter(text_token,POP_IDENTITY,210));
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,maximum,sizeof maximum,64)==POP_QUEUED);
+    vf_plan expected;assert(vf_plan_text(&expected,"voice")==0);
+    Event *q=&fifo[rd%CAP];
+    assert(q->plan.count==expected.count&&q->controls.pitch==64&&q->note==64&&q->origin==text_token);
+    for(unsigned i=0;i<expected.count;i++){
+        const vf_segment *a=&q->plan.segments[i],*b=&expected.segments[i];
+        assert(a->phoneme==b->phoneme&&a->stress==b->stress&&a->pitch_semitones==b->pitch_semitones&&a->duration_ms==b->duration_ms);
+    }
+    assert(pcm()>0);r=readback();
+    assert(r.active_origin==text_token&&r.owner==64&&r.controls.pitch==64&&r.controls.rate==125&&r.controls.identity==210);
+    for(unsigned i=0;i<CAP;i++)assert(population_companion_submit_text(text_token,POP_TEXT_PHONEMES,phones,sizeof phones,65+i)==POP_QUEUED);
+    saved_wr=wr;saved_version=wanted.version;saved_slot=slot;saved_overflow=overflow;
+    assert(population_companion_submit_text(text_token,POP_TEXT_ASCII,invalid,sizeof invalid,60)==POP_REFUSED);
+    assert(wr==saved_wr&&wanted.version==saved_version&&slot==saved_slot&&overflow==saved_overflow);
+    assert(population_companion_submit_text(text_token,POP_TEXT_PHONEMES,phones,sizeof phones,60)==POP_BUSY);
+    assert(wr==saved_wr&&wanted.version==saved_version&&slot==saved_slot&&overflow==saved_overflow+1u);
+    assert(pcm()>0);r=readback();
+    assert(!r.pending&&r.owner==68&&r.active_origin==text_token);
+    assert(population_companion_end(text_token));assert(pcm()==0);
+    puts("CHIMERA_LENGTH_TEXT_PASS");
+#endif
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");

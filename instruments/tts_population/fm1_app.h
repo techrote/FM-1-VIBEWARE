@@ -109,6 +109,16 @@ static PopAdmission population_companion_submit_chimera(uint32_t token,const vf_
     if(!token||token!=companion_origin.live||note<36u||note>84u||!p)return POP_REFUSED;
     return population_submit_chimera(token,p,c,(uint8_t)note);
 }
+/* Foreground text-commit seam: explicit byte count, current native controls,
+ * note as pitch/owner. No wire framing or profile registration here. */
+static PopAdmission population_companion_submit_text(uint32_t token,unsigned mode,
+        const char *bytes,size_t length,unsigned note){
+    if(!token||token!=companion_origin.live||note<36u||note>84u)return POP_REFUSED;
+    vf_plan plan;
+    if(!pop_chimera_plan_bytes(&plan,mode,bytes,length))return POP_REFUSED;
+    CvControls c=wanted.controls;c.pitch=(uint8_t)note;
+    return population_companion_submit_chimera(token,&plan,c,note);
+}
 #endif
 static void trigger(unsigned note){
     CvControls c=wanted.controls;

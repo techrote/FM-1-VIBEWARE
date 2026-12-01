@@ -26,6 +26,25 @@ static inline int pop_chimera_parameter(CvControls *c, unsigned id, unsigned val
     return 1;
 }
 
+/* Foreground-only length-delimited text planning. The output is scratch storage
+ * and may be modified on parser refusal; never publish it unless this returns 1.
+ * Modes are local selectors, not wire IDs. Reject NUL and non-printable ASCII
+ * before calling the existing NUL-terminated parsers. */
+enum { POP_TEXT_ASCII, POP_TEXT_PHONEMES };
+static inline int pop_chimera_plan_bytes(vf_plan *out,unsigned mode,
+        const char *bytes,size_t length){
+    if(!out||!bytes||!length||length>VF_TEXT_MAX||mode>POP_TEXT_PHONEMES)return 0;
+    char input[VF_TEXT_MAX+1u];
+    for(size_t i=0;i<length;i++){
+        unsigned char b=(unsigned char)bytes[i];
+        if(b<32u||b>126u)return 0;
+        input[i]=(char)b;
+    }
+    input[length]=0;
+    int result=mode==POP_TEXT_ASCII?vf_plan_text(out,input):vf_plan_phonemes(out,input);
+    return result==0&&!out->truncated&&vf_plan_valid(out);
+}
+
 /* A successful callback has copied the complete event before returning.
  * Caller must not invoke from audio/ISR. One-shot release remains a no-op;
  * panic/cutoff belongs to the existing target queue owner. */
