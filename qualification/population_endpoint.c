@@ -3,6 +3,7 @@
 #include "../platform/companion/population_receipt.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 typedef struct { unsigned count,refuse; vf_plan plan; CvControls c; ShEvent e; uint8_t note; } Sink;
 static int queue(void *opaque,const vf_plan *p,CvControls c,uint8_t n,ShEvent e){
     Sink *s=opaque;if(s->refuse)return 0;
@@ -44,7 +45,36 @@ static void scalar_parity(void){
     }
     assert(!pop_chimera_midi7_value(POP_RATE,64,0));
 }
+static void wire_payloads(void){
+    unsigned accepted=0,rejected=0;
+    for(unsigned a=0;a<128;a++)for(unsigned b=0;b<128;b++)for(unsigned c=0;c<128;c++){
+        uint8_t p[3]={(uint8_t)a,(uint8_t)b,(uint8_t)c},roundtrip[3];uint16_t v=0xdead;
+        if(c>3){assert(!pop_wire_get16(p,&v)&&v==0xdead);rejected++;}
+        else {assert(pop_wire_get16(p,&v));pop_wire_put16(roundtrip,v);assert(!memcmp(p,roundtrip,3));accepted++;}
+    }
+    assert(accepted==65536u&&rejected==2031616u);
+    ShEvent event={SH_VERSION,3,SH_ACK,3,2,65535,16384},decoded={0};
+    ShPolicy policy={0};uint8_t note=0,p[POP_DEFAULT_BYTES]={0};
+    assert(pop_wire_event_encode(p,POP_EVENT_BYTES,&event));
+    p[11]=SH_ABSTRACT;p[12]=84;p[13]=72;p[14]=1;p[15]=36;
+    assert(pop_wire_default_decode(p,sizeof p,&decoded,&policy,&note));
+    assert(decoded.revision==65535&&decoded.reference==16384&&decoded.source==3&&decoded.kind==SH_ACK);
+    assert(policy.style==SH_ABSTRACT&&policy.pitch==84&&policy.rate==200&&!policy.rule&&!policy.phonemes&&note==36);
+    for(unsigned i=0;i<sizeof p;i++){
+        uint8_t saved=p[i];p[i]=255;note=99;decoded.revision=7;policy.rate=51;
+        assert(!pop_wire_default_decode(p,sizeof p,&decoded,&policy,&note));
+        assert(note==99&&decoded.revision==7&&policy.rate==51);p[i]=saved;
+    }
+    for(size_t n=0;n<=sizeof p+1;n++)if(n!=sizeof p)assert(!pop_wire_default_decode(p,n,&decoded,&policy,&note));
+    p[10]=4;assert(!pop_wire_default_decode(p,sizeof p,&decoded,&policy,&note));p[10]=1;
+    assert(pop_wire_canonical_encode(p,POP_CANONICAL_BYTES,&event,1));
+    assert(p[11]==1&&pop_wire_event_decode(p,POP_EVENT_BYTES,&decoded)&&decoded.revision==65535);
+    assert(!pop_wire_canonical_encode(p,POP_CANONICAL_BYTES,&event,2)&&p[11]==1);
+    event.reference=65535;assert(!pop_wire_event_encode(p,POP_EVENT_BYTES,&event));
+    printf("HERALD_PAYLOAD_PASS canonical=%u rejected=%u\n",accepted,rejected);
+}
 int main(void){
+    wire_payloads();
     scalar_parity();
     Sink s={0};CvControls c={57,100,128,128,0,180,0};
     vf_plan p;assert(vf_plan_text(&p,"the voice changes shape")==0);
@@ -87,7 +117,12 @@ int main(void){
     assert(observation.event.revision==16383&&observation.event.urgency==2&&observation.event.certainty==1);
     e.kind=SH_ACK;e.revision=65535;e.reference=16383;
     assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_REFUSED&&s.count==queued);
-    e.reference=16384;s.refuse=1;
+    e.reference=16384;
+    uint8_t request[POP_DEFAULT_BYTES]={0},wire_note=0;
+    assert(pop_wire_event_encode(request,POP_EVENT_BYTES,&e));
+    request[11]=SH_ABSTRACT;request[12]=57;request[13]=100;request[15]=57;
+    assert(pop_wire_default_decode(request,sizeof request,&e,&policy,&wire_note)&&wire_note==57);
+    s.refuse=1;
     assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_BUSY&&h.last[0].revision==16384);
     s.refuse=0;assert(pop_herald_submit(&h,&e,&policy,57,1,queue,&s)==POP_QUEUED);
     assert(s.e.revision==65535&&s.e.reference==16384&&h.last[0].revision==65535);
