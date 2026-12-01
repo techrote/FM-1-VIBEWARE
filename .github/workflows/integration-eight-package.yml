@@ -53,13 +53,15 @@ jobs:
           gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/{voxform.c,audition.c} -o speech/voxform.exe
           gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/{gloss.c,audition.c} -o speech/glossolalia.exe
           gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/tts_population/population.c qualification/tts_population.c -o speech/population.exe
-          python launch.py render
+          python -c 'import launch; launch.render(launch.ROOT/"speech"/"gallery")'
           python -c 'import json,launch; (launch.ROOT/"manifest.json").write_text(json.dumps(dict(source=launch.SOURCE,tree=launch.TREE,files=launch.inventory()),sort_keys=True,indent=2)+"\n",encoding="utf-8")'
           python launch.py verify
       - name: Actual clean extracted package execution
         run: |
           set -euo pipefail
           python -c "import shutil; shutil.make_archive('VIBEWARE-56-private-native-Windows','zip','fresh package'); shutil.unpack_archive('VIBEWARE-56-private-native-Windows.zip','extracted owner path with spaces')"
+          python -c "import subprocess,sys; p='extracted owner path with spaces/launch.py'; r=subprocess.run([sys.executable,p,'render'],capture_output=True,text=True); assert r.returncode == 2 and 'invalid choice' in r.stderr, (r.returncode,r.stdout,r.stderr)"
+          python 'extracted owner path with spaces/launch.py' verify
           python 'extracted owner path with spaces/launch.py' probe 2>&1 | tee receipts/extracted-probe.txt
           python 'extracted owner path with spaces/launch.py' verify
           sha256sum VIBEWARE-56-private-native-Windows.zip > receipts/package-sha256.txt

@@ -38,6 +38,7 @@ def verify():
     print("PACKAGE_INTEGRITY_PASS", len(manifest["files"]), SOURCE)
 
 def render(out):
+    """Internal build/probe helper; never an unverified owner CLI command."""
     out.mkdir(parents=True, exist_ok=True)
     speech = ROOT / "speech"
     run([speech/"voxform.exe", "--text", out/"voxform-intelligible.wav", "hello machine voice", 57, 100, 0, 128, 150, 190])
@@ -73,11 +74,8 @@ def probe():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=["list", "verify", "probe", "render", *LIVE, *SPEECH])
+    p.add_argument("command", choices=["list", "verify", "probe", *LIVE, *SPEECH])
     a = p.parse_args()
-    if a.command == "render":
-        render(ROOT/"speech"/"gallery")
-        return
     verify()
     if a.command == "list":
         print("Interactive instruments:", ", ".join(LIVE))

@@ -11,4 +11,6 @@ Source c886d776a18b16aa794ceb61c4a30afd40a0450a, tree 743f4423f658db163a717e1af7
 
 Each interactive server binds to loopback; close with Ctrl+C before starting another. For speech use `python launch.py voxform`, `glossolalia`, `chimeravox` or `semantic-herald` to open a representative WAV. All eleven specimens are in speech/gallery. Voxform and Glossolalia have native CLI synthesis (see their instrument READMEs). Chimeravox and Semantic Herald share the population specimen generator; no live custom-text UI implied. The original source and compiler/source receipts accompany this build.
 
+The gallery is immutable for owner use. The build-only render helper is not a launcher command; use `python launch.py probe` for an isolated, verified speech re-render without changing the gallery.
+
 The package probe exercises four actual native cores and their HTTP/lifecycle fixtures and checks eleven byte-identical extracted speech re-renders. Independent QA, full virtual target and physical qualification remain separate. No merge, flashing or release authority is conferred.
