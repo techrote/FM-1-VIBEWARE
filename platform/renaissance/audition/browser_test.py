@@ -136,12 +136,18 @@ class Server:
         self.process.stdout.close()
 
 def wait(page, kind, **conditions):
-    handle = page.wait_for_function(WAIT, arg={"instrument":kind, **conditions},
-                                    polling=100, timeout=TIMEOUT)
-    try:
-        return handle.json_value()
-    finally:
-        handle.dispose()
+    # Playwright 1.57's wait_for_function polls synchronous truthiness: an async
+    # predicate's Promise is already truthy even when it later resolves False.
+    # page.evaluate awaits that Promise; bound the asynchronous polling here.
+    expected = {"instrument":kind, **conditions}
+    deadline = time.monotonic() + TIMEOUT / 1000
+    while time.monotonic() < deadline:
+        observed = page.evaluate(WAIT, expected)
+        if isinstance(observed, dict):
+            return observed
+        require(observed is False, "Unexpected native/UI polling result")
+        page.wait_for_timeout(100)
+    raise TimeoutError("Native/UI condition timed out: " + json.dumps(expected, sort_keys=True))
 
 def event(page, kind, selector, **conditions):
     before = wait(page, kind)["native"]["processed"]

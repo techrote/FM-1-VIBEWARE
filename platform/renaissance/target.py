@@ -93,8 +93,8 @@ def execute(name,image,exe,out,cache):
       "panel":"600-700:N5,900-950:PLAY,2800-2850:PLAY,3600-3650:HOME",
       "panel-repeat":"600-700:N5,900-950:PLAY,2800-2850:PLAY,3600-3650:HOME",
       "intervention":"600-700:N5,900-950:PLAY,1700-1750:SCL,2350-2400:EDIT,2800-2850:PLAY,3600-3650:HOME",
-      "midi":"600:midi:903464,1000:midi:903464,2000:midi:b07800,2600:midi:903964,3150:midi:803900,3400:midi:903900,3600:midi:b07b00",
-      "midi-controls":"600:midi:903464,1000:midi:903464,1300:midi:b0107f,1500:midi:b01100,1700:midi:b0127f,2000:midi:b07800,2600:midi:903964,3150:midi:803900,3400:midi:903900,3600:midi:b07b00",
+      "midi":"600:midi:903464,1000:midi:903464,1800:midi:903464,2000:midi:b07800,2600:midi:903964,3150:midi:803900,3400:midi:903900,3600:midi:b07b00",
+      "midi-controls":"600:midi:903464,1000:midi:903464,1300:midi:b0107f,1500:midi:b01100,1700:midi:b0127f,1800:midi:903464,2000:midi:b07800,2600:midi:903964,3150:midi:803900,3400:midi:903900,3600:midi:b07b00",
     }
     rows={};raws={};env=os.environ.copy();env["FM1_LCD_TIMED"]="1";env.pop("FM1_STRICT",None)
     symbols_text=(out/"symbols.txt").read_text()
@@ -112,7 +112,7 @@ def execute(name,image,exe,out,cache):
         assert counters["target_input_rejected"]==0,"valid target performance was rejected"
         assert counters["target_events_processed"]>0,"target did not process performance events"
         if case.startswith("midi"):
-            assert counters["target_events_processed"] >= (8 if case=="midi-controls" else 5),"MIDI notes, releases or macro events missing"
+            assert counters["target_events_processed"] >= (9 if case=="midi-controls" else 6),"MIDI notes, releases or macro events missing"
         assert counters["target_audio_peak"]>0,"target peak telemetry did not observe sound"
         assert rows[case]["model_evidence"]["callback_within_model_period"],"callback exceeded the modeled period"
         if case=="panel":
@@ -131,10 +131,13 @@ def execute(name,image,exe,out,cache):
     for case in ("midi","midi-controls"):
         raw=raws[case]
         assert any(window(raw,900,1200)),"MIDI-only first sound missing"
-        assert not any(window(raw,2200,2450)),"MIDI CC120 did not mute"
-        assert any(window(raw,2900,3300)),"MIDI fresh-note recovery missing"
+        assert not any(window(raw,2200,2550)),"MIDI CC120 did not mute"
+        # Include the fresh strike at 2600 ms: a shortest-decay percussion
+        # voice need not sustain until 2900 ms. End before the 3150 release.
+        assert any(window(raw,2575,3140)),"MIDI fresh-note recovery missing"
     assert window(raws["midi"],600,1200)==window(raws["midi-controls"],600,1200),"MIDI matched prefix"
-    assert window(raws["midi"],1500,1950)!=window(raws["midi-controls"],1500,1950),"MIDI CC macros had no effect"
+    # Both scores retrigger at 1800 ms, after the three live macro edits.
+    assert window(raws["midi"],1775,1975)!=window(raws["midi-controls"],1775,1975),"MIDI CC macros had no effect"
     return rows
 def main():
     p=argparse.ArgumentParser(description=__doc__)
