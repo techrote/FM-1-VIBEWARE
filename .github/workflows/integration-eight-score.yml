@@ -74,3 +74,77 @@ jobs:
           name: integration-private-speech-score-receipts
           path: receipts/
           if-no-files-found: error
+  frozen-pair-source-handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      TARGET: 37b643be9c162dafb9954ea9320c8212bbcec496
+      CYDAUX_REF: 1f9420a19df8c055e6bfe7f0fc2f735a4dd5d22f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Archive only the immutable paired native source and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$TARGET" HEAD
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          git init -q "$RUNNER_TEMP/frozen-cydaux"
+          git -C "$RUNNER_TEMP/frozen-cydaux" remote add origin https://github.com/techrote/FM-1-CYDaux.git
+          git -C "$RUNNER_TEMP/frozen-cydaux" fetch --depth=1 origin "$CYDAUX_REF"
+          git -C "$RUNNER_TEMP/frozen-cydaux" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/frozen-cydaux" rev-parse HEAD)" = "$CYDAUX_REF"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          mkdir source-handoff
+          git archive --format=tar --prefix=vibeware/ "$TARGET" instruments/voxform/voxform.c instruments/voxform/voxform.h instruments/tts_population/population.c instruments/tts_population/population.h instruments/tts_population/fm1_app.h platform/companion/population_endpoint.h platform/companion/population_receipt.h platform/companion/population_origin.h platform/emulator/rate.h platform/companion/cyd_endpoint.c platform/companion/cyd_endpoint.h README.md docs/QUALIFICATION.md instruments/voxform/PROVENANCE.md integration/population-pair-001/pins.json | tar -xf - -C source-handoff
+          git -C "$RUNNER_TEMP/frozen-cydaux" archive --format=tar --prefix=cydaux/ "$CYDAUX_REF" LICENSE README.md bridge/__init__.py bridge/__main__.py bridge/midi_io.py bridge/mock.py bridge/probe.py bridge/protocol.py bridge/requirements.txt bridge/server.py tools/population_bridge_witness.py tools/population_pcm_bridge_witness.py | tar -xf - -C source-handoff
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          root = pathlib.Path('source-handoff')
+          expected = {"vibeware/instruments/voxform/voxform.c":"5733f00a82d889d63d409c43763485bfacb32fd1","vibeware/instruments/voxform/voxform.h":"f63cbd1df532a452e71e741f7ce8b20ba75a1d69","vibeware/instruments/tts_population/population.c":"648d23fd5ecfc6a2441a9db54129ced05bd4df55","vibeware/instruments/tts_population/population.h":"233dffb5bb70c203133a389ddfb23a9c358801df","vibeware/instruments/tts_population/fm1_app.h":"d221b3d71a1ab9dc4b3fcdcda58097af1c58694e","vibeware/platform/companion/population_endpoint.h":"3e21dfeae5ecf3c2d980f14fa8155796c0c94100","vibeware/platform/companion/population_receipt.h":"ea5382b7dd956d349dd010c565b23fe2a50ae451","vibeware/platform/companion/population_origin.h":"0a41fc6a41868226aa1b37a3fefb978dbe6b755c","vibeware/platform/emulator/rate.h":"5f568b0e76df2f1082c5b6c037617674c95c5629","vibeware/platform/companion/cyd_endpoint.c":"3d127b44bc22a9e140452e5870cad4f586809d52","vibeware/platform/companion/cyd_endpoint.h":"ed235b069d15eb38f0c61b9910c5e3d23fb2add6","vibeware/README.md":"20e37dbc8e3889708bf2706b4d293d6832fc28f1","vibeware/docs/QUALIFICATION.md":"b7b8f7dd0586b676222b1d0a284204f86749f08f","vibeware/instruments/voxform/PROVENANCE.md":"781f3da6acef24f4e59998d26fec81e93eba5a51","vibeware/integration/population-pair-001/pins.json":"50cf6199fca2637e42480a7e2c3119c2e1523e49","cydaux/LICENSE":"aa67241fbcad88642d585472c7d89a7ec9e1788a","cydaux/README.md":"897bc381df8e305c6c295d53999534ff170be12d","cydaux/bridge/__init__.py":"d6c56f5459fbddeb7017afb629ff51cc2f4e077f","cydaux/bridge/__main__.py":"d8c6f5a2cbb8fc28fa44e955e23b1af20c2d18e5","cydaux/bridge/midi_io.py":"a5d1c6427dc075c57649f6be19f7889a46e95565","cydaux/bridge/mock.py":"1f806a7c7577fd03e26d17aa707c25cd22e69a25","cydaux/bridge/probe.py":"87960f00955b58981afe1df21e2c8ac42f4486ca","cydaux/bridge/protocol.py":"5c12073880018b18b24484dc9b7f5a2c762c1fcc","cydaux/bridge/requirements.txt":"714c9afbf378188bd399a7dd68e836add4983cd4","cydaux/bridge/server.py":"6536e977d7d0156b9def749d9de0e8c3bbdb1bbe","cydaux/tools/population_bridge_witness.py":"77bff6531152315c22a8db249dabb12104fb060c","cydaux/tools/population_pcm_bridge_witness.py":"55f0b209c094eaf7d42a31527b669564c18ca1fb"}
+          actual = {p.relative_to(root).as_posix(): p for p in root.rglob('*') if p.is_file()}
+          if set(actual) != set(expected):
+              raise SystemExit('source archive inventory mismatch')
+          manifest = {}
+          for name, path in sorted(actual.items()):
+              if path.is_symlink():
+                  raise SystemExit('unexpected symlink: ' + name)
+              data = path.read_bytes()
+              blob = hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+              if blob != expected[name]:
+                  raise SystemExit('source blob mismatch: ' + name)
+              manifest[name] = {'git_blob': blob, 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+          meta = {'scope': 'Private native paired QA source only; no firmware or emulator binary; no execution or independent PASS claimed', 'vibeware': os.environ['TARGET'], 'original_platform': '6454484ef905c7c565df9aef9143e5501c5e283d', 'cydaux': os.environ['CYDAUX_REF'], 'files': manifest}
+          (root / 'manifest.json').write_text(json.dumps(meta, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+          (root / 'START-HERE.txt').write_text('Private independent QA handoff. Extract into a new directory. Verify manifest against pinned Git blobs. From the extracted root, run:\npython3 cydaux/tools/population_pcm_bridge_witness.py vibeware --cc gcc > gcc.json\npython3 cydaux/tools/population_pcm_bridge_witness.py vibeware --cc clang > clang.json\ncmp gcc.json clang.json\nRequires Python 3, GCC/Clang and localhost sockets. The unchanged runner labels the original PLATFORM pin; all eleven target blobs equal that pin in #87. Do not treat this as an independent run, USB, emulator, physical, or release evidence. No public redistribution; preserve original CYDaux license and VIBEWARE provenance.\n', encoding='utf-8')
+          with zipfile.ZipFile('VIBEWARE-frozen-pair-source.zip', 'x', compression=zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(root.rglob('*')):
+                  if p.is_file(): z.write(p, p.relative_to(root).as_posix())
+          with zipfile.ZipFile('VIBEWARE-frozen-pair-source.zip') as z:
+              if z.testzip() is not None or set(z.namelist()) != set(expected) | {'manifest.json', 'START-HERE.txt'}:
+                  raise SystemExit('invalid handoff ZIP')
+              for name, rec in manifest.items():
+                  if hashlib.sha256(z.read(name)).hexdigest() != rec['sha256']:
+                      raise SystemExit('archive digest mismatch: ' + name)
+          print('Verified exact private source files:', len(manifest))
+          PY
+          sha256sum VIBEWARE-frozen-pair-source.zip > VIBEWARE-frozen-pair-source.sha256
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-frozen-pair-native-source
+          path: |
+            VIBEWARE-frozen-pair-source.zip
+            VIBEWARE-frozen-pair-source.sha256
+          if-no-files-found: error
+          retention-days: 30
