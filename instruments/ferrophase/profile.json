@@ -1,0 +1,64 @@
+{
+  "instrument": "ferrophase",
+  "profile_version": 1,
+  "scope": "local-semantic-proposal",
+  "wire_id": null,
+  "standalone_required": true,
+  "intended_companion_tier": "basic-midi-plus-future-observed-state",
+  "transport_qualification": "NOT RUN",
+  "parameters": [
+    {
+      "id": "field",
+      "range": [
+        0,
+        127
+      ],
+      "default": 64,
+      "unit": "bipolar macro, neutral 64"
+    },
+    {
+      "id": "memory",
+      "range": [
+        0,
+        127
+      ],
+      "default": 68,
+      "unit": "coercivity and relaxation macro"
+    },
+    {
+      "id": "disorder",
+      "range": [
+        0,
+        127
+      ],
+      "default": 35,
+      "unit": "domain bias and spectral macro"
+    }
+  ],
+  "events": [
+    "note_on",
+    "note_off",
+    "perturb",
+    "freeze",
+    "scene",
+    "panic",
+    "factory_reset"
+  ],
+  "scenes": [
+    "Iron Choir",
+    "Remanence",
+    "Ferrite Bells",
+    "Frustrated Glass",
+    "Domain Storm",
+    "Compass Pulse"
+  ],
+  "read_only_model_values": [
+    "alignment",
+    "domain_polarities",
+    "flip_count",
+    "held",
+    "frozen",
+    "muted"
+  ],
+  "limitations": "No new wire identifiers or common companion firmware. Model values are not live device telemetry."
+}

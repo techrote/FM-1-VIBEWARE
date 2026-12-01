@@ -1,0 +1,69 @@
+{
+  "instrument": "reservoir",
+  "profile_version": 1,
+  "scope": "local-semantic-proposal",
+  "wire_id": null,
+  "standalone_required": true,
+  "intended_companion_tier": "basic-midi-plus-future-observed-state",
+  "transport_qualification": "NOT RUN",
+  "parameters": [
+    {
+      "id": "pressure",
+      "range": [
+        0,
+        127
+      ],
+      "default": 72,
+      "unit": "pump rate macro"
+    },
+    {
+      "id": "valves",
+      "range": [
+        0,
+        127
+      ],
+      "default": 72,
+      "unit": "conductance macro; zero closed"
+    },
+    {
+      "id": "memory",
+      "range": [
+        0,
+        127
+      ],
+      "default": 75,
+      "unit": "retention and siphon hysteresis macro"
+    }
+  ],
+  "events": [
+    "note_on",
+    "note_off",
+    "perturb",
+    "freeze",
+    "scene",
+    "panic",
+    "factory_reset"
+  ],
+  "scenes": [
+    "Cascade",
+    "Tide Pool",
+    "Siphon Bells",
+    "Countercurrent",
+    "Lock Chamber",
+    "Pressure Choir"
+  ],
+  "read_only_model_values": [
+    "compartment_energy",
+    "flow",
+    "siphon_latches",
+    "inlet",
+    "injected",
+    "leaked",
+    "drained",
+    "rejected",
+    "held",
+    "frozen",
+    "muted"
+  ],
+  "limitations": "No new wire identifiers or common companion firmware. Model values are not live device telemetry."
+}

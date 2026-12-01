@@ -1,0 +1,164 @@
+name: Instrument Renaissance cloud qualification
+on:
+  pull_request:
+    paths:
+      - 'platform/renaissance/**'
+      - 'instruments/**'
+      - '.github/workflows/instrument-renaissance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: renaissance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cc: gcc
+            sanitizer: undefined
+          - os: ubuntu-24.04
+            cc: clang
+            sanitizer: address,undefined
+          - os: windows-latest
+            cc: gcc
+            sanitizer: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source and execute successors
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+          CC: ${{ matrix.cc }}
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git -c core.autocrlf=false checkout-index -a -f
+          args=()
+          if [ -n "$SANITIZER" ]; then args+=(--sanitizer "$SANITIZER"); fi
+          python platform/renaissance/native.py --cc "$CC" --out renaissance-native "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-native-${{ matrix.os }}-${{ matrix.cc }}
+          path: |
+            renaissance-native/**/*.json
+            renaissance-native/**/*.log
+            renaissance-native/**/*.txt
+            renaissance-native/**/*.wav
+          if-no-files-found: error
+  target:
+    needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        instrument: [xenoresonator, chronomorph, ecophon, grimoire, voxform, chimeravox, ferrophase, reservoir]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and execute the actual target
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+          INSTRUMENT: ${{ matrix.instrument }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python platform/renaissance/target.py --name "$INSTRUMENT" --out renaissance-target --cache "$RUNNER_TEMP/renaissance-deps"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-target-${{ matrix.instrument }}
+          path: renaissance-target/
+          if-no-files-found: error
+  parity:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: renaissance-native-*
+          path: native-captures
+      - run: python3 platform/renaissance/compare.py native-captures
+  audition:
+    needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and independently extract native audition
+        run: |
+          git -c core.autocrlf=false checkout-index -a -f
+          python platform/renaissance/package.py --cc gcc --out renaissance-audition
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renaissance-audition-${{ matrix.os }}
+          path: renaissance-audition/bundle/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-package-evidence-${{ matrix.os }}
+          path: |
+            renaissance-audition/*.json
+            renaissance-audition/logs/
+            renaissance-audition/*.txt
+          if-no-files-found: error
+  browser:
+    needs: audition
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: renaissance-audition-ubuntu-24.04
+          path: audition-bundle
+      - name: Install pinned browser driver
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Exercise the extracted actual-core interface
+        run: python platform/renaissance/audition/browser_test.py --bundle audition-bundle --out browser-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-browser-evidence
+          path: browser-evidence/
+          if-no-files-found: error
