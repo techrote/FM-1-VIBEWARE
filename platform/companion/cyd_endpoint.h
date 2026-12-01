@@ -51,7 +51,9 @@ int cyd_endpoint_init_lifecycle(CydEndpoint *, uint8_t instrument, uint8_t sourc
                                 void *, CydApply, CydRead, CydSessionOpen, CydSessionClose);
 /* Returns zero only for another SysEx namespace, otherwise one. reply_size is
  * always initialized; replies never exceed 38 bytes. Unknown/malformed data
- * cannot mutate engine state or extend its lease. */
+ * cannot mutate engine state or extend its lease. Opt-in endpoints also
+ * process elapsed lease expiry before dispatch, even for foreign frames.
+ * Continue calling tick during idle periods and before reply polling. */
 int cyd_endpoint_receive(CydEndpoint *, const uint8_t *, size_t, uint32_t now,
                          uint8_t reply[CYD_ENDPOINT_MAX_FRAME], size_t *reply_size);
 /* Coalesces state replies to the newest accepted command. read may return zero

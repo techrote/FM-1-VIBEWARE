@@ -44,6 +44,9 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
     unsigned i;
     const Profile *p=profile(s->instrument);
     *out_n=0;
+    /* Opt-in leases expire before dispatch even if the poll tick is late.
+     * Legacy callers retain their established receive/tick ordering. */
+    if(s->close)cyd_endpoint_tick(s,now);
     if(!d||n<4||d[0]!=0xf0||d[1]!=0x7d||d[2]!='C'||d[3]!='Y')return 0;
     if(n<15||n>CYD_ENDPOINT_MAX_FRAME||d[n-1]!=0xf7||n!=15u+d[13]){s->rejected++;return 1;}
     for(i=1;i+1<n;i++)if(d[i]>127){s->rejected++;return 1;}
