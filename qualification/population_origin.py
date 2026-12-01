@@ -358,11 +358,22 @@ int main(void){
     saved_wr=wr;saved_version=wanted.version;saved_overflow=overflow;
     assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,3,316)==POP_REFUSED);
     assert(overflow==saved_overflow&&staged_length==3&&wr==saved_wr&&wanted.version==saved_version);
-    assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,3,67)==POP_BUSY);
+    /* A note-less commit takes desired pitch on each attempt, not staging
+     * time or the last audio-owned pitch. BUSY cannot latch an old note. */
+    assert(wanted.controls.pitch==63);
+    assert(population_companion_text_commit_current(staged_token,POP_TEXT_PHONEMES,3)==POP_BUSY);
     assert(overflow==saved_overflow+1u&&staged_length==3&&wr==saved_wr&&wanted.version==saved_version);
     assert(pcm()>0);
-    assert(population_companion_text_commit(staged_token,POP_TEXT_PHONEMES,3,67)==POP_QUEUED);
-    assert(!staged_length&&pcm()>0);r=readback();assert(r.owner==67&&r.active_origin==staged_token);
+    assert(population_companion_parameter(staged_token,POP_PITCH,67));
+    saved_wr=wr;saved_version=wanted.version;saved_overflow=overflow;
+    assert(population_companion_text_commit_current(text_token,POP_TEXT_PHONEMES,3)==POP_REFUSED);
+    assert(population_companion_text_commit_current(staged_token,POP_TEXT_ASCII,3)==POP_REFUSED);
+    assert(population_companion_text_commit_current(staged_token,POP_TEXT_PHONEMES,2)==POP_REFUSED);
+    assert(staged_length==3&&wr==saved_wr&&wanted.version==saved_version&&overflow==saved_overflow);
+    assert(population_companion_text_commit_current(staged_token,POP_TEXT_PHONEMES,3)==POP_QUEUED);
+    assert(fifo[rd%CAP].note==67&&fifo[rd%CAP].controls.pitch==67);
+    assert(!staged_length&&population_companion_text_commit_current(staged_token,POP_TEXT_PHONEMES,3)==POP_REFUSED);
+    assert(pcm()>0);r=readback();assert(r.owner==67&&r.controls.pitch==67&&r.active_origin==staged_token);
     assert(population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,phones,sizeof phones));
     assert(!population_companion_panic(text_token)&&staged_length==sizeof phones);
     assert(population_companion_panic(staged_token)&&!staged_length&&pcm()==0);
@@ -372,6 +383,7 @@ int main(void){
     assert(population_companion_end(staged_token)&&!staged_length);
     uint32_t next_token=population_companion_begin();assert(next_token);
     assert(population_companion_text_commit(next_token,POP_TEXT_PHONEMES,3,60)==POP_REFUSED);
+    assert(population_companion_text_commit_current(next_token,POP_TEXT_PHONEMES,3)==POP_REFUSED);
     assert(!population_companion_text_chunk(staged_token,POP_TEXT_PHONEMES,0,phones,sizeof phones));
     assert(!population_companion_text_chunk(next_token,POP_TEXT_PHONEMES,2,"1",1));
     assert(population_companion_end(next_token)&&pcm()==0);

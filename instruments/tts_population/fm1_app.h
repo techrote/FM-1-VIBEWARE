@@ -177,6 +177,11 @@ static PopAdmission population_companion_text_commit(uint32_t token,unsigned mod
     if(result==POP_QUEUED)clear_staged_text();
     return result;
 }
+/* Foreground binding for a commit frame without a note field. Sample desired
+ * pitch on every attempt, including explicit retry after BUSY. */
+static PopAdmission population_companion_text_commit_current(uint32_t token,unsigned mode,size_t total){
+    return population_companion_text_commit(token,mode,total,wanted.controls.pitch);
+}
 #endif
 static void trigger(unsigned note){
     CvControls c=wanted.controls;
