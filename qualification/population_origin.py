@@ -180,6 +180,46 @@ int main(void){
     assert(!population_companion_read_canonical(g,1,&cr)&&cr.event.revision==65535);
 #endif
     assert(pcm()==0);assert(readback().companion_epoch==0);
+    /* Lease-checked panic reuses the real global cutoff. Stale panic cannot
+     * silence standalone or current-generation audio. A fresh event after
+     * panic but before audio observation survives the old cutoff. */
+    uint32_t h=population_companion_begin();assert(h&&h!=g);
+    assert(submit(h,16600)==POP_QUEUED);
+    assert(pcm()>0);r=readback();
+    assert(r.active&&r.active_origin==h);
+    uint32_t sounding=r.event_id, serial=wanted.serial;
+    assert(submit(h,16601)==POP_QUEUED);
+#ifdef POP_HERALD
+    source=3; /* unused standalone source */
+#endif
+    trigger(61);
+    assert(wr-rd==2);
+    uint32_t saved_wr=wr,saved_rd=rd,saved_version=wanted.version,saved_slot=slot,saved_cutoff=wanted.cutoff;
+    assert(!population_companion_panic(0));
+    assert(!population_companion_panic(g));
+    assert(wr==saved_wr&&rd==saved_rd&&wanted.version==saved_version&&slot==saved_slot);
+    assert(wanted.cutoff==saved_cutoff&&wanted.serial==serial&&!wanted.mute);
+    assert(population_companion_panic(h));
+    assert(companion_origin.live==h&&wanted.serial==serial+1&&wanted.cutoff==saved_wr&&wanted.mute);
+    assert(readback().event_id==sounding&&readback().panic_serial==serial);
+    assert(pcm()==0);r=readback();
+    assert(r.muted&&!r.active&&!r.pending&&r.event_id==sounding&&r.panic_serial==serial+1);
+    assert(r.companion_epoch==h&&r.event_origin==h&&!r.active_origin);
+#ifdef POP_HERALD
+    assert(canonical_receipts[1].event.revision==16601);
+    assert(canonical_receipts[3].event.revision==1);
+#endif
+    assert(submit(h,16602)==POP_QUEUED);
+    assert(pcm()>0);r=readback();assert(r.active&&r.active_origin==h);
+    assert(submit(h,16603)==POP_QUEUED);
+    assert(population_companion_panic(h));
+    assert(submit(h,16604)==POP_QUEUED);
+    uint32_t fresh=event_id;
+    assert(pcm()>0);r=readback();
+    assert(r.event_id==fresh&&r.active_origin==h&&!r.pending&&!r.muted&&r.panic_serial==serial+2);
+    assert(population_companion_end(h));
+    assert(!population_companion_panic(h));
+    assert(pcm()==0);
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");

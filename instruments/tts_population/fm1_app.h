@@ -65,6 +65,12 @@ static int population_companion_parameter(uint32_t token,unsigned id,unsigned va
     wanted.controls=trial;wanted.version++;publish();return 1;
 }
 static void panic_now(void){wanted.mute=1;wanted.cutoff=wr;wanted.serial++;wanted.version++;publish();}
+/* Companion panic is the existing global safety action, not lease retirement.
+ * A delayed request from a retired lease must not cut newer local audio. */
+static int population_companion_panic(uint32_t token){
+    if(!token||token!=companion_origin.live)return 0;
+    panic_now();return 1;
+}
 static int enqueue(void *opaque,const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
     uint32_t origin=opaque?*(const uint32_t *)opaque:0;
     if(!pop_origin_matches(companion_origin.live,origin))return 0;
