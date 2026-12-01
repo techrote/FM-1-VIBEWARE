@@ -162,6 +162,20 @@ int main(void){
      * when the FIFO is full. No stale/zero token can change command state. */
     uint32_t f=population_companion_begin();assert(f);
     assert(pcm()==0);r=readback();
+    /* Native selector + 7-bit conversion shares admission, not wire IDs. */
+    uint32_t scalar_version=wanted.version, scalar_wr=wr, scalar_slot=slot;
+    assert(!population_companion_parameter7(0,POP_IDENTITY,127));
+    assert(!population_companion_parameter7(e,POP_IDENTITY,127));
+    assert(!population_companion_parameter7(f,POP_IDENTITY,128));
+    assert(!population_companion_parameter7(f,999,64));
+    assert(wanted.version==scalar_version&&wr==scalar_wr&&slot==scalar_slot);
+    assert(population_companion_parameter7(f,POP_IDENTITY,127));
+    assert(wanted.controls.identity==254&&wanted.version==scalar_version+1&&wr==scalar_wr);
+    assert(pcm()==0);r=readback();
+    assert(r.controls.identity==254&&r.muted);
+    /* Native endpoint still accepts exact 255, not a projected 7-bit echo. */
+    assert(population_companion_parameter(f,POP_IDENTITY,255));
+    assert(pcm()==0);r=readback();assert(r.controls.identity==255&&r.muted);
     uint32_t old_version=wanted.version, old_wr=wr;
     unsigned old_slot=slot;
     assert(!population_companion_parameter(0,POP_RATE,150));

@@ -71,6 +71,12 @@ static int population_companion_parameter(uint32_t token,unsigned id,unsigned va
     if(!pop_chimera_parameter(&trial,id,value))return 0;
     wanted.controls=trial;wanted.version++;publish();return 1;
 }
+/* Candidate 7-bit scalar ingress, still using native IDs and the live lease.
+ * No registered profile or feedback quantization is implied. */
+static int population_companion_parameter7(uint32_t token,unsigned id,unsigned value){
+    unsigned native;
+    return pop_chimera_midi7_value(id,value,&native)&&population_companion_parameter(token,id,native);
+}
 static void panic_now(void){
 #ifndef POP_HERALD
     clear_staged_text();
@@ -290,20 +296,18 @@ static void app_main(void){
                 trigger(d1);
             }else if(t==0xb0u&&(d1==120||d1==123))panic_now();
             else if(t==0xb0u&&d1>=16&&d1<=22){
-                switch(d1){
-                case 16:(void)pop_chimera_parameter(&wanted.controls,POP_IDENTITY,d2*2u);break;
-                case 17:(void)pop_chimera_parameter(&wanted.controls,POP_FORMANT,d2*2u);break;
-                case 18:(void)pop_chimera_parameter(&wanted.controls,POP_RATE,50u+d2*150u/127u);break;
-                case 19:(void)pop_chimera_parameter(&wanted.controls,POP_BREATH,d2*2u);break;
-                case 20:(void)pop_chimera_parameter(&wanted.controls,POP_EFFORT,d2*2u);break;
-                case 21:(void)pop_chimera_parameter(&wanted.controls,POP_ROUGHNESS,d2*2u);break;
-                case 22:
+                if(d2>127u)continue;
 #ifdef POP_HERALD
-                    certainty=d2%4u;
-#else
-                    (void)pop_chimera_parameter(&wanted.controls,POP_PITCH,36u+d2*48u/127u);
+                if(d1==22u)certainty=d2%4u;
+                else
 #endif
-                    break;
+                {
+                    /* Keep the legacy MIDI CC assignment separate from
+                     * candidate companion profile registration. */
+                    static const unsigned ids[]={POP_IDENTITY,POP_FORMANT,POP_RATE,POP_BREATH,POP_EFFORT,POP_ROUGHNESS,POP_PITCH};
+                    unsigned id=ids[d1-16u],native;
+                    if(!pop_chimera_midi7_value(id,d2,&native)||
+                       !pop_chimera_parameter(&wanted.controls,id,native))continue;
                 }
                 wanted.version++;publish();
             }else if(t==0xc0u){

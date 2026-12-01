@@ -26,6 +26,22 @@ static inline int pop_chimera_parameter(CvControls *c, unsigned id, unsigned val
     return 1;
 }
 
+/* Reuse legacy MIDI scaling for a candidate 7-bit companion binding. Native
+ * parameter selectors are NOT registered wire IDs. A 7-bit control spans
+ * 0..254 for byte controls; exact native 255 remains available separately. */
+static inline int pop_chimera_midi7_value(unsigned id,unsigned value,unsigned *native){
+    if(!native||value>127u)return 0;
+    unsigned mapped;
+    switch(id){
+    case POP_IDENTITY:case POP_FORMANT:case POP_BREATH:case POP_EFFORT:case POP_ROUGHNESS:
+        mapped=value*2u;break;
+    case POP_RATE:mapped=50u+value*150u/127u;break;
+    case POP_PITCH:mapped=36u+value*48u/127u;break;
+    default:return 0;
+    }
+    *native=mapped;return 1;
+}
+
 /* Foreground-only length-delimited text planning. The output is scratch storage
  * and may be modified on parser refusal; never publish it unless this returns 1.
  * Modes are local selectors, not wire IDs. Reject NUL and non-printable ASCII

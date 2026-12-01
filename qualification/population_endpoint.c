@@ -20,7 +20,32 @@ static uint64_t render(Sink *s){
     for(unsigned i=0;i<VF_RATE/2u;i++)assert(cv_next(&engine)==0);
     return hash;
 }
+static void scalar_parity(void){
+    for(unsigned id=0;id<=POP_PITCH;id++){
+        unsigned previous=0;
+        for(unsigned v=0;v<128;v++){
+            unsigned out=UINT32_MAX;
+            assert(pop_chimera_midi7_value(id,v,&out));
+            unsigned expected=id==POP_RATE?50u+v*150u/127u:id==POP_PITCH?36u+v*48u/127u:v*2u;
+            assert(out==expected&&(!v||out>=previous));previous=out;
+            CvControls c={57,100,128,128,0,180,0};
+            assert(pop_chimera_parameter(&c,id,out));
+        }
+        for(unsigned v=128;v<=1024;v++){
+            unsigned out=0xdead;
+            assert(!pop_chimera_midi7_value(id,v,&out)&&out==0xdead);
+        }
+        unsigned out=0xdead;
+        assert(!pop_chimera_midi7_value(id,UINT32_MAX,&out)&&out==0xdead);
+    }
+    for(unsigned id=7;id<256;id++)for(unsigned v=0;v<128;v++){
+        unsigned out=0xdead;
+        assert(!pop_chimera_midi7_value(id,v,&out)&&out==0xdead);
+    }
+    assert(!pop_chimera_midi7_value(POP_RATE,64,0));
+}
 int main(void){
+    scalar_parity();
     Sink s={0};CvControls c={57,100,128,128,0,180,0};
     vf_plan p;assert(vf_plan_text(&p,"the voice changes shape")==0);
     assert(pop_chimera_parameter(&c,POP_RATE,50));
