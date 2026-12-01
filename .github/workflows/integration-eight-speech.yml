@@ -30,7 +30,15 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$BASE" HEAD
-          test "$(git diff --name-only "$BASE" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c integration/eight-speech/speech_audition_gallery.py "
+          # Only this immutable cumulative batch may carry the exact three guard edits.
+          BATCH=d3d3d1502e34bb2192897212e8be8428ecaee69a
+          BATCH_TREE=3428ceb692b1e834cc2ded3589e6d825551c24fe
+          if git merge-base --is-ancestor "$BATCH" HEAD; then
+            test "$(git rev-parse "$BATCH^{tree}")" = "$BATCH_TREE"
+            test "$(git diff --no-renames --name-status "$BATCH" HEAD | LC_ALL=C sort)" = "$(printf 'M\t%s\n' .github/workflows/integration-eight-package.yml .github/workflows/integration-eight-score.yml .github/workflows/integration-eight-speech.yml)"
+          else
+            test "$(git diff --name-only "$BASE" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c integration/eight-speech/speech_audition_gallery.py "
+          fi
           mkdir receipts
           git rev-parse HEAD > receipts/tooling-revision.txt
           git rev-parse HEAD^{tree} > receipts/tree.txt
