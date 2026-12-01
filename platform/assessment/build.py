@@ -85,7 +85,7 @@ def build_one(name, tc, sdk, source, ota, out, revision, sdk_revision, deps):
       "--identity", product, "--app-image", app_path, "--mflasher-source", deps / "m-flasher"],
      log=dest / "package-verification.json")
  manifest = {
-  "instrument": name, "purpose": "private owner-assessment candidate",
+  "instrument": name, "purpose": "owner-assessment candidate",
   "source_commit": revision, "source_tree": run(["git", "-C", ROOT, "rev-parse", "HEAD^{tree}"]).strip(),
   "filename": filename, "identity": product, "version": version, "package_sha256": digest(pkg),
   "app_sha256": hashlib.sha256(app).hexdigest(), "elf_sha256": digest(elf),
@@ -116,6 +116,7 @@ def main():
  revision = run(["git", "-C", ROOT, "rev-parse", "HEAD"]).strip()
  out.mkdir(parents=True, exist_ok=True)
  tc, sdk, sdk_revision = bootstrap(deps)
+ run([sys.executable, ROOT / "delivery/assessment/bundle.py", "stage", "--build", out, "--deps", deps])
  source = deps / "dinghy-assessment"
  if source.exists(): shutil.rmtree(source)
  run(["git", "clone", "--no-hardlinks", deps / "dinghy", source])

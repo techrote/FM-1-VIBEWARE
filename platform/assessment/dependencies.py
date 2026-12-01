@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned inputs for the private FM-1 owner-assessment build."""
+"""Pinned inputs for the FM-1 owner-assessment build."""
 import hashlib, importlib.util, json, re, shutil, struct, subprocess, sys, time, urllib.request
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]

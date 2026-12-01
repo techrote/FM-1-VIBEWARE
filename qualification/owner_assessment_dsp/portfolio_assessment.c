@@ -72,6 +72,7 @@ static Meter eco_dense_species(void){
     m.hash=2166136261u;
     for(unsigned i=0;i<400;i++){eco_render(&a,x,240);meter(&m,x,240);eco_bounds(&a);}
     require(m.peak<=24000,"Ecophon dense state keeps mixer headroom");
+    require(fabs((double)m.sum/m.n)<64.0,"Ecophon dense species-1 fixture is centered");
     return m;
 }
 int main(void){
