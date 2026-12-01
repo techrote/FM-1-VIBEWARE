@@ -9,7 +9,8 @@ EMU = "736aded65c8e2e9d652cf595fca248734483a877"
 TC_SHA = "cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990"
 TC_URL = "https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-linux-x64.tar.xz"
 SDK_TAG = "AC79NN_SDK_V1.2.1_2023-12-13"
-SDK_URL = "https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git"
+SDK_URL = "https://github.com/amitv87/fw-AC79_AIoT_SDK.git"
+SDK_REV = "d179b4484759423312073f5fbb232501aa491047"
 SDK_FILES = {
  "uboot.boot": "4e3b4c220dc96641cb5a723f41e68ce41d5261ae9434bb33fbd7f2c59976ded4",
  "cfg_tool.bin": "276579954f076886a6a7694f65dc71c034a63a2c204b76749065c0ac7b010d1b",
@@ -64,7 +65,7 @@ def bootstrap(deps):
  sdk = deps / "sdk"
  for attempt in range(3):
   try:
-   sdk_revision = checkout(SDK_URL, SDK_TAG, sdk)
+   sdk_revision = checkout(SDK_URL, SDK_REV, sdk)
    break
   except (RuntimeError, subprocess.TimeoutExpired):
    if attempt == 2: raise
@@ -75,21 +76,28 @@ def bootstrap(deps):
  if not (sdk / "LICENSE").is_file(): raise RuntimeError("SDK license missing")
  return tc / "bin", sdk, sdk_revision
 def ram_load_image(blob, base, maximum):
- if blob[:7] != b"\x7fELF\x01\x01\x01": raise RuntimeError("loader is not ELF32")
- machine = struct.unpack_from("<H", blob, 18)[0]
- entry, phoff = struct.unpack_from("<II", blob, 24)
- entsize, count = struct.unpack_from("<HH", blob, 42)
- if machine != 241 or entry != base or entsize != 32: raise RuntimeError("loader identity")
- pieces = []
- for n in range(count):
-  typ, off, va, pa, size, mem, flags, align = struct.unpack_from("<8I", blob, phoff + n * 32)
-  if typ != 1 or not size: continue
-  if va != pa or not base <= pa < pa + size <= base + maximum or size > mem or off + size > len(blob): raise RuntimeError("invalid loader RAM load")
-  if any(pa < b + len(d) and b < pa + size for b, d in pieces): raise RuntimeError("overlap")
-  pieces.append((pa, blob[off:off + size]))
- if not pieces: raise RuntimeError("empty loader")
- image = bytearray(b"\xff" * (max(p + len(d) for p, d in pieces) - base))
- for p, d in pieces: image[p-base:p-base+len(d)] = d
- return bytes(image)
+ # Match pinned Dinghy: only .text goes into OTA, not LLD's ELF-header PT_LOAD.
+ if blob[:7] != b"\x7fELF\x01\x01\x01" or len(blob)<52: raise RuntimeError("loader is not ELF32")
+ if struct.unpack_from("<H",blob,18)[0]!=241 or struct.unpack_from("<I",blob,24)[0]!=base:
+  raise RuntimeError("loader machine/entry")
+ shoff=struct.unpack_from("<I",blob,32)[0]
+ entsize,count,names_index=struct.unpack_from("<HHH",blob,46)
+ if entsize!=40 or not 0<names_index<count or shoff+count*40>len(blob): raise RuntimeError("loader sections")
+ sections=[struct.unpack_from("<10I",blob,shoff+i*40) for i in range(count)]
+ strings=sections[names_index]
+ if strings[4]+strings[5]>len(blob): raise RuntimeError("loader section strings")
+ names=blob[strings[4]:strings[4]+strings[5]]
+ image=None
+ for section in sections:
+  name,typ,flags,addr,offset,size,link,info,align,entrysize=section
+  label=names[name:].split(b"\0",1)[0] if name<len(names) else b""
+  if not flags&2 or not size: continue
+  if not base<=addr<addr+size<=base+maximum: raise RuntimeError("allocated loader section outside RAM")
+  if typ==8: continue
+  if label!=b".text" or typ!=1 or addr!=base or offset+size>len(blob) or image is not None:
+   raise RuntimeError("unexpected initialized loader section")
+  image=blob[offset:offset+size]
+ if not image: raise RuntimeError("empty loader .text")
+ return image
 def copy_source(root, dest):
  shutil.copytree(root, dest, ignore=shutil.ignore_patterns(".git", "__pycache__", "build", "logo.png", "logo.svg"))

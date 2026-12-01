@@ -25,6 +25,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Package contract regression
         run: python3 -m unittest delivery/grimoire/test_mflasher_fwsc.py -v
+      - name: Chronomorph and Ecophon numerical and control extremes
+        run: |
+          mkdir -p assessment-evidence
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/chronomorph/chrono.c instruments/ecophon/ecophon.c qualification/owner_assessment_dsp/portfolio_assessment.c -lm -o /tmp/portfolio-assessment
+            /tmp/portfolio-assessment > "assessment-evidence/portfolio-$cc.json"
+            cat "assessment-evidence/portfolio-$cc.json"
+          done
       - name: Reference tone, mute and amplitude ramps
         run: |
           for cc in gcc clang; do
@@ -37,6 +45,7 @@ jobs:
           for cc in gcc clang; do
             "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/grimoire/orbit.c qualification/owner_assessment_dsp/grimoire_assessment.c -lm -o /tmp/grimoire-assessment
             /tmp/grimoire-assessment "assessment-evidence/grimoire-$cc" > "assessment-evidence/grimoire-$cc.json"
+            cat "assessment-evidence/grimoire-$cc.json"
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -65,5 +74,35 @@ jobs:
         with:
           name: owner-assessment-build-evidence-${{ github.sha }}
           path: assessment-build/
+          if-no-files-found: error
+          retention-days: 30
+
+  packaged-virtual:
+    needs: production-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        instrument: [reference, grimoire, chronomorph, ecophon]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-assessment-build-evidence-${{ github.sha }}
+          path: assessment-build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm1-virtual
+          key: fm1-owner-virtual-736aded6-rust195-${{ matrix.instrument }}
+      - name: Actual packaged boot, controls, mute and callback budget
+        run: python3 platform/assessment/virtual.py --build assessment-build --deps "${{ runner.temp }}/fm1-virtual" --instrument "${{ matrix.instrument }}" --output "virtual-evidence/${{ matrix.instrument }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assessment-virtual-${{ matrix.instrument }}-${{ github.sha }}
+          path: virtual-evidence/
           if-no-files-found: error
           retention-days: 30

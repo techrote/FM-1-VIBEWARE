@@ -17,6 +17,7 @@ def build_loader(tc, source, out):
  run([tc / "ld.lld", "--gc-sections", "-e", "_start", "-T", source / "firmware/loader/loader.ld",
       obj / "crt0.o", obj / "loader.o", "-o", elf], cwd=source)
  if run([tc / "llvm-nm", "-u", elf]).strip(): raise RuntimeError("unresolved loader symbols")
+ run([tc / "llvm-readelf", "-h", "-l", "-S", elf], log=obj / "loader-elf.txt")
  image = ram_load_image(elf.read_bytes(), 0x01C0A800, 0x14000)
  sys.path.insert(0, str(source / "tools"))
  buildmod = load_module("dinghy_build", source / "tools/build.py")

@@ -54,6 +54,9 @@ static void recovery_poll(void) { ++rescue_polls; }
 #define lcd_fill(...) ((void)0)
 #define draw_text_box(...) ((void)0)
 #define FM1_ADC_MASTER 0
+#define FS 44100u
+#define HALF_FRAMES 256u
+#define FM1_TICKS_PER_US 24u
 """
 
 TEST = r"""
@@ -108,6 +111,21 @@ int main(void) {
         output_scale(o, 0);
         assert(o[0] == q * 128);
     }
+#if VIBEWARE_MFLASHER_ONLY
+    vw_audio_record(80u);
+    assert(vw_audio_callback_count == 1u && vw_audio_last_us == 3u);
+    assert(vw_audio_worst_us == 3u && !vw_audio_over_budget);
+    vw_audio_record(VW_AUDIO_BUDGET_TICKS);
+    assert(!vw_audio_over_budget);
+    vw_audio_record(VW_AUDIO_BUDGET_TICKS + 1u);
+    assert(vw_audio_over_budget == 1u && vw_audio_callback_count == 3u);
+    uint32_t worst = vw_audio_worst_us;
+    vw_audio_record((uint32_t)(15u - (UINT32_MAX - 8u)));
+    assert(vw_audio_last_us == 1u && vw_audio_worst_us == worst);
+    vw_audio_callback_count = vw_audio_over_budget = UINT32_MAX;
+    vw_audio_record(VW_AUDIO_BUDGET_TICKS + 100u);
+    assert(vw_audio_callback_count == UINT32_MAX && vw_audio_over_budget == UINT32_MAX);
+#endif
     printf("runtime mode %u PASS: recovery/identity/watchdog/write guards, master bounds, 65535 output values\n",
            (unsigned)VIBEWARE_MFLASHER_ONLY);
     return 0;
@@ -136,7 +154,10 @@ def main():
     scaling = re.search(r"o\[i\] \*= 128;", platform)
     if not cleanup or not scaling or '"USE M-FLASHER"' not in recovery:
         raise SystemExit("runtime.patch incomplete")
-    code = PRELUDE + "\n" + function(platform, "platform_poll") + "\n" + function(recovery, "recovery_step")
+    telemetry = re.search(r"#if VIBEWARE_MFLASHER_ONLY\n/\* Callback-only[\s\S]+?\n#endif", platform)
+    if not telemetry or "vw_audio_record(fm1_ticks() - vw_callback_started);" not in platform:
+        raise SystemExit("callback telemetry missing")
+    code = PRELUDE + "\n" + telemetry.group(0) + "\n" + function(platform, "platform_poll") + "\n" + function(recovery, "recovery_step")
     code += "\nstatic void startup_cleanup(void) { " + cleanup.group(0) + " }\n"
     code += "\nstatic void output_scale(int32_t *o, unsigned i) { " + scaling.group(0) + " }\n" + TEST
     with tempfile.TemporaryDirectory(prefix="fm1-runtime-") as temporary:

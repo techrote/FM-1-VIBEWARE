@@ -16,7 +16,44 @@ diff --git a/firmware/src/platform.c b/firmware/src/platform.c
  #define FELUCCA_CDC 0
  #ifndef FELUCCA_UAC
  #define FELUCCA_UAC 1                           /* USB audio to the computer (0: MIDI only, as zp12) */
-@@ -383,7 +391,7 @@
+@@ -363,6 +371,22 @@
+ static void app_audio(int32_t *out, uint32_t n);
+ static void app_main(void);
+ 
++#if VIBEWARE_MFLASHER_ONLY
++/* Callback-only elapsed TIMER4 time. Excludes buffer clear, master scaling,
++ * USB tap and DMA acknowledgment; it is not an underrun or whole-ISR meter. */
++static volatile uint32_t vw_audio_callback_count, vw_audio_last_us;
++static volatile uint32_t vw_audio_worst_us, vw_audio_over_budget;
++#define VW_AUDIO_BUDGET_TICKS ((uint32_t)((UINT64_C(1000000) * FM1_TICKS_PER_US * HALF_FRAMES) / FS))
++static void vw_audio_record(uint32_t ticks)
++{
++    uint32_t us = ticks / FM1_TICKS_PER_US;
++    vw_audio_last_us = us;
++    if (us > vw_audio_worst_us) vw_audio_worst_us = us;
++    if (vw_audio_callback_count != UINT32_MAX) ++vw_audio_callback_count;
++    if (ticks > VW_AUDIO_BUDGET_TICKS && vw_audio_over_budget != UINT32_MAX) ++vw_audio_over_budget;
++}
++#endif
++
+ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) */
+ {
+     uint8_t p;
+@@ -375,7 +399,13 @@
+         for (i = 0; i < HALF_WORDS; i++)
+             o[i] = 0;
+         UAC_ONLY(uac_render_start());
++#if VIBEWARE_MFLASHER_ONLY
++        uint32_t vw_callback_started = fm1_ticks();
++#endif
+         app_audio(o, HALF_FRAMES);
++#if VIBEWARE_MFLASHER_ONLY
++        vw_audio_record(fm1_ticks() - vw_callback_started);
++#endif
+         for (i = 0; i < HALF_WORDS; i++) {
+             int32_t v = (o[i] * master_q12) >> 12;
+             o[i] = v > 32767 ? 32767 : v < -32767 ? -32767 : v;
+@@ -383,7 +413,7 @@
          for (b = 0; b < HALF_FRAMES; b += 32u)
              UAC_ONLY(uac_tap(o + 2u * b, 32u));   /* the computer records what the speaker plays */
          for (i = 0; i < HALF_WORDS; i++)
@@ -25,7 +62,7 @@ diff --git a/firmware/src/platform.c b/firmware/src/platform.c
          fm1_audio_ack_half();
      }
      in_audio = 0;
-@@ -400,7 +408,7 @@
+@@ -400,7 +430,7 @@
      ota_service();
      if (usb.ota_req) {
          usb.ota_req = 0;
@@ -34,7 +71,7 @@ diff --git a/firmware/src/platform.c b/firmware/src/platform.c
              ota_session();                      /* returns only if nothing was committed */
      }
      if (usb.uboot_req) {
-@@ -471,7 +479,8 @@
+@@ -471,7 +501,8 @@
  #else
      flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
  #endif
