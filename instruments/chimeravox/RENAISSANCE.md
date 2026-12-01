@@ -114,7 +114,7 @@ and LEGATO for spectral anticipation.
 
 Try a slow mouth sweep over a long vowel; jump between two notes; raise breath
 during the vowel; compare low and high legato over the same phrase.
-Stress the highest note with maximum mouth/brightness and rapid parameter
+Stress the highest available note with high MOUTH/BREATH and rapid LEGATO
 changes, then PANIC. Compare `voxform-donor.wav` and `voxform-mouth.wav` before
 the equivalent physical A/B. Judge vowel character, dynamics, noise, clicks,
 pitch transitions and whether the live mouth is more useful to perform.
