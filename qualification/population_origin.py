@@ -28,16 +28,35 @@ static unsigned pcm(void){
 static PopAppliedReceipt readback(void){
     PopAppliedReceipt r;assert(read_audio_receipt(&r));return r;
 }
-static PopAdmission submit(uint32_t origin,unsigned revision){
+static PopAdmission submit_note(uint32_t origin,unsigned revision,unsigned note,int missing){
 #ifdef POP_HERALD
     ShEvent e={SH_VERSION,1,SH_CONFLICT,2,1,(uint16_t)revision,0};
     ShPolicy p={SH_ABSTRACT,60,100,0,0};
-    return population_submit_herald(origin,&e,&p,60);
+    return population_companion_submit_herald(origin,missing?0:&e,&p,note);
 #else
     (void)revision;
     vf_plan p;assert(vf_plan_phonemes(&p,"AA1 IY2 UW1")==0);
     CvControls c=wanted.controls;c.pitch=60;
-    return population_submit_chimera(origin,&p,c,60);
+    return population_companion_submit_chimera(origin,missing?0:&p,c,note);
+#endif
+}
+static PopAdmission submit(uint32_t origin,unsigned revision){return submit_note(origin,revision,60,0);}
+static void rejected_ingress(uint32_t token,unsigned revision){
+    const uint32_t w=wr,v=wanted.version,id=event_id,o=overflow,s=slot;
+#ifdef POP_HERALD
+    const unsigned seen=context.seen[1],prev=context.last[1].revision;
+    ShEvent e={SH_VERSION,1,SH_CONFLICT,2,1,(uint16_t)revision,0};
+    assert(population_companion_submit_herald(token,&e,0,60)==POP_REFUSED);
+#endif
+    assert(submit(0,revision)==POP_REFUSED);
+    assert(submit_note(token,revision,35,0)==POP_REFUSED);
+    assert(submit_note(token,revision,85,0)==POP_REFUSED);
+    assert(submit_note(token,revision,316,0)==POP_REFUSED);
+    assert(submit_note(token,revision,UINT32_MAX,0)==POP_REFUSED);
+    assert(submit_note(token,revision,60,1)==POP_REFUSED);
+    assert(wr==w&&wanted.version==v&&event_id==id&&overflow==o&&slot==s);
+#ifdef POP_HERALD
+    assert(context.seen[1]==seen&&context.last[1].revision==prev);
 #endif
 }
 int main(void){
@@ -45,6 +64,7 @@ int main(void){
     sh_init(&context);
 #endif
     assert(pcm()==0);
+    rejected_ingress(0,16384);
     wanted.controls.identity=200;wanted.version++;publish();
     assert(pcm()==0);
     PopAppliedReceipt r=readback();
@@ -52,9 +72,11 @@ int main(void){
     trigger(57);assert(pcm()>0);r=readback();
     assert(r.event_id==1&&r.event_origin==0&&r.active_origin==0&&r.active);
     uint32_t a=population_companion_begin();assert(a&& !population_companion_begin());
+    rejected_ingress(a,16384);
     assert(submit(a,16384)==POP_QUEUED);
     assert(population_companion_end(a)&&!population_companion_end(a));
     assert(submit(a,16385)==POP_REFUSED);
+    rejected_ingress(a,16385);
     assert(pcm()>0);r=readback();
     assert(r.event_id==1&&r.active&&r.active_origin==0&&r.pending==0);
 #ifdef POP_HERALD
@@ -79,6 +101,7 @@ int main(void){
     assert(!r.active&&!r.owner&&!r.active_origin&&r.event_id==5&&r.event_origin==c);
     uint32_t d=population_companion_begin();
     for(unsigned i=0;i<CAP;i++)assert(submit(d,16388+i)==POP_QUEUED);
+    rejected_ingress(d,16400);
     assert(population_companion_end(d));
     uint32_t e=population_companion_begin();
     assert(submit(e,16400)==POP_BUSY);

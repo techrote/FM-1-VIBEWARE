@@ -91,6 +91,19 @@ static PopAdmission population_submit_chimera(uint32_t origin,const vf_plan *p,C
     return pop_chimera_submit(p,c,note,1,enqueue,&origin);
 }
 #endif
+/* Transport-facing admission must not accept standalone origin zero or
+ * narrow an unvalidated wider note. Keep internal standalone trigger separate. */
+#ifdef POP_HERALD
+static PopAdmission population_companion_submit_herald(uint32_t token,const ShEvent *e,const ShPolicy *p,unsigned note){
+    if(!token||token!=companion_origin.live||note<36u||note>84u||!e||!p)return POP_REFUSED;
+    return population_submit_herald(token,e,p,(uint8_t)note);
+}
+#else
+static PopAdmission population_companion_submit_chimera(uint32_t token,const vf_plan *p,CvControls c,unsigned note){
+    if(!token||token!=companion_origin.live||note<36u||note>84u||!p)return POP_REFUSED;
+    return population_submit_chimera(token,p,c,(uint8_t)note);
+}
+#endif
 static void trigger(unsigned note){
     CvControls c=wanted.controls;
     c.pitch=(uint8_t)(note<36?36:note>84?84:note);
