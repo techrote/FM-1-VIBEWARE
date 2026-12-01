@@ -35,6 +35,20 @@ int main(void){
  Xeno2 a,b;xeno2_reset(&a,12,0);b=a;xeno2_object(&a,1,0,0,0);xeno2_object(&b,120,120,0,0);
  int16_t x[4096],y[4096];xeno2_render(&a,x,4096);xeno2_render(&b,y,4096);
  xeno2_strike(&a,51,110);xeno2_strike(&b,51,110);xeno2_render(&a,x,4096);xeno2_render(&b,y,4096);assert(memcmp(x,y,sizeof x));
+ /* Sustained contact must remain audible after the initial strike decays. */
+ for(unsigned scene=0;scene<XENO2_SCENES;scene++){
+  Xeno2 tail;xeno2_reset(&tail,42,scene);xeno2_strike(&tail,48,100);
+  int16_t samples[240];int64_t energy=0;
+  for(unsigned block=0;block<1000u;block++){
+   xeno2_render(&tail,samples,240);
+   if(block>=800u)for(unsigned i=0;i<240;i++)energy+=(int64_t)samples[i]*samples[i];
+  }
+  if(tail.bow)assert(energy>48000LL*50*50);
+  else assert(energy==0);
+  xeno2_release(&tail);
+  for(unsigned block=0;block<300u;block++)xeno2_render(&tail,samples,240);
+  for(unsigned i=0;i<240;i++)assert(samples[i]==0);
+ }
  assert(sounding>100000&&peak<30000);
  printf("xeno2 PASS state=%zu frames=%u peak=%u nonzero=%u hash=%08x\n",sizeof a,6u*1200u*257u,peak,sounding,hash);return 0;
 }

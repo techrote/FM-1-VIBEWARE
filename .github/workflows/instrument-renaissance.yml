@@ -1,0 +1,60 @@
+name: Instrument Renaissance cloud qualification
+on:
+  pull_request:
+    paths:
+      - 'platform/renaissance/**'
+      - 'instruments/**'
+      - '.github/workflows/instrument-renaissance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: renaissance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cc: gcc
+            sanitizer: undefined
+          - os: ubuntu-24.04
+            cc: clang
+            sanitizer: address,undefined
+          - os: windows-latest
+            cc: gcc
+            sanitizer: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source and execute successors
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+          CC: ${{ matrix.cc }}
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          args=()
+          if [ -n "$SANITIZER" ]; then args+=(--sanitizer "$SANITIZER"); fi
+          python platform/renaissance/native.py --cc "$CC" --out renaissance-native "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-native-${{ matrix.os }}-${{ matrix.cc }}
+          path: |
+            renaissance-native/*.json
+            renaissance-native/*.log
+            renaissance-native/*.txt
+            renaissance-native/*.wav
+          if-no-files-found: error

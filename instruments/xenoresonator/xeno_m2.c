@@ -140,7 +140,12 @@ void xeno2_render(Xeno2 *s,int16_t *out,size_t frames){
         if(s->held&&s->bow){
             int32_t relative=(int32_t)s->bow*18-s->im[0]/8;
             int32_t mag=relative<0?-relative:relative;
-            force=relative*(int32_t)s->bow/(96+mag/16);
+            force=relative*(int32_t)s->bow/(768+mag/8);
+            /* Grain is a deterministic surface irregularity in the contact.
+             * It sustains rubbing even when the friction settles at rest. */
+            s->rng^=s->rng<<13;s->rng^=s->rng>>17;s->rng^=s->rng<<5;
+            int32_t grain=(int32_t)(s->rng>>24)-128;
+            force+=grain*(int32_t)s->bow/127;
             if(force>320)force=320;
             if(force< -320)force=-320;
         }
@@ -181,7 +186,9 @@ void xeno2_render(Xeno2 *s,int16_t *out,size_t frames){
         int32_t sum=0;for(unsigned m=0;m<XENO2_MODES;m++)sum+=s->re[m];
         sum/=3; /* soft saturation with hard bound; signed operations stay in range */
         int32_t sample=(int32_t)((int64_t)sum*24000/(24000+(sum<0?-sum:sum)));
-        s->dc_q8+=(sample*256-s->dc_q8)/1024;
+        int32_t dc_error=sample*256-s->dc_q8, dc_step=dc_error/1024;
+        if(!dc_step&&dc_error)dc_step=dc_error>0?1:-1;
+        s->dc_q8+=dc_step;
         sample-=s->dc_q8/256;
         if(sample>30000)sample=30000;
         if(sample< -30000)sample=-30000;

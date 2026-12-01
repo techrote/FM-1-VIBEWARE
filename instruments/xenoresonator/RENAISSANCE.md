@@ -11,7 +11,8 @@ The original instrument source and all frozen donor branches remain unchanged.
 Strike position changes modal nodes and excitation balance between two objects.
 Preparation adds amplitude-dependent modal loss: loud attack and quiet tail
 decay differently. Material morph interpolates mode ratios and losses.
-Bounded stick/slip contact reacts to resonator velocity. Energy history slowly
+Bounded stick/slip contact reacts to resonator velocity; seeded surface grain
+sustains rubbing in scenes whose friction would otherwise settle near silence. Energy history slowly
 detunes prepared matter and relaxes. Fixed-sample control slew and output DC
 removal limit discontinuities and static contact bias.
 
@@ -31,11 +32,17 @@ qualification is asserted. Standalone operation requires no companion.
 ## Author cloud evidence
 
 GCC strict C11 ASan/UBSan PASS: 132-byte host state; 1,850,400 stress frames;
-peak 4,321; 1,773,862 nonzero samples; trace `62c5ddb7`. Exact partitioned
+peak 4,289; 1,442,392 nonzero samples; trace `4e020a66`. Exact partitioned
 PCM/full-state identity, clamping, invalid scene rejection, repeated notes,
 modal/contact/memory bounds, position/preparation contrast and exact panic
-silence pass. Recovered source was rebuilt after a cloud-container restart and
-reproduced identical metrics. No listening, independent QA or target-cost claim.
+silence pass. A further 1,872,000 samples check held 8–10 s tails: all three
+contact scenes exceed 50 PCM RMS, non-contact scenes reach exact silence, and
+all scenes reach exact silence within 3 s after release. This closes a real
+near-silent bowed-tail defect found by a dedicated render, and removes a small
+integer DC residue. Sympathetic Memory is deliberately a much stronger feedback
+regime; its tail RMS is about11,234 PCM, while Bowed Grain and Molten Alloy are
+about290 and172 PCM. This gain contrast needs owner audition. Recovered source
+was rebuilt after a cloud-container restart; the corrected source was tested anew. No listening, independent QA or target-cost claim.
 
 Reproduce in this directory:
 ```sh
