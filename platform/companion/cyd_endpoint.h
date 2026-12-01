@@ -23,6 +23,12 @@ typedef struct {
 } CydState;
 typedef int (*CydApply)(void *, uint8_t op, const uint8_t *payload);
 typedef int (*CydRead)(void *, CydState *);
+/* Optional foreground-only lifecycle, paired and non-reentrant. The wire
+ * session is not a native generation or authentication credential. Open must
+ * acquire the local lease atomically or refuse without side effects; close
+ * must retire it synchronously. Explicit CYD_PANIC still uses CydApply. */
+typedef int (*CydSessionOpen)(void *, uint32_t wire_session);
+typedef void (*CydSessionClose)(void *, uint32_t wire_session);
 typedef struct {
     uint32_t session, last_ms, accepted, rejected, expired;
     uint16_t sequence, reply_sequence;
@@ -30,15 +36,24 @@ typedef struct {
     void *context;
     CydApply apply;
     CydRead read;
+    CydSessionOpen open;
+    CydSessionClose close;
 } CydEndpoint;
 void cyd_endpoint_init(CydEndpoint *, uint8_t source, void *, CydApply, CydRead);
 /* Select a reviewed profile at initialization; unknown identities fail closed.
  * The legacy initializer retains Xenoresonator behavior. No wire negotiation
  * beyond the existing CY1 Discovery/Identity exchange is introduced. */
 int cyd_endpoint_init_profile(CydEndpoint *, uint8_t instrument, uint8_t source, void *, CydApply, CydRead);
+/* Opt in before any receive; initialize only new or disconnected endpoints.
+ * Both hooks or neither are required. Existing profile IDs are unchanged.
+ * Without hooks, disconnect retains the legacy global panic behavior. */
+int cyd_endpoint_init_lifecycle(CydEndpoint *, uint8_t instrument, uint8_t source,
+                                void *, CydApply, CydRead, CydSessionOpen, CydSessionClose);
 /* Returns zero only for another SysEx namespace, otherwise one. reply_size is
  * always initialized; replies never exceed 38 bytes. Unknown/malformed data
- * cannot mutate engine state or extend its lease. */
+ * cannot mutate engine state or extend its lease. Opt-in endpoints also
+ * process elapsed lease expiry before dispatch, even for foreign frames.
+ * Continue calling tick during idle periods and before reply polling. */
 int cyd_endpoint_receive(CydEndpoint *, const uint8_t *, size_t, uint32_t now,
                          uint8_t reply[CYD_ENDPOINT_MAX_FRAME], size_t *reply_size);
 /* Coalesces state replies to the newest accepted command. read may return zero
