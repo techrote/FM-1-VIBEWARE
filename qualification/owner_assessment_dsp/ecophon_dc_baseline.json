@@ -1,0 +1,40 @@
+{
+  "source_commit": "878d2fd333a84d17dd28a13e62904be88df3075c",
+  "ecophon_core_blob": "b64a48903a0d7e6723e02ef1c360745292d9a84a",
+  "workflow_run": 46542287378,
+  "job_id": 142283817954,
+  "job_url": "https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46542287378/job/142283817954",
+  "execution": "Actual C, GCC and Clang nonrecovering UBSan; both numeric and hash receipts match",
+  "dense_species1_fixture": {
+    "frames": 96000,
+    "peak": 4497,
+    "rms": 3039.012578,
+    "mean_pcm": -2999.207698,
+    "fnv32": "1b9ef760"
+  },
+  "mutualism_control_case": {
+    "seed": 42,
+    "preset": 0,
+    "fertility": 180,
+    "sharing": 200,
+    "pressure": 40,
+    "frames": 576000,
+    "peak": 9407,
+    "rms": 1564.419192,
+    "mean_pcm": -637.317333,
+    "fnv32": "ce352d33"
+  },
+  "seasonal_bloom_control_case": {
+    "seed": 42,
+    "preset": 2,
+    "fertility": 180,
+    "sharing": 200,
+    "pressure": 40,
+    "frames": 576000,
+    "peak": 16780,
+    "rms": 4168.117789,
+    "mean_pcm": -1430.572451,
+    "fnv32": "48ba9cd7"
+  },
+  "physical": "NOT RUN"
+}

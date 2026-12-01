@@ -1,0 +1,145 @@
+name: FM-1 owner assessment
+on:
+  push:
+    branches: ['integration/owner-assessment-readiness-001']
+  pull_request:
+    paths:
+      - 'platform/assessment/**'
+      - 'delivery/assessment/**'
+      - 'delivery/grimoire/**'
+      - 'qualification/owner_assessment_dsp/**'
+      - '.github/workflows/owner-assessment.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owner-assessment-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  source-gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Package contract regression
+        run: python3 -m unittest delivery/grimoire/test_mflasher_fwsc.py -v
+      - name: Existing instrument lifecycle and panel regressions
+        run: |
+          for cc in gcc clang; do
+            python3 platform/assessment/host_checks.py --cc "$cc" --output "assessment-evidence/regressions-$cc.json"
+          done
+      - name: Chronomorph and Ecophon numerical and control extremes
+        run: |
+          mkdir -p assessment-evidence
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/chronomorph/chrono.c instruments/ecophon/ecophon.c qualification/owner_assessment_dsp/portfolio_assessment.c -lm -o /tmp/portfolio-assessment
+            /tmp/portfolio-assessment > "assessment-evidence/portfolio-$cc.json"
+            cat "assessment-evidence/portfolio-$cc.json"
+          done
+      - name: Reference tone, mute and amplitude ramps
+        run: |
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all platform/assessment/test_reference.c -o /tmp/reference-test
+            /tmp/reference-test
+          done
+      - name: Actual Grimoire core stress under two sanitizing compilers
+        run: |
+          mkdir -p assessment-evidence
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all instruments/grimoire/orbit.c qualification/owner_assessment_dsp/grimoire_assessment.c -lm -o /tmp/grimoire-assessment
+            /tmp/grimoire-assessment "assessment-evidence/grimoire-$cc" > "assessment-evidence/grimoire-$cc.json"
+            cat "assessment-evidence/grimoire-$cc.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assessment-source-evidence-${{ github.sha }}
+          path: assessment-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  production-build:
+    needs: source-gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm1-assessment-deps
+          key: fm1-owner-deps-v1-cb896562-92f17b28-8fbece73
+      - name: Build actual AC791N applications and verify M-Flasher packages
+        run: python3 platform/assessment/build.py --deps "${{ runner.temp }}/fm1-assessment-deps" --output assessment-build --candidates reference grimoire chronomorph ecophon
+      - name: Confirm clean repeat-build firmware identity
+        run: python3 platform/assessment/check_reproducibility.py --deps "${{ runner.temp }}/fm1-assessment-deps" --build assessment-build --repeat assessment-rebuild
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assessment-build-evidence-${{ github.sha }}
+          path: assessment-build/
+          if-no-files-found: error
+          retention-days: 30
+
+  packaged-virtual:
+    needs: production-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        instrument: [reference, grimoire, chronomorph, ecophon]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-assessment-build-evidence-${{ github.sha }}
+          path: assessment-build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm1-virtual
+          key: fm1-owner-virtual-736aded6-rust195-${{ matrix.instrument }}
+      - name: Actual packaged boot, controls, mute and callback budget
+        run: python3 platform/assessment/virtual.py --build assessment-build --deps "${{ runner.temp }}/fm1-virtual" --instrument "${{ matrix.instrument }}" --output "virtual-evidence/${{ matrix.instrument }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-assessment-virtual-${{ matrix.instrument }}-${{ github.sha }}
+          path: virtual-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  assessment-bundle:
+    needs: [source-gates, production-build, packaged-virtual]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-assessment-build-evidence-${{ github.sha }}
+          path: assessment-build
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-assessment-source-evidence-${{ github.sha }}
+          path: source-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: owner-assessment-virtual-*-${{ github.sha }}
+          merge-multiple: true
+          path: virtual-evidence
+      - name: Assemble and independently inspect the qualified owner bundle
+        run: python3 delivery/assessment/bundle.py assemble --build assessment-build --virtual virtual-evidence --evidence source-evidence --output FM-1-owner-assessment
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-1-owner-assessment-${{ github.sha }}
+          path: FM-1-owner-assessment/
+          if-no-files-found: error
+          retention-days: 90

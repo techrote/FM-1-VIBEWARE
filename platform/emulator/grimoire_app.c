@@ -46,7 +46,7 @@ static void app_main(void) {
             draw_text_box(0,100,240,&FONT_S,overflow?"INPUT FULL / MUTED":s.gate?"PLAYING":"STOPPED",C_WHITE,1);
             draw_text_box(0,144,240,&FONT_S,s.left?(s.manual?"MANUAL TAKEOVER":shapes[shape]):"KEY PITCH / K1 MATERIAL",C_WHITE,1);
             draw_text_box(0,180,240,&FONT_S,"SEQ GESTURE / EDIT RESUME",C_WHITE,1);
-            draw_text_box(0,210,240,&FONT_S,"SEL PRESET / PLAY / HOME",C_WHITE,1);
+            draw_text_box(0,210,240,&FONT_S,"SCL PRESET / PLAY / HOME",C_WHITE,1);
             shown=status;
         }
     }

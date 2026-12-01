@@ -50,10 +50,10 @@ static void app_main(void) {
         if(status!=shown) {
             draw_text_box(0,10,240,&FONT_L,"ECOPHON",C_WHITE,1);
             draw_text_box(0,58,240,&FONT_S,names[status&3u],C_WHITE,1);
-            draw_text_box(0,100,240,&FONT_S,overflow?"INPUT FULL / MUTED":!(status&8u)?"SEL TO RESET":(status&4u)?modes[(status>>4)&7u]:"PAUSED",C_WHITE,1);
+            draw_text_box(0,100,240,&FONT_S,overflow?"INPUT FULL / MUTED":!(status&8u)?"SCL TO RESET":(status&4u)?modes[(status>>4)&7u]:"PAUSED",C_WHITE,1);
             draw_text_box(0,144,240,&FONT_S,editor?"KEY 1-2 CAPTURE / 3-4 RECALL":"K1 FERTILITY / K2 PRESSURE",C_WHITE,1);
             draw_text_box(0,180,240,&FONT_S,editor?memories[valid]:"K3 SHARING / SEQ AUTO",C_WHITE,1);
-            draw_text_box(0,210,240,&FONT_S,editor?"EDIT EXIT / HOME MUTE":"EDIT MEMORY / SEL RESET",C_WHITE,1);
+            draw_text_box(0,210,240,&FONT_S,editor?"EDIT EXIT / HOME MUTE":"EDIT MEMORY / SCL RESET",C_WHITE,1);
             shown=status;
         }
     }
