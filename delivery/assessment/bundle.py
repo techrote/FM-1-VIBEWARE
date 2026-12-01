@@ -38,7 +38,9 @@ def stage(build,deps):
  (build/"NOTICES.txt").write_text(
   "FM-1 VIBEWARE owner-assessment candidate distribution\n\n"
   "The compiled runtime incorporates Dinghy/Felucca/SLOOP GPL-3.0-only code. "
-  "Its license and exact corresponding source accompany this bundle. The "
+  "These combined assessment firmwares and their corresponding source are distributed "
+  "under GPL-3.0-only, with the included OFL/MIT/Apache components under their stated "
+  "licenses. Exact corresponding source accompanies this bundle. The "
   "VIBEWARE source archive contains the original instrument code, explicit "
   "runtime patch, build scripts, package verification and assessment tests. "
   "This delivery does not add a repository-wide license declaration.\n\n"
@@ -50,7 +52,7 @@ def stage(build,deps):
   "No M-VAVE stock firmware, owner backup, account credential, device-specific "
   "factory data or owner-specific key is included. The key 0x980F is the "
   "standard compatibility value in the pinned upstream projects.\n\n"
-  "No mainline merge, public release or physical acceptance is implied.\n")
+  "Release status: owner-assessment candidate. Physical owner acceptance is pending.\n")
  print("Source and notices staged for "+head)
 
 def assemble(build,virtual,evidence,out):
