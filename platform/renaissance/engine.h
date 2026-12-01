@@ -23,15 +23,15 @@ typedef Chrono2 RenCore;
 #include "../../instruments/ecophon/eco_m2.h"
 typedef Eco2 RenCore;
 #define REN_NAME "ECOPHON HABITAT"
-#define REN_LABELS "K1 FERTILE K2 SHARE K3 PRESSURE"
+#define REN_LABELS "K1 FERTILE K2 SHARE K3 PRESS"
 #define REN_EXTRA "GLO PAUSE / EDIT INTERVENE"
 #define REN_SCENES 6u
 #elif REN_KIND==3
 #include "../../instruments/grimoire/orbit_m2.h"
 typedef Orbit2 RenCore;
 #define REN_NAME "GRIMOIRE ORBIT2"
-#define REN_LABELS "K1 GRAVITY K2 ECCENTRIC K3 MEMORY"
-#define REN_EXTRA "GLO FREEZE / REC PATH / SEQ RECALL"
+#define REN_LABELS "K1 GRAVITY K2 ECCEN K3 MEMORY"
+#define REN_EXTRA "GLO FREEZE / REC / SEQ RECALL"
 #define REN_SCENES 6u
 #elif REN_KIND==4
 #include "../../instruments/ferrophase/ferrophase.h"
@@ -44,7 +44,7 @@ typedef Ferro RenCore;
 #include "../../instruments/reservoir/reservoir.h"
 typedef Reservoir RenCore;
 #define REN_NAME "RESERVOIR"
-#define REN_LABELS "K1 PRESSURE K2 VALVES K3 MEMORY"
+#define REN_LABELS "K1 PRESS K2 VALVES K3 MEMORY"
 #define REN_EXTRA "GLO FREEZE / EDIT INJECT"
 #define REN_SCENES 6u
 #elif REN_KIND==6
@@ -58,7 +58,7 @@ typedef VfMouth RenCore;
 #include "../../instruments/chimeravox/renaissance.h"
 typedef CvRenaissance RenCore;
 #define REN_NAME "CHIMERAVOX R"
-#define REN_LABELS "K1 IDENTITY K2 MOUTH K3 COUPLING"
+#define REN_LABELS "K1 IDENTITY K2 MOUTH K3 LINK"
 #define REN_EXTRA "GLO FREEZE / EDIT EXCHANGE"
 #define REN_SCENES 4u
 #else

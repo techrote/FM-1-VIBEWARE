@@ -24,6 +24,13 @@ def call(cmd,log=None,cwd=None,env=None,timeout=1200):
     if r.returncode:raise RuntimeError(f"exit {r.returncode}: {cmd}\n{r.stdout[-12000:]}")
     return r.stdout
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def source_identity(name):
+    paths=["platform/renaissance/app.c","platform/renaissance/engine.h","platform/renaissance/runtime.h",
+           "platform/emulator/rate.h","platform/emulator/elf_xip.py","platform/renaissance/target.py",
+           "platform/renaissance/target_evidence.py"]
+    for source in SPECS[name][1]:
+        paths.extend(["instruments/"+source,"instruments/"+source[:-2]+".h"])
+    return {p:sha(ROOT/p) for p in sorted(set(paths))}
 def checkout(url,path,pin):
     if not (path/".git").exists():
         path.mkdir(parents=True,exist_ok=True);call(["git","init",path])
@@ -76,6 +83,7 @@ def build(name,cache,out,tc):
     call([tc/"llvm-nm","-n",elf],out/"symbols.txt")
     call([tc/"llvm-readelf","-h","-l",elf],out/"elf.txt")
     import sys
+    image.unlink(missing_ok=True) # Regenerate only this disposable derived image.
     call([sys.executable,ROOT/"platform/emulator/elf_xip.py",elf,image],out/"image.json")
     resources=resource_evidence((out/"size.txt").read_text(),(out/"symbols.txt").read_text())
     return image,{"elf_sha256":sha(elf),"xip_sha256":sha(image),"xip_bytes":image.stat().st_size,"resources":resources,
@@ -137,7 +145,12 @@ def main():
     out.mkdir(parents=True,exist_ok=True);cache.mkdir(parents=True,exist_ok=True)
     checkout("https://github.com/zvenson/dinghy.git",cache/"dinghy",DINGHY)
     tc=toolchain(cache);compiler=call([tc/"clang","--version"],out/"compiler.txt")
+    revision=call(["git","rev-parse","HEAD"],cwd=ROOT).strip()
+    dirty=call(["git","status","--porcelain"],cwd=ROOT).splitlines()
+    inputs=source_identity(args.name)
     image,identity=build(args.name,cache,out,tc)
+    assert source_identity(args.name)==inputs,"source changed while target was compiling"
+    identity["source_sha256"]=inputs
     rows={}
     if not args.build_only:
         checkout("https://github.com/joakimeriksson/fm1-emu.git",cache/"emu",EMU)
@@ -152,10 +165,8 @@ def main():
         identity["emulator_version"]=version
         identity["emulator_build_route"]="supplied executable, source pin separately checked" if args.emulator else "fresh --locked Rust 1.95.0 build from checked pin"
         rows=execute(args.name,image,exe,out,cache)
-    revision=call(["git","rev-parse","HEAD"],cwd=ROOT).strip()
-    identity["adapter_sources"]={p:sha(ROOT/p) for p in ["platform/renaissance/app.c","platform/renaissance/engine.h","platform/renaissance/runtime.h","platform/emulator/rate.h","platform/emulator/elf_xip.py","platform/renaissance/target.py","platform/renaissance/target_evidence.py"]}
     receipt={"status":"BUILD_PASS" if args.build_only else "VIRTUAL_TARGET_PASS","instrument":args.name,
-        "source_revision":revision,"source_dirty":call(["git","status","--porcelain"],cwd=ROOT).splitlines(),"dinghy":DINGHY,"emulator":EMU,"compiler_archive":TC_SHA,
+        "source_revision":revision,"source_dirty":dirty,"dinghy":DINGHY,"emulator":EMU,"compiler_archive":TC_SHA,
         "compiler":compiler,"identity":identity,"cases":rows,
         "scope":"actual pi32v2 cloud execution; instruction-clock with timed LCD. Strict cost/alignment/cache model NOT RUN; no physical or M-Flasher evidence"}
     (out/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")

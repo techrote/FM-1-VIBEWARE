@@ -52,7 +52,16 @@ def main():
     if args.sanitizer:flags += ["-O1","-g","-fsanitize="+args.sanitizer,"-fno-sanitize-recover=all"]
     env=os.environ.copy()
     if args.sanitizer=="address,undefined":env.setdefault("ASAN_OPTIONS","detect_leaks=0")
-    sources=set();results={}
+    sources=set((ROOT/"instruments").rglob("*.c"))|set((ROOT/"instruments").rglob("*.h"))
+    sources.update(ROOT/p for p in ["platform/renaissance/engine.h","platform/renaissance/runtime.h",
+        "platform/renaissance/test_runtime.c","platform/renaissance/native.py","platform/emulator/rate.h",
+        "instruments/chronomorph/render_renaissance.py"])
+    def source_hashes():
+        return {f.relative_to(ROOT).as_posix():hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(sources)}
+    inputs=source_hashes()
+    revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    dirty=subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).splitlines()
+    results={}
     for name,files in TESTS.items():
         paths=[ROOT/"instruments"/f for f in files];sources.update(paths)
         exe=out/(name+(".exe" if os.name=="nt" else ".test"))
@@ -83,11 +92,11 @@ def main():
     sources.update(ROOT/p for p in ["platform/renaissance/engine.h","platform/renaissance/runtime.h","platform/renaissance/native.py","platform/emulator/rate.h"])
     sources.update(ROOT/"instruments"/f for f in ["xenoresonator/xeno.c","chronomorph/chrono.c","ecophon/ecophon.c","chronomorph/audition_renaissance.c","chronomorph/render_renaissance.py"])
     compiler=run([args.cc,"--version"],out/"compiler.txt")
-    revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
-    receipt={"status":"PASS","source_revision":revision,"source_dirty":subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).splitlines(),"compiler":compiler,
+    assert source_hashes()==inputs,"source changed during native qualification"
+    receipt={"status":"PASS","source_revision":revision,"source_dirty":dirty,"compiler":compiler,
         "sanitizer":args.sanitizer,"asan_options":env.get("ASAN_OPTIONS"),
         "scope":"cloud native cores; no hardware, listening or target timing claim",
-        "source_sha256":{str(f.relative_to(ROOT)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(sources)},
+        "source_sha256":inputs,
         "tests":results,"audio":{f.relative_to(out).as_posix():analyze(f) for f in sorted(out.rglob("*.wav"))}}
     assert len(receipt["audio"])==53,"incomplete Renaissance gallery"
     (out/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")
