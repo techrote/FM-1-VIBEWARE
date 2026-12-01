@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FM-1 Renaissance · Native audition</title>
+<style>
+:root{color-scheme:dark;--bg:#121717;--panel:#1a2222;--line:#33413f;--text:#edf1e9;--muted:#a8b5ae;--mint:#b7e1c1;--amber:#edc180;--red:#ff9a8d}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% 0%,#25342d 0,transparent 52%),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+main{max-width:1040px;margin:auto;padding:36px 24px 28px}header{display:flex;justify-content:space-between;gap:24px;align-items:flex-start;margin-bottom:26px}.eyebrow{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--mint);font-weight:750}h1{font-size:clamp(27px,4vw,40px);line-height:1.15;font-weight:650;margin:9px 0 12px}p{margin:0}.intro{max-width:680px;color:var(--muted);font-size:15px}.badge{white-space:nowrap;font:700 11px/1.4 system-ui;letter-spacing:.1em;border:1px solid #665842;color:var(--amber);padding:7px 10px;border-radius:5px}
+.panel{border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 20px 70px #0003;overflow:hidden}.choose{padding:23px 25px 21px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:22px}label{display:block;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px}select,input[type=number]{width:100%;border:1px solid #4a5a55;border-radius:8px;color:var(--text);background:#141c1b;padding:11px 12px;font:600 16px system-ui;min-height:46px}select{cursor:pointer}.idea{grid-column:1/-1;color:var(--muted);font-size:14px;margin-top:-7px}
+.macros{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border-bottom:1px solid var(--line)}.macro{padding:23px 24px 24px;background:var(--panel)}.macro-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.macro label{color:var(--mint);margin:0}.value{font-size:29px;font-variant-numeric:tabular-nums;line-height:1.2}.macro input{width:100%;margin:22px 0 9px;accent-color:var(--mint);cursor:pointer}.ends{display:flex;justify-content:space-between;font-size:11px;color:#899b92}
+.perform{display:grid;grid-template-columns:1fr auto;gap:22px;padding:24px 25px;border-bottom:1px solid var(--line)}.notes{display:flex;gap:12px;align-items:flex-end}.notes>div{width:100px}.transport{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}button{border:1px solid #52645c;background:#28372e;color:var(--text);border-radius:9px;font:600 14px system-ui;padding:12px 16px;min-height:46px;cursor:pointer;transition:background .15s,transform .15s}button:hover:not(:disabled){background:#354c3d}button:active:not(:disabled){transform:translateY(1px)}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-offset:3px}.play{background:var(--mint);color:#18301e;border-color:var(--mint);min-width:145px;font-weight:750}.play:hover:not(:disabled){background:#ceefd2}.panic{background:#432b29;border-color:#81534e;color:#ffd9d3;min-width:125px}.panic:hover:not(:disabled){background:#603833}.panic kbd{font-size:10px;border:1px solid #855f59;border-radius:3px;margin-left:7px;padding:2px 3px}.performance-hint{grid-column:1/-1;color:var(--muted);font-size:12px;margin-top:-9px}
+.actions{padding:20px 25px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)}.actions button{font-size:13px;min-height:41px;padding:9px 13px}.actions button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:#284433}.reset{margin-left:auto;background:transparent;color:var(--muted)}
+.monitor{padding:21px 25px;display:grid;grid-template-columns:1fr 1fr;gap:26px;align-items:center}.monitor label{margin-bottom:4px}.gain-row{display:flex;align-items:center;gap:13px}.gain-row input{width:100%;accent-color:var(--amber)}.gain-row output{font-variant-numeric:tabular-nums;color:var(--amber);min-width:35px;font-size:14px}.meter-title{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px}meter{width:100%;height:12px;accent-color:var(--mint)}.state{display:flex;justify-content:space-between;gap:16px;padding:13px 25px;background:#141c1a;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#81998b;margin-right:7px}.live .dot{background:var(--mint);box-shadow:0 0 12px #9ee8b288}.error{color:var(--red)!important}.notes-below{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:23px;font-size:13px;color:var(--muted)}.notes-below strong{color:#cfdad2;font-weight:650}footer{margin-top:22px;font-size:11px;color:#85978c;letter-spacing:.02em}[hidden]{display:none!important}
+@media(max-width:700px){main{padding:23px 15px}header{gap:10px}.badge{font-size:9px;padding:6px}.choose,.perform{padding:20px;gap:16px}.macros{grid-template-columns:1fr}.macro{padding:17px 20px}.macro input{margin:12px 0 5px}.value{font-size:24px}.perform{grid-template-columns:1fr}.transport{align-items:center}.performance-hint{margin-top:0}.notes{gap:18px}.actions{padding:17px 20px}.reset{margin-left:0}.monitor{padding:20px;grid-template-columns:1fr;gap:19px}.notes-below{grid-template-columns:1fr;gap:15px}.state{padding:12px 20px;flex-wrap:wrap}.choose{grid-template-columns:1fr}.idea{margin-top:0}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="eyebrow">FM-1 VIBEWARE · Renaissance</div><h1>Instrument laboratory</h1><p class="intro">Eight actual C instrument cores, ready to explore. Choose a system, press PLAY, then reshape what it does.</p></div><div class="badge">DRAFT / HOLD</div></header>
+<section class="panel" aria-label="Native instrument controls">
+<div class="choose">
+<div><label for="instrument">Instrument</label><select id="instrument" disabled></select></div>
+<div><label for="scene">Scene / regime</label><select id="scene" disabled></select></div>
+<p id="idea" class="idea">Connecting to the local native engine…</p>
+</div>
+<div class="macros">
+<div class="macro"><div class="macro-head"><label id="label0" for="macro0">Macro 1</label><output class="value" id="value0" for="macro0">64</output></div><input type="range" id="macro0" min="0" max="127" value="64" disabled><div class="ends"><span>0</span><span>127</span></div></div>
+<div class="macro"><div class="macro-head"><label id="label1" for="macro1">Macro 2</label><output class="value" id="value1" for="macro1">64</output></div><input type="range" id="macro1" min="0" max="127" value="64" disabled><div class="ends"><span>0</span><span>127</span></div></div>
+<div class="macro"><div class="macro-head"><label id="label2" for="macro2">Macro 3</label><output class="value" id="value2" for="macro2">64</output></div><input type="range" id="macro2" min="0" max="127" value="64" disabled><div class="ends"><span>0</span><span>127</span></div></div>
+</div>
+<div class="perform">
+<div class="notes"><div><label for="note">MIDI note</label><input id="note" type="number" min="36" max="84" value="48"></div><div><label for="velocity">Velocity</label><input id="velocity" type="number" min="1" max="127" value="100"></div></div>
+<div class="transport"><button class="play" id="play" disabled>PLAY / trigger</button><button id="release" disabled>Release note</button><button class="panic" id="panic" disabled>PANIC <kbd>Esc</kbd></button></div>
+<p class="performance-hint">PLAY starts browser audio and excites the selected instrument. Panic clears scheduled audio immediately and stops the native engine.</p>
+</div>
+<div class="actions"><button id="mode" aria-pressed="false" disabled>Mode: off</button><button id="perturb" disabled>Perturb</button><button id="record" hidden>Record path</button><button id="recall" aria-pressed="false" hidden>Recall path</button><button id="restore" class="reset" disabled>Factory restore</button></div>
+<div class="monitor"><div><label for="gain">Preview gain</label><div class="gain-row"><input id="gain" type="range" min="0" max="60" value="15"><output id="gainValue" for="gain">15%</output></div></div><div><div class="meter-title"><span>Native digital peak · before preview gain</span><output id="peak">—</output></div><meter id="meter" min="0" max="32768" value="0"></meter></div></div>
+<div class="state"><span id="status"><span class="dot"></span>Connecting</span><span id="diagnostics">44.1 kHz stereo · actual PCM</span></div>
+</section>
+<div class="notes-below"><p><strong>Native preview · no FM-1 connected.</strong> The server runs the same bounded event queue, C instrument code and sample-rate adapter as this target candidate. Your browser plays the returned PCM.</p><p id="hint"><strong>Try a gesture.</strong> Move one macro through its centre and extremes, change scene while sounding, then perturb or freeze the system.</p></div>
+<footer>This preview can support musical exploration. Physical output, control feel, timing, analogue behaviour and owner acceptance still require an FM-1. Browser buffering is not FM-1 latency. The companion is optional.</footer>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const token=new URLSearchParams(location.hash.slice(1)).get("token")||"";
+let selected=0, info=[], epoch=0, busy=false, connected=false;
+let context=null, gainNode=null, running=false, nextTime=0, pumpTimer=null;
+let controls=Promise.resolve(), macroTimer=null, polling=false;
+const sources=new Set(), pendingMacros=new Map();
+const hardware=["instrument","scene","macro0","macro1","macro2","play","release","mode","perturb","record","recall","restore"];
+function status(text,error=false){
+  $("status").replaceChildren();
+  const dot=document.createElement("span");dot.className="dot";
+  $("status").append(dot,document.createTextNode(text));
+  $("status").classList.toggle("error",error);$("status").classList.toggle("live",running&&!error);
+}
+function enable(){
+  hardware.forEach(id=>$(id).disabled=!connected||busy);
+  $("panic").disabled=!connected;
+}
+async function api(path,body){
+  const options={headers:{"X-Session-Token":token},cache:"no-store"};
+  if(body!==undefined){options.method="POST";options.headers["Content-Type"]="application/json";options.body=JSON.stringify(body);}
+  const response=await fetch(path,options);
+  if(!response.ok){
+    const detail=await response.json().catch(()=>({error:response.statusText}));
+    throw Error(detail.error||"Native request failed.");
+  }
+  return response;
+}
+function stopBuffers(){
+  epoch++;
+  for(const source of sources){try{source.stop();}catch(_){}source.disconnect();}
+  sources.clear();nextTime=context?context.currentTime+0.025:0;
+  clearTimeout(macroTimer);macroTimer=null;pendingMacros.clear();
+}
+function fail(error){
+  running=false;clearTimeout(pumpTimer);stopBuffers();
+  status(error.message||String(error),true);
+}
+function caught(promise){promise.catch(fail);}
+function queueEvent(event,values={}){
+  const e=epoch,k=selected;
+  const next=controls.catch(()=>{}).then(async()=>{
+    if(e!==epoch||k!==selected)return;
+    const response=await api("/api/event",{instrument:k,event,...values});
+    return response.json();
+  });
+  controls=next;return next;
+}
+function update(state,full=false){
+  if(state.instrument!==selected)return;
+  if(full){
+    const spec=info[selected];
+    $("scene").replaceChildren(...spec.scenes.map((name,i)=>new Option(name,String(i))));
+    $("idea").textContent=spec.idea;
+    spec.macros.forEach((name,i)=>$("label"+i).textContent=name);
+    $("perturb").textContent=spec.action;
+    $("record").hidden=$("recall").hidden=selected!==3;
+    $("note").max=selected===4||selected===5?"72":"84";
+    $("note").value=state.note;$("velocity").value=state.velocity;
+    $("hint").replaceChildren();
+    const title=document.createElement("strong");title.textContent="Try a gesture. ";
+    const text=selected===3?"Record a path while the orbit moves, wait at least a second, then recall it and change Memory.":
+      selected===1||selected===2?"Change relationships while the system runs. Note release leaves its generative process running; Panic stops it.":
+      selected>=6?"Choose a scene, trigger its phrase, and move Mouth while a vowel is sounding. Panic cancels the phrase.":
+      selected===4?"Sweep Field across its centre, freeze the domains, then play a fresh note to release the freeze.":
+      selected===5?"Close the Valves, build Pressure, then open the flow. Release stops pumping; Panic drains the system.":
+      "Strike Singing Glass, then try Bowed Grain with Bow enabled. Explore Decay and Bond while the object rings.";
+    $("hint").append(title,document.createTextNode(text));
+  }
+  if(full||(!state.queued&&!state.panic_pending)){
+    if(full||document.activeElement!==$("scene"))$("scene").value=String(state.scene);
+    state.macros.forEach((value,i)=>{
+      if(full||(!pendingMacros.has(i)&&document.activeElement!==$("macro"+i))){
+        $("macro"+i).value=value;$("value"+i).value=value;
+      }
+    });
+    $("mode").textContent=info[selected].mode+": "+(state.mode?"on":"off");
+    $("mode").setAttribute("aria-pressed",Boolean(state.mode));
+    $("recall").setAttribute("aria-pressed",Boolean(state.recall));
+  }
+  $("meter").value=state.peak;
+  $("peak").textContent=state.peak?((20*Math.log10(state.peak/32768)).toFixed(1)+" dBFS"):"silent";
+  $("diagnostics").textContent="44.1 kHz stereo · "+state.processed+" events · "+state.overflows+" overflows · "+state.rejected+" refused";
+}
+let disruptive=Promise.resolve();
+function barrier(action,message){
+  busy=true;enable();stopBuffers();status(message);
+  const task=disruptive.catch(()=>{}).then(async()=>{
+    await controls.catch(()=>{});
+    return action();
+  });
+  disruptive=task;
+  return task.finally(()=>{if(disruptive===task){busy=false;enable();}});
+}
+async function ensureAudio(){
+  if(!context){
+    const AudioContext=window.AudioContext||window.webkitAudioContext;
+    if(!AudioContext)throw Error("This browser does not support Web Audio.");
+    context=new AudioContext();gainNode=context.createGain();
+    gainNode.gain.value=Number($("gain").value)/100;gainNode.connect(context.destination);
+  }
+  await context.resume();
+  if(context.state!=="running")throw Error("Audio permission is paused. Press PLAY again.");
+  if(!running){
+    running=true;nextTime=context.currentTime+0.03;
+    clearTimeout(pumpTimer);pumpTimer=setTimeout(pump,0);
+  }
+}
+async function pump(){
+  if(!running)return;
+  let delay=0;
+  const requestEpoch=epoch,k=selected;
+  try{
+    if(busy||context.state!=="running"||nextTime>context.currentTime+0.10){delay=12;return;}
+    const response=await api("/api/audio?instrument="+k+"&frames=2205");
+    const raw=await response.arrayBuffer();
+    if(requestEpoch!==epoch||k!==selected||busy||!running)return;
+    if(raw.byteLength!==2205*4)throw Error("Native PCM size mismatch.");
+    const view=new DataView(raw),buffer=context.createBuffer(2,2205,44100);
+    for(let channel=0;channel<2;channel++){
+      const destination=buffer.getChannelData(channel);
+      for(let i=0;i<2205;i++)destination[i]=view.getInt16(i*4+channel*2,true)/32768;
+    }
+    const node=context.createBufferSource();node.buffer=buffer;node.connect(gainNode);
+    node.onended=()=>{sources.delete(node);node.disconnect();};
+    sources.add(node);
+    nextTime=Math.max(nextTime,context.currentTime+0.025);node.start(nextTime);nextTime+=buffer.duration;
+  }catch(error){if(requestEpoch===epoch&&!busy&&running)fail(error);}
+  finally{if(running)pumpTimer=setTimeout(pump,delay);}
+}
+function panic(){
+  if(!connected)return Promise.resolve();
+  return barrier(async()=>{
+    await api("/api/event",{instrument:selected,event:"panic"});
+    status("Panic · silent until a new performance");
+  },"Panic · clearing native state");
+}
+function selectInstrument(){
+  if(busy)return Promise.resolve();
+  const kind=Number($("instrument").value);
+  return barrier(async()=>{
+    const response=await api("/api/select",{instrument:kind});
+    selected=kind;update(await response.json(),true);
+    status("Ready · "+info[selected].name);
+  },"Selecting instrument");
+}
+async function play(){
+  if(busy)return;
+  const playEpoch=epoch;
+  await ensureAudio();
+  if(playEpoch!==epoch||busy)return;
+  const high=selected===4||selected===5?72:84;
+  const note=Math.max(36,Math.min(high,Math.trunc(Number($("note").value)||48)));
+  const velocity=Math.max(1,Math.min(127,Math.trunc(Number($("velocity").value)||100)));
+  $("note").value=note;$("velocity").value=velocity;
+  await queueEvent("note",{a:note,b:velocity});
+  if(playEpoch===epoch)status("Playing · "+info[selected].name);
+}
+function flushMacros(){
+  macroTimer=null;
+  const values=[...pendingMacros];pendingMacros.clear();
+  for(const [index,value] of values)caught(queueEvent("parameter",{a:index,b:value}));
+}
+$("instrument").addEventListener("change",()=>caught(selectInstrument()));
+$("scene").addEventListener("change",()=>caught(queueEvent("scene",{a:Number($("scene").value)})));
+for(let i=0;i<3;i++){
+  $("macro"+i).addEventListener("input",()=>{
+    const value=Number($("macro"+i).value);$("value"+i).value=value;
+    pendingMacros.set(i,value);
+    if(!macroTimer)macroTimer=setTimeout(flushMacros,70);
+  });
+}
+$("play").addEventListener("click",()=>caught(play()));
+$("release").addEventListener("click",()=>{
+  const note=Math.max(36,Math.min(84,Math.trunc(Number($("note").value)||48)));
+  caught(queueEvent("release",{a:note}));
+});
+$("panic").addEventListener("click",()=>caught(panic()));
+$("mode").addEventListener("click",()=>caught(queueEvent("freeze",{a:2})));
+$("perturb").addEventListener("click",()=>caught(queueEvent("perturb")));
+$("record").addEventListener("click",()=>caught(queueEvent("record")));
+$("recall").addEventListener("click",()=>caught(queueEvent("recall",{a:2})));
+$("restore").addEventListener("click",()=>caught(barrier(async()=>{
+  await api("/api/event",{instrument:selected,event:"panic"});
+  await api("/api/event",{instrument:selected,event:"reset"});
+  status("Factory restore · press PLAY to explore");
+},"Restoring instrument")));
+$("gain").addEventListener("input",()=>{
+  const value=Number($("gain").value)/100;$("gainValue").value=Math.round(value*100)+"%";
+  if(gainNode)gainNode.gain.setTargetAtTime(value,context.currentTime,0.015);
+});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"){event.preventDefault();caught(panic());}
+});
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden&&running){
+    running=false;clearTimeout(pumpTimer);stopBuffers();
+    caught(panic().then(()=>context.suspend()));
+  }
+});
+window.addEventListener("pagehide",()=>{
+  running=false;stopBuffers();
+  fetch("/api/event",{method:"POST",headers:{"X-Session-Token":token,"Content-Type":"application/json"},
+    body:JSON.stringify({instrument:selected,event:"panic"}),keepalive:true}).catch(()=>{});
+});
+setInterval(async()=>{
+  if(!connected||busy||polling||!running)return;
+  polling=true;
+  try{update(await(await api("/api/state")).json());}catch(error){fail(error);}
+  finally{polling=false;}
+},400);
+(async()=>{
+  try{
+    if(!token)throw Error("Open the complete session URL printed by server.py, including its token.");
+    const state=await(await api("/api/state")).json();info=state.instruments;selected=state.instrument;
+    $("instrument").replaceChildren(...info.map((item,i)=>new Option(item.name,String(i))));
+    $("instrument").value=String(selected);connected=true;update(state,true);enable();
+    status("Ready · press PLAY for native audio");
+  }catch(error){fail(error);}
+})();
+</script>
+</body>
+</html>

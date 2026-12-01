@@ -21,7 +21,11 @@ static int header(FILE *f){
  return fwrite("RIFF",1,4,f)==4&&le32(f,36u+FRAMES*2u)&&fwrite("WAVEfmt ",1,8,f)==8&&le32(f,16)&&le16(f,1)&&le16(f,1)&&le32(f,24000)&&le32(f,48000)&&le16(f,2)&&le16(f,16)&&fwrite("data",1,4,f)==4&&le32(f,FRAMES*2u);
 }
 static void old_drought(Eco *s,unsigned depth){
- for(unsigned p=0;p<ECO_PATCHES;p++)s->resource[p]=(uint16_t)(s->resource[p]*(255u-depth)/255u);
+ /* Match the successor's integer removal exactly, including rounding. */
+ for(unsigned p=0;p<ECO_PATCHES;p++){
+  unsigned removed=s->resource[p]*depth/255u;
+  s->resource[p]=(uint16_t)(s->resource[p]-removed);
+ }
  for(unsigned i=0;i<ECO_AGENTS;i++)s->a[i].energy=(uint16_t)(s->a[i].energy*(255u-depth)/255u);
 }
 int main(int argc,char **argv){

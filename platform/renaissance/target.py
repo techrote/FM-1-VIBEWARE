@@ -93,8 +93,8 @@ def execute(name,image,exe,out,cache):
       "panel":"600-700:N5,900-950:PLAY,2800-2850:PLAY,3600-3650:HOME",
       "panel-repeat":"600-700:N5,900-950:PLAY,2800-2850:PLAY,3600-3650:HOME",
       "intervention":"600-700:N5,900-950:PLAY,1700-1750:SCL,2350-2400:EDIT,2800-2850:PLAY,3600-3650:HOME",
-      "midi":"600:midi:903464,1000:midi:903464,2000:midi:b07800,2600:midi:903964,3600:midi:b07b00",
-      "midi-controls":"600:midi:903464,1000:midi:903464,1300:midi:b0107f,1500:midi:b01100,1700:midi:b0127f,2000:midi:b07800,2600:midi:903964,3600:midi:b07b00",
+      "midi":"600:midi:903464,1000:midi:903464,2000:midi:b07800,2600:midi:903964,3150:midi:803900,3400:midi:903900,3600:midi:b07b00",
+      "midi-controls":"600:midi:903464,1000:midi:903464,1300:midi:b0107f,1500:midi:b01100,1700:midi:b0127f,2000:midi:b07800,2600:midi:903964,3150:midi:803900,3400:midi:903900,3600:midi:b07b00",
     }
     rows={};raws={};env=os.environ.copy();env["FM1_LCD_TIMED"]="1";env.pop("FM1_STRICT",None)
     symbols_text=(out/"symbols.txt").read_text()
@@ -111,6 +111,8 @@ def execute(name,image,exe,out,cache):
         counters=rows[case]["model_evidence"]["counter_values"]
         assert counters["target_input_rejected"]==0,"valid target performance was rejected"
         assert counters["target_events_processed"]>0,"target did not process performance events"
+        if case.startswith("midi"):
+            assert counters["target_events_processed"] >= (8 if case=="midi-controls" else 5),"MIDI notes, releases or macro events missing"
         assert counters["target_audio_peak"]>0,"target peak telemetry did not observe sound"
         assert rows[case]["model_evidence"]["callback_within_model_period"],"callback exceeded the modeled period"
         if case=="panel":

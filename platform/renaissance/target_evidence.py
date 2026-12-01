@@ -33,6 +33,11 @@ def symbols(text):
         if not match:
             continue
         address, kind, name = match.groups()
+        # Lowercase nm kinds are translation-unit-local symbols. Different C
+        # objects may legitimately repeat names such as midi_millihz. This
+        # evidence ABI only uses exported counters and absolute linker symbols.
+        if kind.islower():
+            continue
         if name in result:
             raise ValueError("duplicate symbol: " + name)
         result[name] = int(address, 16)
@@ -169,6 +174,14 @@ def self_test():
     table += "\n01c74000 A _guard0\n01c74100 A _ustack_lo\n01c7a000 A _ustack_top\n01c7a000 A _guard1\n01c7a100 A _sstack_lo\n01c7c000 A _sstack_top\n"
     log = "dump 0x01c08000 (8 words):\n  0x01c08000: 00000064 00011000 00000100 00000100 00000000 00000002 00000011 00002000\n"
     assert dump_args(table) == ["--dump", "0x1c08000", "8"]
+    local_symbols = "02002000 t midi_millihz\n02003000 t midi_millihz\n"
+    assert symbols(table + local_symbols) == symbols(table)
+    try:
+        symbols(table + "01c09000 B target_audio_blocks\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("duplicate exported counter accepted")
     case = case_evidence(log, table)
     assert case["callback_fraction_of_model_period"] == 0.5
     assert not case["model"]["strict_cost_alignment_cache_model"]

@@ -149,8 +149,43 @@ static void macro_isolation(void){
  }
 #endif
 }
+static void foundry_freeze_parity(void){
+#if REN_KIND==4 || REN_KIND==5
+ RenRuntime r;play(&r);int32_t p[8192];
+ submit(&r,REN_FREEZE,1,0);render(&r,p,1);assert(r.engine.frozen&&r.engine.core.frozen);
+ submit(&r,REN_NOTE,55,100);render(&r,p,4096);
+ assert(!r.engine.frozen&&!r.engine.core.frozen);assert(sound(p,4096)>0);
+ /* A first GLO toggle after retrigger must actually freeze the core. */
+ submit(&r,REN_FREEZE,2,0);render(&r,p,1);assert(r.engine.frozen&&r.engine.core.frozen);
+ submit(&r,REN_PANIC,0,0);render(&r,p,257);silent(p,257);
+ assert(!r.engine.frozen&&!r.engine.core.frozen);
+ submit(&r,REN_FREEZE,2,0);render(&r,p,257);silent(p,257);
+ assert(r.engine.frozen&&r.engine.core.frozen);
+#endif
+}
+static void xeno_scene_mode_parity(void){
+#if REN_KIND==0
+ RenRuntime r;play(&r);int32_t p[8192];
+ for(unsigned scene=0;scene<REN_SCENES;scene++){
+  submit(&r,REN_SCENE,scene,0);render(&r,p,1);
+  unsigned scene_bow=r.engine.core.bow_target;
+  assert(r.engine.frozen==(scene_bow!=0u));
+  /* The first GLO toggle acts on the scene's actual configured contact. */
+  submit(&r,REN_FREEZE,2,0);render(&r,p,1);
+  assert(r.engine.frozen==(scene_bow==0u));
+  assert(r.engine.core.bow_target==(scene_bow?0u:100u));
+  unsigned bow=r.engine.core.bow_target,mode=r.engine.frozen;
+  submit(&r,REN_PANIC,0,0);render(&r,p,257);silent(p,257);
+  assert(!r.engine.core.held&&!r.engine.core.contact);
+  assert(r.engine.core.bow_target==bow&&r.engine.frozen==mode);
+  submit(&r,REN_NOTE,48,100);render(&r,p,4096);
+  assert(sound(p,4096)>0);
+  assert(r.engine.core.bow_target==bow&&r.engine.frozen==mode);
+ }
+#endif
+}
 int main(void){
- partition_and_mix();rejected_inputs();panic_priority();scenes_notes_bursts();counter_wrap();fresh_after_panic_barrier();macro_isolation();assert(sounding_frames>10000);
+ partition_and_mix();rejected_inputs();panic_priority();scenes_notes_bursts();counter_wrap();fresh_after_panic_barrier();macro_isolation();foundry_freeze_parity();xeno_scene_mode_parity();assert(sounding_frames>10000);
  printf("runtime PASS kind=%d name=%s bytes=%zu frames=%llu sounding=%u peak=%u hash=%08x\n",REN_KIND,REN_NAME,sizeof(RenRuntime),(unsigned long long)checked_frames,sounding_frames,observed_peak,trace);
  return 0;
 }

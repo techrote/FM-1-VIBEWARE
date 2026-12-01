@@ -186,6 +186,7 @@ static inline void ren_scene(RenEngine*s,unsigned scene){
  s->scene=(uint8_t)(scene%REN_SCENES);
 #if REN_KIND==0
  (void)xeno2_scene(&s->core,s->scene);
+ s->frozen=(uint8_t)(s->core.bow_target!=0u);
 #elif REN_KIND==1
  (void)cm2_scene(&s->core,s->scene);
 #elif REN_KIND==2
