@@ -28,9 +28,13 @@ void cyd_endpoint_init(CydEndpoint *s,uint8_t source,void *context,CydApply appl
     (void)cyd_endpoint_init_profile(s,CYD_XENORESONATOR,source,context,apply,read);
 }
 int cyd_endpoint_init_profile(CydEndpoint *s,uint8_t instrument,uint8_t source,void *context,CydApply apply,CydRead read) {
+    return cyd_endpoint_init_lifecycle(s,instrument,source,context,apply,read,0,0);
+}
+int cyd_endpoint_init_lifecycle(CydEndpoint *s,uint8_t instrument,uint8_t source,void *context,
+                                CydApply apply,CydRead read,CydSessionOpen open,CydSessionClose close) {
     *s=(CydEndpoint){0};
-    if(!profile(instrument))return 0;
-    s->instrument=instrument;s->source=source;s->context=context;s->apply=apply;s->read=read;
+    if(!profile(instrument)||(!open!=!close))return 0;
+    s->instrument=instrument;s->source=source;s->context=context;s->apply=apply;s->read=read;s->open=open;s->close=close;
     return 1;
 }
 int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,uint8_t out[CYD_ENDPOINT_MAX_FRAME],size_t *out_n) {
@@ -40,6 +44,9 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
     unsigned i;
     const Profile *p=profile(s->instrument);
     *out_n=0;
+    /* Opt-in leases expire before dispatch even if the poll tick is late.
+     * Legacy callers retain their established receive/tick ordering. */
+    if(s->close)cyd_endpoint_tick(s,now);
     if(!d||n<4||d[0]!=0xf0||d[1]!=0x7d||d[2]!='C'||d[3]!='Y')return 0;
     if(n<15||n>CYD_ENDPOINT_MAX_FRAME||d[n-1]!=0xf7||n!=15u+d[13]){s->rejected++;return 1;}
     for(i=1;i+1<n;i++)if(d[i]>127){s->rejected++;return 1;}
@@ -51,6 +58,7 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
         if(!p||bytes!=1||d[14]!=s->instrument)code=4;
         else if(s->session && s->session!=session)code=3;
         else if(s->source<1||s->source>3)code=4;
+        else if(!s->session && s->open && !s->open(s->context,session))code=3;
         else {
             if(!s->session){s->session=session;s->sequence=sequence;s->last_ms=now;}
             /* Discovery retry can recover a lost Identity, but an old
@@ -114,7 +122,10 @@ size_t cyd_endpoint_reply(CydEndpoint *s,uint8_t out[CYD_ENDPOINT_MAX_FRAME]) {
 }
 void cyd_endpoint_disconnect(CydEndpoint *s) {
     const uint8_t empty[2]={0,0};
-    if(s->session && s->apply)(void)s->apply(s->context,CYD_PANIC,empty);
+    if(s->session){
+        if(s->close)s->close(s->context,s->session);
+        else if(s->apply)(void)s->apply(s->context,CYD_PANIC,empty);
+    }
     s->session=0;s->reply_pending=0;
 }
 void cyd_endpoint_tick(CydEndpoint *s,uint32_t now) {
