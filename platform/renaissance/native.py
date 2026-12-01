@@ -13,6 +13,16 @@ TESTS = {
  "vocal": ["voxform/voxform.c", "voxform/mouth.c", "tts_population/population.c",
            "chimeravox/renaissance.c", "chimeravox/test_renaissance.c"],
 }
+RUNTIMES = [
+ ("xenoresonator",["xenoresonator/xeno_m2.c"]),
+ ("chronomorph",["chronomorph/chrono_m2.c"]),
+ ("ecophon",["ecophon/eco_m2.c"]),
+ ("grimoire",["grimoire/orbit_m2.c"]),
+ ("ferrophase",["ferrophase/ferrophase.c"]),
+ ("reservoir",["reservoir/reservoir.c"]),
+ ("voxform",["voxform/voxform.c","voxform/mouth.c"]),
+ ("chimeravox",["voxform/voxform.c","voxform/mouth.c","chimeravox/renaissance.c"]),
+]
 def run(command, log, env=None):
     r = subprocess.run(list(map(str,command)),cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
     log.write_text(r.stdout,encoding="utf-8")
@@ -50,18 +60,36 @@ def main():
         cmd=[exe,out] if name=="vocal" else [exe]
         output=run(cmd,out/(name+"-test.log"),env)
         results[name]={"status":"PASS","output":output};print(name+": PASS")
+    for kind,(name,files) in enumerate(RUNTIMES):
+        paths=[ROOT/"instruments"/f for f in files]+[ROOT/"platform/renaissance/test_runtime.c"]
+        sources.update(paths)
+        exe=out/(name+"-runtime"+(".exe" if os.name=="nt" else ".test"))
+        run(flags+[f"-DREN_KIND={kind}"]+paths+["-o",exe],out/(name+"-runtime-compile.log"))
+        output=run([exe],out/(name+"-runtime-test.log"),env)
+        results[name+"-runtime"]={"status":"PASS","output":output};print(name+" runtime: PASS")
     for name in ("ferrophase","reservoir"):
         paths=[ROOT/"instruments"/name/(name+".c"),ROOT/"instruments"/name/"render.c"]
         sources.update(paths);exe=out/(name+"-render"+(".exe" if os.name=="nt" else ""))
         run(flags+paths+["-o",exe],out/(name+"-render-compile.log"))
         run([exe,out/(name+".wav")],out/(name+"-render.log"),env)
+    existing=out/"existing";existing.mkdir(exist_ok=True)
+    run([sys.executable,ROOT/"instruments/chronomorph/render_renaissance.py","--out",existing,"--cc",args.cc],out/"existing-gallery.log",env)
+    grimoire=out/"grimoire";grimoire.mkdir(exist_ok=True)
+    paths=[ROOT/"instruments/grimoire"/f for f in ["orbit.c","orbit_m2.c","render_m2.c"]]
+    exe=out/("grimoire-render"+(".exe" if os.name=="nt" else ""));sources.update(paths)
+    run(flags+paths+["-o",exe],out/"grimoire-render-compile.log")
+    run([exe,grimoire],out/"grimoire-render.log",env)
+    sources.update((ROOT/"instruments").rglob("*.h"))
+    sources.update(ROOT/p for p in ["platform/renaissance/engine.h","platform/renaissance/runtime.h","platform/renaissance/native.py","platform/emulator/rate.h"])
+    sources.update(ROOT/"instruments"/f for f in ["xenoresonator/xeno.c","chronomorph/chrono.c","ecophon/ecophon.c","chronomorph/audition_renaissance.c","chronomorph/render_renaissance.py"])
     compiler=run([args.cc,"--version"],out/"compiler.txt")
     revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
-    receipt={"status":"PASS","source_revision":revision,"compiler":compiler,
+    receipt={"status":"PASS","source_revision":revision,"source_dirty":subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).splitlines(),"compiler":compiler,
         "sanitizer":args.sanitizer,"asan_options":env.get("ASAN_OPTIONS"),
         "scope":"cloud native cores; no hardware, listening or target timing claim",
         "source_sha256":{str(f.relative_to(ROOT)):hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(sources)},
-        "tests":results,"audio":{f.name:analyze(f) for f in sorted(out.glob("*.wav"))}}
+        "tests":results,"audio":{f.relative_to(out).as_posix():analyze(f) for f in sorted(out.rglob("*.wav"))}}
+    assert len(receipt["audio"])==53,"incomplete Renaissance gallery"
     (out/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")
     print("RENAISSANCE_CORE_PASS")
 if __name__=="__main__":main()

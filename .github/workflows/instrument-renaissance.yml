@@ -45,6 +45,7 @@ jobs:
           SANITIZER: ${{ matrix.sanitizer }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git -c core.autocrlf=false checkout-index -a -f
           args=()
           if [ -n "$SANITIZER" ]; then args+=(--sanitizer "$SANITIZER"); fi
           python platform/renaissance/native.py --cc "$CC" --out renaissance-native "${args[@]}"
@@ -53,8 +54,48 @@ jobs:
         with:
           name: renaissance-native-${{ matrix.os }}-${{ matrix.cc }}
           path: |
-            renaissance-native/*.json
-            renaissance-native/*.log
-            renaissance-native/*.txt
-            renaissance-native/*.wav
+            renaissance-native/**/*.json
+            renaissance-native/**/*.log
+            renaissance-native/**/*.txt
+            renaissance-native/**/*.wav
           if-no-files-found: error
+  target:
+    needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        instrument: [xenoresonator, chronomorph, ecophon, grimoire, voxform, chimeravox, ferrophase, reservoir]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and execute the actual target
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+          INSTRUMENT: ${{ matrix.instrument }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python platform/renaissance/target.py --name "$INSTRUMENT" --out renaissance-target --cache "$RUNNER_TEMP/renaissance-deps"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-target-${{ matrix.instrument }}
+          path: renaissance-target/
+          if-no-files-found: error
+  parity:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: renaissance-native-*
+          path: native-captures
+      - run: python3 platform/renaissance/compare.py native-captures
