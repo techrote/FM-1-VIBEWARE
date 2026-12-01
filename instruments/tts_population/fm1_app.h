@@ -8,6 +8,7 @@
 #include "population.h"
 #include "../../platform/companion/population_endpoint.h"
 #include "../../platform/companion/population_receipt.h"
+#include "../../platform/companion/population_wire.h"
 #include "../../platform/companion/population_origin.h"
 #include "rate.h"
 #if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
@@ -275,6 +276,77 @@ static int population_companion_read_canonical(uint32_t token,unsigned source_id
     *out=canonical_receipts[source_id];return 1;
 }
 #endif
+/* Candidate payload dispatch after a validated frame/session/sequence.
+ * Caller supplies the actual live native lease and space for 48 reply bytes.
+ * Immediate correlated response; no coalesced mutation acknowledgement.
+ * Return existing CY1 error code (0 = success). Never activate IDs here. */
+static int population_wire_dispatch(uint32_t token,unsigned op,const uint8_t *p,size_t n,
+        uint8_t *reply_op,uint8_t out[POP_WIRE_MAX],size_t *out_n){
+    if(!reply_op||!out||!out_n)return 1;
+    *out_n=0;
+    if(!token||token!=companion_origin.live)return 3;
+    if(n>POP_WIRE_MAX||(!p&&n))return 1;
+    for(size_t i=0;i<n;i++)if(p[i]>127u)return 1;
+    unsigned admission=3;
+    PopAdmission result;
+    switch(op){
+    case POP_WIRE_PANIC:
+        if(n)return 1;
+        if(!population_companion_panic(token))return 4;
+        break;
+#ifndef POP_HERALD
+    case POP_WIRE_PARAMETER:
+        if(n!=2u)return 1;
+        if(p[0]>POP_PITCH)return 5;
+        if(!population_companion_parameter7(token,p[0],p[1]))return 4;
+        break;
+    case POP_WIRE_CHUNK:
+        if(n<5u||p[0]>POP_TEXT_PHONEMES||!p[3]||p[3]>43u||n!=4u+p[3])return 1;
+        if(!population_companion_text_chunk(token,p[0],(unsigned)p[1]|((unsigned)p[2]<<7),
+                                             (const char *)(p+4),p[3]))return 4;
+        break;
+    case POP_WIRE_COMMIT:
+        if(n!=3u||p[0]>POP_TEXT_PHONEMES)return 1;
+        result=population_companion_text_commit_current(token,p[0],(unsigned)p[1]|((unsigned)p[2]<<7));
+        if(result==POP_BUSY)return 7;
+        if(result!=POP_QUEUED)return 4;
+        admission=1;
+        break;
+#else
+    case POP_WIRE_HERALD:{
+        ShEvent e;ShPolicy policy;uint8_t note;
+        if(n!=POP_DEFAULT_BYTES)return 1;
+        if(!pop_wire_default_decode(p,n,&e,&policy,&note))return 4;
+        result=population_companion_submit_herald(token,&e,&policy,note);
+        if(result==POP_BUSY)return 7;
+        if(result==POP_REFUSED)return 4;
+        admission=result==POP_SUPPRESSED?2u:1u;
+        break;
+    }
+    case POP_WIRE_CANONICAL_QUERY:{
+        PopCanonicalReceipt r;
+        if(n!=1u)return 1;
+        if(p[0]>=SH_SOURCES)return 5;
+        if(population_companion_read_canonical(token,p[0],&r)){
+            if(!pop_wire_canonical_encode(out,POP_CANONICAL_BYTES,&r.event,r.active))return 4;
+            *out_n=POP_CANONICAL_BYTES;
+        }
+        *reply_op=POP_WIRE_CANONICAL_REPLY;return 0;
+    }
+#endif
+    case POP_WIRE_APPLIED_QUERY:{
+        PopAppliedReceipt r;
+        if(n!=1u)return 1;
+        if(p[0]>1u)return 5;
+        int ready=population_companion_read_audio(token,&r);
+        *out_n=pop_wire_applied_encode(out,p[0],token,ready?&r:0);
+        if(!*out_n)return 4;
+        *reply_op=POP_WIRE_APPLIED_REPLY;return 0;
+    }
+    default:return 4;
+    }
+    out[0]=(uint8_t)admission;*out_n=1;*reply_op=POP_WIRE_ADMISSION;return 0;
+}
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
 }

@@ -11,6 +11,7 @@ DRIVER = r'''
 #include <stdint.h>
 #include "population_endpoint.h"
 #include "population_receipt.h"
+#include "population_wire.h"
 #include "population_origin.h"
 #include "rate.h"
 #define RING_PUBLISH() ((void)0)
@@ -465,6 +466,66 @@ int main(void){
     assert(population_companion_end(policy_token));assert(pcm()==0);
     puts("HERALD_LENGTH_POLICY_PASS");
 #endif
+    /* Candidate payload dispatcher exercises actual app/core, not a second
+     * model. Test both selector readiness and immutable historical identity. */
+    uint32_t wire_token=population_companion_begin();assert(wire_token);
+    uint8_t response[POP_WIRE_MAX]={0},op=0,query=0;
+    size_t response_n=0;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(op==POP_WIRE_APPLIED_REPLY&&response_n==1&&response[0]==0);
+    assert(population_wire_dispatch(0,POP_WIRE_PANIC,0,0,&op,response,&response_n)==3);
+#ifdef POP_HERALD
+    uint8_t payload[POP_DEFAULT_BYTES]={0};
+    ShEvent next_event={SH_VERSION,1,SH_CONFLICT,2,1,16713,0};
+    assert(pop_wire_event_encode(payload,POP_EVENT_BYTES,&next_event));
+    payload[11]=SH_ABSTRACT;payload[12]=84;payload[13]=72;payload[14]=1;payload[15]=36;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_HERALD,payload,sizeof payload,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response_n==1&&response[0]==1);
+    query=1;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_CANONICAL_QUERY,&query,1,&op,response,&response_n));
+    assert(op==POP_WIRE_CANONICAL_REPLY&&response_n==POP_CANONICAL_BYTES&&response[11]==1);
+    ShEvent canonical_event;assert(pop_wire_event_decode(response,POP_EVENT_BYTES,&canonical_event)&&canonical_event.revision==16713);
+#else
+    const uint8_t pitch[]={POP_PITCH,127};
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_PARAMETER,pitch,sizeof pitch,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response_n==1&&response[0]==3);
+    const uint8_t chunk[]={POP_TEXT_PHONEMES,0,0,3,'A','A','1'};
+    const uint8_t commit[]={POP_TEXT_PHONEMES,3,0};
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_CHUNK,chunk,sizeof chunk,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response[0]==3);
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_COMMIT,commit,sizeof commit,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response[0]==1);
+    assert(population_wire_dispatch(wire_token,POP_WIRE_COMMIT,commit,sizeof commit,&op,response,&response_n)==4);
+#endif
+    assert(pcm()>0);r=readback();query=0;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(op==POP_WIRE_APPLIED_REPLY&&response_n==POP_WIRE_CURRENT_BYTES&&response[13]==84);
+    assert(response[14]==1&&response[15]==r.owner&&response[28]==2);
+    assert(response[1]+128u*response[2]==r.controls.identity);
+    assert(response[5]+128u*response[6]==r.controls.rate);
+    query=1;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(response_n==POP_WIRE_HISTORY_BYTES&&response[1]==1&&response[23]==2);
+#ifdef POP_HERALD
+    assert(pop_wire_event_decode(response+2,POP_EVENT_BYTES,&canonical_event)&&canonical_event.revision==16713);
+#else
+    for(unsigned j=2;j<13;j++)assert(response[j]==0);
+#endif
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_PANIC,0,0,&op,response,&response_n)&&response[0]==3);
+    assert(pcm()==0);
+    assert(population_companion_end(wire_token));
+    uint32_t fresh_wire=population_companion_begin();assert(fresh_wire);
+    assert(population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n)==3);
+    assert(!population_wire_dispatch(fresh_wire,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n)&&response_n==1);
+    assert(pcm()==0);
+    assert(!population_wire_dispatch(fresh_wire,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(response_n==POP_WIRE_HISTORY_BYTES&&response[23]==3);
+    r=readback();r.event_id=UINT32_MAX;r.event_version=0x80000000u;
+    assert(pop_wire_applied_encode(response,1,fresh_wire,&r)==POP_WIRE_HISTORY_BYTES);
+    for(unsigned j=13;j<17;j++)assert(response[j]==127);
+    assert(response[17]==15&&response[22]==8);
+    assert(population_companion_end(fresh_wire)&&pcm()==0);
+    puts("POPULATION_TYPED_DISPATCH_PASS");
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");
