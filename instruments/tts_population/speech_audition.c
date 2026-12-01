@@ -30,6 +30,13 @@ static int silence(FILE *f,Chimera *v,uint32_t *frames,unsigned n) {
 static int phrase(FILE *f,Chimera *v,const vf_plan *p,CvControls c,uint32_t *total) {
     uint32_t frames=0; unsigned peak=0;
     if(!cv_controls(v,c)||!cv_start(v,p))return 0;
+    /* A valid SIL/PAU-only plan is a timed rest, not a failed render. */
+    int expect_silence = c.effort == 0;
+    if (!expect_silence) {
+        expect_silence = 1;
+        for (unsigned i=0;i<p->count;++i)
+            if (p->segments[i].phoneme != VF_PH_SIL) { expect_silence=0; break; }
+    }
     while(cv_busy(v)) {
         if(frames>=VF_RATE*400u||v->carrier.segment_index!=v->harmonic.segment_index||
            v->carrier.segment_pos!=v->harmonic.segment_pos)return 0;
@@ -38,7 +45,7 @@ static int phrase(FILE *f,Chimera *v,const vf_plan *p,CvControls c,uint32_t *tot
         if(mag>peak)peak=mag;
         ++frames;
     }
-    if(!frames||(c.effort==0?peak!=0:peak==0))return 0;
+    if(!frames||(expect_silence?peak!=0:peak==0))return 0;
     printf("start=%u frames=%u peak=%u\n",(unsigned)*total,(unsigned)frames,peak);
     *total+=frames;return 1;
 }
