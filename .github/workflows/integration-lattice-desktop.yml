@@ -1,0 +1,67 @@
+name: Integration Sympathetic Lattice desktop workshop
+on:
+  pull_request:
+    paths:
+      - 'integration/lattice-desktop/**'
+      - '.github/workflows/integration-lattice-desktop.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-lattice-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard exact base and retrieve pinned source
+        run: |
+          set -euo pipefail
+          BASE=42a12cc319f80826a0158acb6323fdb86a437c37
+          PIN=818a9e03b3ebb8b515b1d21933cd699df33cadc4
+          git merge-base --is-ancestor "$BASE" HEAD
+          test "$(git diff --no-renames --name-status "$BASE" HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/integration-lattice-desktop.yml integration/lattice-desktop/package.py)"
+          mkdir -p source-input receipts
+          for f in bridge_score.c bridge_score_example.txt resonant_bridge.h; do
+            git show "$PIN:instruments/xenoresonator/$f" > "source-input/$f"
+          done
+          git rev-parse HEAD > receipts/revision.txt
+          gcc --version > receipts/compiler.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-keys-desktop-windows
+          run-id: 46854994353
+          github-token: ${{ github.token }}
+          path: base-input
+      - name: Build pinned optional score workshop
+        run: |
+          set -euo pipefail
+          python integration/lattice-desktop/package.py build base-input/VIBEWARE-keys-desktop-Windows.zip VIBEWARE-lattice-desktop-Windows.zip source-input | tee receipts/build.txt
+      - name: Execute extracted native package delta
+        run: |
+          set -euo pipefail
+          python integration/lattice-desktop/package.py probe VIBEWARE-lattice-desktop-Windows.zip | tee receipts/probe.txt
+          sha256sum VIBEWARE-lattice-desktop-Windows.zip > receipts/package-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-lattice-desktop-windows
+          path: VIBEWARE-lattice-desktop-Windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-lattice-desktop-receipts
+          path: receipts/
+          if-no-files-found: warn
