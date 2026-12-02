@@ -607,6 +607,32 @@ int main(void){
     assert(!lease.token&&!companion_origin.live&&pcm()==0);
     puts("POPULATION_FRAMED_CANDIDATE_PASS");
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
+#ifdef POP_HERALD
+    /* Actual local PLAY result: suppressing an unchanged SIGNAL after panic
+     * advances canonical context, never queues audio or changes history. */
+    source=0;kind=SH_SIGNAL;urgency=(context.last[source].urgency+1u)%4u;
+    assert(trigger(57)==POP_QUEUED);
+    assert(pcm()>0);panic_now();assert(pcm()==0);
+    r=readback();
+    unsigned revision=context.last[source].revision;
+    uint32_t prior_id=r.event_id, prior_version=wanted.version, prior_wr=wr;
+    PopAdmission local_result=trigger(57);
+    assert(local_result==POP_SUPPRESSED);
+    assert(!strcmp(population_panel_play_line(local_result),"PLAY: SUPPRESSED"));
+    assert(canonical_receipts[source].event.revision==revision+1u);
+    assert(wr==prior_wr&&wanted.version==prior_version&&pcm()==0);
+    r=readback();assert(r.event_id==prior_id&&r.muted&&!r.active&&!r.pending);
+    panel_check(r,0,"AUDIO MUTED");
+    urgency=(urgency+1u)%4u;
+    assert(trigger(57)==POP_QUEUED&&pcm()>0);
+    assert(readback().event_id==prior_id+1u);
+    assert(!strcmp(population_panel_play_line(POP_QUEUED),"PLAY: QUEUED"));
+    assert(!strcmp(population_panel_play_line(POP_BUSY),"PLAY: BUSY"));
+    assert(!strcmp(population_panel_play_line(POP_REFUSED),"PLAY: REFUSED"));
+    assert(!*population_panel_play_line(POP_PLAY_NONE));
+    panic_now();assert(pcm()==0);
+    puts("HERALD_LOCAL_PLAY_FEEDBACK_PASS");
+#endif
     puts("POPULATION_APPLIED_PANEL_PASS");
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");
