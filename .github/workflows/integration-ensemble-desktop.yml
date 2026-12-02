@@ -1,0 +1,65 @@
+name: Integration ensemble desktop workshop
+on:
+  pull_request:
+    paths:
+      - 'integration/ensemble-desktop/**'
+      - '.github/workflows/integration-ensemble-desktop.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-ensemble-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard exact delivery and ensemble source pins
+        run: |
+          set -euo pipefail
+          BASE=726fa0d0e04cdccf85419b1d677600e6f9030419
+          test "$(git rev-parse "$BASE^{tree}")" = 63883681b46c1bb882cc7ab532cb173010f379a3
+          git merge-base --is-ancestor "$BASE" HEAD
+          test "$(git rev-parse c7bc1724c90eb8f6eecf464776a6101167cbe716^{tree})" = aed6a0f0dd798fe442c7321a7ecd823d1729f75b
+          test "$(git diff --no-renames --name-status "$BASE" HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/integration-ensemble-desktop.yml integration/ensemble-desktop/package.py)"
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-corrected-desktop-windows
+          run-id: 46819794901
+          github-token: ${{ github.token }}
+          path: base-input
+      - name: Build actual pinned ensemble and additive collection
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          git rev-parse HEAD > receipts/revision.txt
+          gcc --version > receipts/compiler.txt
+          python integration/ensemble-desktop/package.py build base-input/VIBEWARE-corrected-desktop-Windows.zip VIBEWARE-ensemble-desktop-Windows.zip . | tee receipts/build.txt
+      - name: Execute extracted score, editable project and integrity probe
+        run: |
+          set -euo pipefail
+          python integration/ensemble-desktop/package.py probe VIBEWARE-ensemble-desktop-Windows.zip | tee receipts/probe.txt
+          sha256sum VIBEWARE-ensemble-desktop-Windows.zip > receipts/package-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-ensemble-desktop-windows
+          path: VIBEWARE-ensemble-desktop-Windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-ensemble-desktop-receipts
+          path: receipts/
+          if-no-files-found: error
