@@ -95,10 +95,15 @@ def render_score(root, manifest, workspace, kind, score, *, compare=False, smoot
                     raise RuntimeError('Incomplete or unexpected PCM output')
             (run / (stem + ('.csv' if kind == 'habitat' else '.log'))).write_bytes(cp.stdout)
             outputs.append({'file': out.name, 'frames': frames, 'rate': rate,
-                            'sha256': sha(out), 'duration_seconds': frames / rate})
+                            'sha256': sha(out), 'duration_seconds': frames / rate,
+                            'renderer_args': args,
+                            'applied_lattice': {'smoothing': int(args[1]), 'coupling': int(args[2])}
+                            if kind == 'lattice' else None})
         receipt = {'collection_head': HEAD, 'workshop': kind, 'score_sha256': sha(score_path),
                    'renderer_sha256': sha(command), 'execution': 'Linux native test' if native_test_exe else 'Windows packaged renderer',
-                   'compare': compare, 'smoothing': smooth, 'coupling': coupling, 'outputs': outputs}
+                   'receipt_schema': 2, 'compare': compare,
+                   'requested_lattice': {'smoothing': smooth, 'coupling': coupling}
+                   if kind == 'lattice' else None, 'outputs': outputs}
         (run / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
         return run, outputs
     except BaseException:
@@ -120,7 +125,7 @@ def gui(root, manifest, workspace):
     kind = tk.StringVar(value='habitat'); chooser = ttk.Combobox(top, textvariable=kind, values=list(WORKSHOPS), state='readonly', width=15); chooser.pack(side='left')
     smooth = tk.IntVar(value=1); coupling = tk.IntVar(value=127); compare = tk.BooleanVar(value=True)
     settings = ttk.Frame(main); settings.pack(fill='x', pady=5)
-    ttk.Checkbutton(settings, text='Lattice: smooth', variable=smooth).pack(side='left')
+    ttk.Checkbutton(settings, text='Smooth (single Lattice take only)', variable=smooth).pack(side='left')
     ttk.Label(settings, text='Coupling').pack(side='left', padx=(12, 2))
     ttk.Spinbox(settings, from_=0, to=127, textvariable=coupling, width=5).pack(side='left')
     ttk.Checkbutton(settings, text='Render matched hard / smooth / coupled', variable=compare).pack(side='left', padx=12)
@@ -197,7 +202,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('collection', type=Path); p.add_argument('workspace', type=Path)
     p.add_argument('--workshop', choices=WORKSHOPS); p.add_argument('--score', type=Path)
-    p.add_argument('--compare', action='store_true'); p.add_argument('--smooth', type=int, choices=[0,1], default=1)
+    p.add_argument('--compare', action='store_true', help='Lattice: fixed hard, smooth and coupled modes'); p.add_argument('--smooth', type=int, choices=[0,1], default=1, help='Single Lattice take only; comparison uses fixed smoothing per output')
     p.add_argument('--coupling', type=int, default=127)
     a = p.parse_args(); root, manifest = verify_collection(a.collection); workspace = external_workspace(root, a.workspace)
     if a.workshop:
