@@ -1,10 +1,55 @@
 // SPDX-License-Identifier: MIT
 // Actual pinned target USB pressure witness; no firmware or emulator modifications.
 // Ordinary MIDI notes are pipelined; exactly one CY1 request is outstanding.
+// Read-only, exact-image queue observation; never write target RAM or alter its scheduler.
 use fm1_soc::machine::{Machine, Options};
 use std::{fs, path::Path};
 
 const SID:u32=0x12641;
+// Local OBJECT symbols, 4 bytes each, section .bss, authenticated target ZIP
+// 0d14a439567d3a843f932f763acb190a63a086d3d2dfa9e38b50eca7229986f2.
+// Offsets from fm1_soc::RAM_BASE (not general FM-1 addresses).
+// ELF SHA256: Chimera 189ec2feae6139d9a2dcb63e78d6f4f3206cf25ec0916e783dac6660738713e3
+// Herald aaf2962a67881370a036c4a4b84f71ecad0ad6fd2b2f7ab175bbcc095008b02f.
+// Order: rd, wr, overflow, event_id, target_audio_blocks.
+struct Probe {
+    offsets:[u32;5],
+    first:Option<[u32;5]>,
+    last:Option<[u32;5]>,
+    peak:u32,
+    full_samples:u32,
+}
+impl Probe {
+    fn new(herald:bool)->Self{
+        Self{offsets:if herald{[0xcc58,0xcc68,0xccd8,0xca08,0xcc78]}
+                     else{[0xcdb0,0xcdc0,0xce34,0xcb5c,0xcdd0]},
+             first:None,last:None,peak:0,full_samples:0}
+    }
+    fn sample(&mut self,m:&Machine)->u32{
+        let state=self.offsets.map(|o|{
+            assert!(o%4==0 && (o as usize)+4<=m.soc.ram.len());
+            m.soc.ram.read32(o)
+        });
+        let depth=state[1].wrapping_sub(state[0]);
+        assert!(depth<=4,"actual target FIFO bound");
+        self.peak=self.peak.max(depth);
+        if depth==4 {self.full_samples+=1;}
+        if self.first.is_none(){self.first=Some(state);}
+        if self.last!=Some(state){
+            println!("QUEUE_SAMPLE ms={} cycles={} rd={} wr={} depth={} overflow={} event_id={} audio_blocks={}",
+                     m.soc.periph.ms(),m.soc.periph.cycles,state[0],state[1],depth,state[2],state[3],state[4]);
+            self.last=Some(state);
+        }
+        depth
+    }
+    fn summary(&self,trial:usize)->String{
+        let a=self.first.expect("initial queue sample");
+        let b=self.last.expect("final queue sample");
+        format!("QUEUE_SUMMARY trial={trial} peak={} full_samples={} producer_delta={} consumer_delta={} overflow_delta={} audio_blocks_delta={}",
+            self.peak,self.full_samples,b[1].wrapping_sub(a[1]),b[0].wrapping_sub(a[0]),
+            b[2].wrapping_sub(a[2]),b[4].wrapping_sub(a[4]))
+    }
+}
 fn advance(m:&mut Machine,ms:u64){
     let end=m.soc.periph.ms()+ms;
     while m.soc.periph.ms()<end {m.run(8192).expect("target CPU execution");}
@@ -17,12 +62,16 @@ fn frame(op:u8,seq:u16,p:&[u8])->Vec<u8>{
     f.extend(p);f.push(0xf7);f
 }
 fn request(m:&mut Machine,op:u8,seq:u16,p:&[u8])->(u8,Vec<u8>){
+    request_probed(m,op,seq,p,None)
+}
+fn request_probed(m:&mut Machine,op:u8,seq:u16,p:&[u8],mut probe:Option<&mut Probe>)->(u8,Vec<u8>){
     assert!(m.soc.usb.midi_take().is_empty(),"unexpected stale response");
     let f=frame(op,seq,p);
     let sent=m.soc.periph.ms();
     m.soc.usb.midi_send(&f);
     while m.soc.periph.ms()<sent+500 {
-        m.run(8192).expect("actual USB target");
+        m.run(if probe.is_some(){512}else{8192}).expect("actual USB target");
+        if let Some(q)=probe.as_deref_mut(){q.sample(m);}
         let replies=m.soc.usb.midi_take();
         if !replies.is_empty(){
             assert_eq!(replies.len(),1,"ambiguous response");
@@ -92,31 +141,51 @@ fn main(){
         expect(&mut m,&mut seq,12,&accepted,13,&[1]);
         expect(&mut m,&mut seq,14,&[3],15,&canonical(&accepted));
     }
-    // CAP=4; the pinned emulator packs standard MIDI messages into USB OUT
-    // packets without advancing the CPU. Vary count and relative phase of the
-    // single typed request. The ordinary MIDI sources never touch Herald source3.
-    // No writes to target memory, interrupt masking or scheduler changes.
-    for trial in 0..24 {
+    // Distinct occupancy-triggered pressure: use observed real queue depth,
+    // not guessed wall-clock phase. Each trial has one typed request in flight.
+    // The ordinary MIDI sources never touch Herald source3.
+    let mut summaries=String::new();
+    let mut global_peak=0;
+    for trial in 0..6usize {
         expect(&mut m,&mut seq,8,&[],13,&[3]);advance(&mut m,100);
         if !herald {
             expect(&mut m,&mut seq,5,&[6,0],13,&[3]);
             expect(&mut m,&mut seq,10,&chunk,13,&[3]);
         }
+        if !herald {
+            // Compare text bank with shorter direct phoneme bank.
+            m.soc.usb.midi_send(&[0xc0,if trial<3{0}else{3}]);
+            advance(&mut m,60);
+        }
         assert_eq!(m.soc.usb.midi_pending(),0);
-        let n=[8,12,15][trial%3];
-        let phase=(trial/3)%4;
-        advance(&mut m,(trial%5) as u64);
+        let n=[16,32,64][trial%3];
+        let mut probe=Probe::new(herald);
+        assert_eq!(probe.sample(&m),0,"idle before pressure");
         for i in 0..n {
             // All three Herald notes are CONFLICT, sources 0..2. Unlike
             // duplicate SIGNAL, each is a planned event. Ordinary MIDI is
             // independently owned standalone input, not companion traffic.
             m.soc.usb.midi_send(&[0x90,48+(i%3) as u8,100]);
         }
-        println!("trial={trial} notes={n} phase_ms={phase} queued_usb_packets={}",m.soc.usb.midi_pending());
-        advance(&mut m,phase as u64);
+        println!("trial={trial} notes={n} queued_usb_packets={}",m.soc.usb.midi_pending());
+        let deadline=m.soc.periph.ms()+if trial<3{12}else{35};
+        let mut depth=probe.sample(&m);
+        // Observe between short real execution slices. Do not hold or modify
+        // the audio consumer. Send immediately at first observed full depth.
+        while depth<4 && m.soc.periph.ms()<deadline{
+            m.run(512).expect("observed target execution");
+            depth=probe.sample(&m);
+        }
+        println!("TYPED_SEND trial={trial} observed_depth={depth} pending_usb_packets={}",m.soc.usb.midi_pending());
         let proposed=event(revision+1,revision);
         let (op,payload):(u8,&[u8])=if herald{(12,&proposed)}else{(11,&commit)};
-        let result=next(&mut m,&mut seq,op,payload);
+        seq+=1;
+        let result=request_probed(&mut m,op,seq,payload,Some(&mut probe));
+        let summary=probe.summary(trial);
+        println!("{summary}");
+        summaries.push_str(&summary);summaries.push('\n');
+        global_peak=global_peak.max(probe.peak);
+        fs::write(out.join("queue-observations.txt"),&summaries).unwrap();
         if result==(13,vec![1]){
             if herald {
                 accepted=proposed;revision+=1;
@@ -162,6 +231,6 @@ fn main(){
         fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_PASS instrument={} trial={trial} busy_seq={busy_seq} prior_id={prior_id} retried_id={}\n",args[1],event_id(&hist))).unwrap();
         println!("VIRTUAL_FIFO_RETRY_PASS {}",args[1]);return;
     }
-    fs::write(out.join("result.txt"),"VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in bounded mixed-input pressure; not PASS\n").unwrap();
+    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in occupancy-triggered mixed-input pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
     panic!("VIRTUAL_FIFO_RETRY_NOT_REACHED");
 }
