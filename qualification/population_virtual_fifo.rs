@@ -4,6 +4,7 @@
 // Pinned emulator usb.rs::midi_frame sends up to 16 event packets per OUT.
 // Read-only, exact-image queue observation; never write target RAM or alter its scheduler.
 use fm1_soc::machine::{Machine, Options};
+use fm1_soc::periph::{Action,key_id};
 use std::{fs, path::Path};
 
 const SID:u32=0x12641;
@@ -62,14 +63,30 @@ fn frame(op:u8,seq:u16,p:&[u8])->Vec<u8>{
     f.extend([seq as u8&127,(seq>>7) as u8,p.len() as u8]);
     f.extend(p);f.push(0xf7);f
 }
-fn request(m:&mut Machine,op:u8,seq:u16,p:&[u8])->(u8,Vec<u8>){
-    request_probed(m,op,seq,p,None)
+// Separate natural input path: panel keys N4..6 (CHANGE) and N8..10
+// (CONFLICT) address only standalone sources 0..2, never typed source 3.
+// A second chord is delivered only if the typed reply is still outstanding.
+// This uses the pinned emulator panel input API, not target RAM or IRQ control.
+fn panel_chord(m:&mut Machine,down:bool){
+    for k in [4u8,5,6,8,9,10] {
+        let id=key_id(&format!("N{k}")).expect("pinned matrix key");
+        assert_eq!(id,14+k);
+        m.soc.periph.apply(&Action::Key{id,down});
+    }
 }
-fn request_probed(m:&mut Machine,op:u8,seq:u16,p:&[u8],mut probe:Option<&mut Probe>)->(u8,Vec<u8>){
+fn request(m:&mut Machine,op:u8,seq:u16,p:&[u8])->(u8,Vec<u8>){
+    request_probed(m,op,seq,p,None,false)
+}
+fn request_probed(m:&mut Machine,op:u8,seq:u16,p:&[u8],mut probe:Option<&mut Probe>,panel_pressure:bool)->(u8,Vec<u8>){
     assert!(m.soc.usb.midi_take().is_empty(),"unexpected stale response");
     let f=frame(op,seq,p);
     let sent=m.soc.periph.ms();
     m.soc.usb.midi_send(&f);
+    let mut panel_down=false;let mut panel_repeated=false;
+    if panel_pressure {
+        assert!(probe.is_some());panel_chord(m,true);panel_down=true;
+        println!("PANEL_PRESSURE initial ms={sent}");
+    }
     while m.soc.periph.ms()<sent+500 {
         m.run(if probe.is_some(){512}else{8192}).expect("actual USB target");
         if let Some(q)=probe.as_deref_mut(){q.sample(m);}
@@ -82,9 +99,24 @@ fn request_probed(m:&mut Machine,op:u8,seq:u16,p:&[u8],mut probe:Option<&mut Pro
             assert_eq!(v[v.len()-1],0xf7);
             assert!(v[6..v.len()-1].iter().all(|b|*b<128));
             println!("ms={} rtt={} seq={} request={} reply={:02x?}",m.soc.periph.ms(),m.soc.periph.ms()-sent,seq,op,v);
+            if panel_down {panel_chord(m,false);}
             return (v[6],v[14..v.len()-1].to_vec());
         }
+        // The prior actual Herald traces split into ~2ms and 50–55ms
+        // dispatch paths. Release the first chord, then re-press once while
+        // the long request is still outstanding. Do not alter audio timing.
+        let elapsed=m.soc.periph.ms()-sent;
+        if panel_pressure && !panel_repeated {
+            if panel_down && elapsed>=20 {
+                panel_chord(m,false);panel_down=false;
+            }
+            if !panel_down && elapsed>=44 {
+                panel_chord(m,true);panel_down=true;panel_repeated=true;
+                println!("PANEL_PRESSURE deferred ms={} elapsed={elapsed}",m.soc.periph.ms());
+            }
+        }
     }
+    if panel_down {panel_chord(m,false);}
     panic!("TRANSPORT_TIMEOUT seq={seq} op={op} pending={}",m.soc.usb.midi_pending());
 }
 fn next(m:&mut Machine,s:&mut u16,op:u8,p:&[u8])->(u8,Vec<u8>){
@@ -148,7 +180,9 @@ fn main(){
     // The ordinary MIDI sources never touch Herald source3.
     let mut summaries=String::new();
     let mut global_peak=0;
-    for trial in 0..6usize {
+    // Preserve the already successful Chimera route exactly; Herald gets
+    // three bounded mixed panel/USB cases rather than another timing sweep.
+    for trial in 0..(if herald{3usize}else{6usize}) {
         expect(&mut m,&mut seq,8,&[],13,&[3]);advance(&mut m,100);
         if !herald {
             expect(&mut m,&mut seq,5,&[6,0],13,&[3]);
@@ -184,7 +218,7 @@ fn main(){
         assert!(pending+packets<=16,"single OUT capacity");
         assert_eq!(probe.sample(&m),0,"no target execution during enqueue");
         println!("COALESCED_OUT trial={trial} notes={n} typed_packets={packets} total={}",pending+packets);
-        let result=request_probed(&mut m,op,seq,payload,Some(&mut probe));
+        let result=request_probed(&mut m,op,seq,payload,Some(&mut probe),herald);
         assert_eq!(m.soc.usb.midi_pending(),0,"complete OUT delivered");
         let summary=probe.summary(trial);
         println!("{summary}");
@@ -237,6 +271,6 @@ fn main(){
         fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_PASS instrument={} trial={trial} busy_seq={busy_seq} prior_id={prior_id} retried_id={}\n",args[1],event_id(&hist))).unwrap();
         println!("VIRTUAL_FIFO_RETRY_PASS {}",args[1]);return;
     }
-    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in coalesced single-OUT mixed-input pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
+    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in bounded coalesced USB/panel pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
     panic!("VIRTUAL_FIFO_RETRY_NOT_REACHED");
 }
