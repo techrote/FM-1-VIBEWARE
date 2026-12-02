@@ -537,7 +537,7 @@ static void app_main(void){
         if(!have_audio){
             draw_text_box(0,8,240,&FONT_L,APP_NAME,C_WHITE,1);
 #ifdef POP_HERALD
-            draw_text_box(0,165,240,&FONT_S,"K1 URGENCY K2 CERTAINTY K3 RATE",C_WHITE,1);
+            draw_text_box(0,165,240,&FONT_S,"K1 URG K2 CERT K3 RATE",C_WHITE,1);
 #else
             draw_text_box(0,165,240,&FONT_S,"K1 MORPH K2 FORMANT K3 RATE",C_WHITE,1);
 #endif
