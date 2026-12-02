@@ -1,0 +1,186 @@
+name: PLATFORM read-only LCD and panel input QA handoff
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/platform-lcd-qa.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CYDAUX_REF: 5dc5007a925e40f01d0853449567838244868bbb
+      EMU_REF: 736aded65c8e2e9d652cf595fca248734483a877
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Acquire immutable authorized inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/cydaux"
+          git -C "$RUNNER_TEMP/cydaux" remote add origin https://github.com/techrote/FM-1-CYDaux.git
+          git -C "$RUNNER_TEMP/cydaux" fetch --depth=1 origin "$CYDAUX_REF"
+          git -C "$RUNNER_TEMP/cydaux" checkout --detach FETCH_HEAD
+          unset auth GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          test "$(git -C "$RUNNER_TEMP/cydaux" rev-parse HEAD)" = "$CYDAUX_REF"
+          test "$(git -C "$RUNNER_TEMP/cydaux" rev-parse HEAD:tools/population_virtual_usb.rs)" = 35e6159655dc000d138a98e1537c919b94c6e81e
+          test "$(git -C "$RUNNER_TEMP/cydaux" rev-parse HEAD:LICENSE)" = aa67241fbcad88642d585472c7d89a7ec9e1788a
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/15614783407/zip > "$RUNNER_TEMP/target.zip"
+          printf '%s  %s\n' 56fddf701071578c2bd937d245a482a578a7a9a83480649a015877294093ab13 "$RUNNER_TEMP/target.zip" | sha256sum -c -
+          unset GH_TOKEN
+          git init -q "$RUNNER_TEMP/emu"
+          git -C "$RUNNER_TEMP/emu" remote add origin https://github.com/joakimeriksson/fm1-emu.git
+          git -C "$RUNNER_TEMP/emu" fetch --depth=1 origin "$EMU_REF"
+          git -C "$RUNNER_TEMP/emu" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/emu" rev-parse HEAD)" = "$EMU_REF"
+          test "$(git -C "$RUNNER_TEMP/emu" rev-parse HEAD:LICENSE)" = 7085c906c5d905fb71ba05c5d0221c4c1f79c118
+      - name: Build scoped host-only LCD and panel adapter with offline locked local crates
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal
+          project="$RUNNER_TEMP/adapter"
+          mkdir -p "$project/src" handoff
+          python3 - "$RUNNER_TEMP/cydaux/tools/population_virtual_usb.rs" "$project/src/main.rs" <<'PY'
+          import pathlib, sys, hashlib
+          src=pathlib.Path(sys.argv[1]).read_bytes()
+          assert hashlib.sha1(b'blob '+str(len(src)).encode()+b'\0'+src).hexdigest()=='35e6159655dc000d138a98e1537c919b94c6e81e'
+          s=src.decode('utf-8')
+          def one(old,new):
+              global s
+              assert s.count(old)==1
+              s=s.replace(old,new,1)
+          one('use fm1_soc::machine::{Machine, Options};','use fm1_soc::machine::{Machine, Options};\nuse fm1_soc::periph::{Action,key_id};')
+          one('let mut capture_index = 0u32;','let mut capture_index = 0u32;\n    let mut lcd_index = 0u32;')
+          one('            "ADVANCE"=>{','''            "LCD"=>{
+                          assert_eq!(fields[1],"SNAP");
+                          let lcd=&m.soc.lcd;
+                          assert!(lcd.display_on && lcd.fb.len()==240*240);
+                          lcd_index=lcd_index.checked_add(1).expect("LCD capture index");
+                          assert!(lcd_index<=256,"LCD capture limit");
+                          let path=captures.join(format!("lcd-{lcd_index:02}.bmp"));
+                          assert!(!path.exists(),"LCD capture already exists");
+                          fm1_soc::write_bmp(path.to_str().expect("UTF-8 path"),&lcd.fb,lcd.inverted).expect("actual LCD BMP");
+                          println!("CYDAUX_USB LCD {} {} {} {}",m.soc.periph.ms(),lcd_index,lcd.revision,lcd.frames);
+                      },
+                      "KEY"=>{
+                          let expected=match fields[1]{"PLAY"=>12,"HOME"=>8,"SCL"=>3,_=>panic!("unsupported panel key")};
+                          let id=key_id(fields[1]).expect("pinned key alias");
+                          assert_eq!(id,expected,"pinned key mapping");
+                          m.soc.periph.apply(&Action::Key{id,down:true});
+                          let until=m.soc.periph.ms()+80;run_to(&mut m,until);
+                          m.soc.periph.apply(&Action::Key{id,down:false});
+                          let until=m.soc.periph.ms()+80;run_to(&mut m,until);
+                          println!("CYDAUX_USB KEY {} {}",m.soc.periph.ms(),fields[1]);
+                      },
+                      "ADVANCE"=>{''')
+          pathlib.Path(sys.argv[2]).write_text(s)
+          PY
+          cat > "$project/Cargo.toml" <<EOF
+          [package]
+          name = "cydaux-population-usb"
+          version = "0.1.0"
+          edition = "2021"
+          [dependencies]
+          fm1-soc = { path = "$RUNNER_TEMP/emu/crates/fm1-soc" }
+          fm1-core = { path = "$RUNNER_TEMP/emu/crates/fm1-core" }
+          EOF
+          rustup run 1.95.0 cargo generate-lockfile --offline --manifest-path "$project/Cargo.toml"
+          rustup run 1.95.0 cargo metadata --offline --locked --format-version 1 --manifest-path "$project/Cargo.toml" > handoff/cargo-metadata.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open("handoff/cargo-metadata.json"))["packages"]
+          assert {x["name"] for x in p}=={"cydaux-population-usb","fm1-soc","fm1-core","fm1-isa"}
+          assert all(x["source"] is None for x in p)
+          assert all(x["license"]=="MIT" for x in p if x["name"]!="cydaux-population-usb")
+          PY
+          rustup run 1.95.0 cargo build --release --offline --locked --manifest-path "$project/Cargo.toml"
+          cp "$project/target/release/cydaux-population-usb" handoff/
+          cp "$project/src/main.rs" handoff/adapter.rs
+          cp "$project/Cargo.lock" handoff/
+          cp "$project/Cargo.toml" handoff/build-Cargo.toml
+          cp "$RUNNER_TEMP/cydaux/LICENSE" handoff/LICENSE-CYDAUX
+          cp "$RUNNER_TEMP/emu/LICENSE" handoff/LICENSE-EMU
+          rustup run 1.95.0 rustc --version --verbose > handoff/rustc.txt
+          ldd handoff/cydaux-population-usb > handoff/ldd.txt
+          file handoff/cydaux-population-usb > handoff/file.txt
+          printf 'CYDAUX=%s\nEMU=%s\nPLATFORM_TARGET_ARTIFACT=15614783407\nPLATFORM_TARGET_ARCHIVE_SHA256=56fddf701071578c2bd937d245a482a578a7a9a83480649a015877294093ab13\n' "$CYDAUX_REF" "$EMU_REF" > handoff/pins.txt
+      - name: Smoke new capture and panel commands on both immutable #108 images
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, pathlib, shutil, subprocess, tempfile, zipfile, struct
+          root=pathlib.Path("handoff")
+          pins={"chimeravox":"61c7b69a4cb4385e72947466b6711fca7db12c50aebe7aa1a5307464ba82e6af",
+                "semantic_herald":"443091a24b2a04143eea4e3437124068da887a8a96d3da86355dd4e66492a377"}
+          with tempfile.TemporaryDirectory(prefix="QA smoke ") as d:
+              d=pathlib.Path(d)
+              exe=d/"cydaux-population-usb"
+              shutil.copy2(root/exe.name,exe)
+              receipts=[]
+              with zipfile.ZipFile(pathlib.Path(__import__("os").environ["RUNNER_TEMP"])/"target.zip") as z:
+                  assert z.testzip() is None
+                  for name,pin in pins.items():
+                      filename=name+"-companion-emulator.xip.bin"
+                      found=[n for n in z.namelist() if pathlib.Path(n).name==filename]
+                      assert len(found)==1
+                      raw=z.read(found[0]); assert hashlib.sha256(raw).hexdigest()==pin
+                      img=d/filename; img.write_bytes(raw)
+                      out=d/name; out.mkdir()
+                      p=subprocess.run([str(exe),str(img),str(out)],input="LCD SNAP\nLCD SNAP\nKEY PLAY\nADVANCE 100\nLCD SNAP\nKEY HOME\nADVANCE 150\nLCD SNAP\nQUIT\n",text=True,capture_output=True,timeout=120,check=True)
+                      lines=p.stdout.splitlines()
+                      assert len(lines)==9 and lines[0].startswith("CYDAUX_USB READY ")
+                      assert int(lines[0].split()[-1])>=2300
+                      first,second=(l.split() for l in lines[1:3])
+                      assert first[:2]==second[:2]==["CYDAUX_USB","LCD"]
+                      assert first[2]==second[2] and first[4:]==second[4:]
+                      assert first[3]=="1" and second[3]=="2"
+                      frames=[(out/f"lcd-{i:02}.bmp").read_bytes() for i in range(1,5)]
+                      for bmp in frames:
+                          assert bmp[:2]==b"BM" and struct.unpack_from("<ii",bmp,18)==(240,240)
+                      assert frames[0]==frames[1], "read-only capture changed LCD"
+                      assert lines[3].split()[-1]=="PLAY" and lines[6].split()[-1]=="HOME"
+                      assert lines[4].startswith("CYDAUX_USB PCM ") and lines[7].startswith("CYDAUX_USB PCM ")
+                      assert int(lines[4].split()[4])>0, "PLAY did not render PCM"
+                      assert int(lines[7].split()[5])==0, "HOME panic tail not silent"
+                      assert frames[2]!=frames[3], "no PLAY to HOME LCD change"
+                      receipts.append(name+"\n"+"\n".join(lines))
+              (root/"enumeration-smoke.txt").write_text("\n".join(receipts)+"\n")
+          PY
+          cat > handoff/START-HERE.txt <<'EOF'
+          Private Linux x86-64 host-only QA executable, not firmware or a release.
+          Verify SHA256SUMS, pins and source blobs, chmod +x cydaux-population-usb.
+          Use the existing authenticated PLATFORM artifact 15614783407 separately.
+          Invoke ./cydaux-population-usb /path/to/pinned-companion.xip.bin /existing/capture-directory
+          Read CYDAUX_USB READY; stdin accepts MIDI hex, ADVANCE milliseconds, QUIT.
+          New: LCD SNAP saves an indexed actual 240x240 BMP without advancing machine time.
+          KEY PLAY/HOME/SCL sends a bounded 80ms press and 80ms release in emulated time.
+          No LCD overwrite; use a fresh directory, maximum 256 LCD captures.
+          Use the derived adapter.rs as the precise contract, and independent QA-controlled
+          requests, assertions and captures. Author enumeration smoke is not independent
+          functional acceptance. Smoke exercises new host commands only. No target binaries in handoff.
+          Source: techrote/FM-1-CYDaux at pins.txt CYDAUX, tools/population_virtual_usb.rs;
+          joakimeriksson/fm1-emu at pins.txt EMU, fm1-soc/core/isa local crates.
+          Original licenses included. Host-only derivative adds LCD SNAP and KEY; no change to MIDI,
+          ADVANCE or target code. No upstream edits, physical connection or flashing.
+          EOF
+          (cd handoff && sha256sum * > "$RUNNER_TEMP/QA-SHA256SUMS" && cp "$RUNNER_TEMP/QA-SHA256SUMS" SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-lcd-qa-linux-host
+          path: handoff/
+          if-no-files-found: error
+          retention-days: 30
