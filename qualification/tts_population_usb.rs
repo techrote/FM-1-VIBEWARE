@@ -56,7 +56,7 @@ fn panel_press(m:&mut Machine,name:&str){
 // Read the actual emulated LCD, not a re-rendering of the panel formatter.
 // Capture only at existing execution checkpoints; do not step the machine here.
 // Pixel diversity/delta are visibility guards, not recognition of exact glyphs.
-fn lcd_capture(m:&Machine,out:&Path,name:&str)->Vec<u16>{
+fn lcd_capture(m:&Machine,out:&Path,name:&str,herald:bool)->Vec<u16>{
     let lcd=&m.soc.lcd;
     assert!(lcd.display_on,"LCD not enabled at {name}");
     assert_eq!(lcd.fb.len(),240*240);
@@ -65,6 +65,17 @@ fn lcd_capture(m:&Machine,out:&Path,name:&str)->Vec<u16>{
     let metrics=row(185);
     assert!(status.iter().any(|p|*p!=status[0]),"blank status row at {name}");
     assert!(metrics.iter().any(|p|*p!=metrics[0]),"blank metrics row at {name}");
+    if herald {
+        // A centered knob legend must retain blank margins on both sides.
+        // The original legend was clipped at the physical display edges.
+        let legend=row(165);
+        let bg=legend[0];
+        assert!(legend.iter().any(|p|*p!=bg),"blank Herald legend at {name}");
+        assert!(legend.chunks_exact(240).all(|line|
+            line[..8].iter().chain(line[232..].iter()).all(|p|*p==bg)),
+            "Herald legend touches reserved LCD margins at {name}");
+        println!("LCD_HERALD_LEGEND_MARGIN_PASS checkpoint={name}");
+    }
     let path=out.join(format!("lcd-{name}.bmp"));
     fm1_soc::write_bmp(path.to_str().expect("UTF-8 output path"),&lcd.fb,lcd.inverted)
         .expect("write actual target LCD");
@@ -93,7 +104,7 @@ fn main(){
     let start=m.soc.periph.audio.len();
     panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+300;run_to(&mut m,until);
     assert!(audible(&m.soc.periph.audio[start..])>256,"candidate standalone PLAY");
-    lcd_capture(&m,out,"standalone-play");
+    lcd_capture(&m,out,"standalone-play",herald);
     panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
     m.soc.usb_plug();m.soc.usb.audio_record(44100);
     let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
@@ -122,7 +133,7 @@ fn main(){
     let current=request(&mut m,16,SESSION,seq,&[0],17);
     assert_eq!(current[13],29);assert_eq!(current[14+13],84);
     assert_eq!(current[14+28],2);assert_eq!(current[14+15],if herald{36}else{84});
-    let remote_status=lcd_capture(&m,out,"remote-applied");
+    let remote_status=lcd_capture(&m,out,"remote-applied",herald);
     seq+=1;let history=request(&mut m,16,SESSION,seq,&[1],17);
     assert_eq!(history[13],24);assert_eq!(history[15],1);assert_eq!(history[14+23],2);
     if herald{assert_eq!(&history[16..27],&[1,3,2,3,3,127,127,3,0,0,0]);}
@@ -131,7 +142,7 @@ fn main(){
     seq+=1;expect_payload(request(&mut m,8,SESSION,seq,&[],13),&[3]);
     let until=m.soc.periph.ms()+150;run_to(&mut m,until);
     let audio=&m.soc.periph.audio;assert!(audio.len()>4410&&audio[audio.len()-4410..].iter().all(|v|*v==0),"explicit panic silence");
-    let panic_status=lcd_capture(&m,out,"panic");
+    let panic_status=lcd_capture(&m,out,"panic",herald);
     assert_ne!(remote_status,panic_status,"remote and panic status pixels identical");
     println!("LCD_STATUS_DELTA_PASS instrument={}",args[1]);
     if !herald{
