@@ -9,6 +9,7 @@ DRIVER = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 #include "population_endpoint.h"
 #include "population_receipt.h"
 #include "population_wire.h"
@@ -43,6 +44,26 @@ static unsigned pcm(void){
 }
 static PopAppliedReceipt readback(void){
     PopAppliedReceipt r;assert(read_audio_receipt(&r));return r;
+}
+/* The actual target panel consumes this same audio-owned receipt. */
+static void panel_check(PopAppliedReceipt r,unsigned mode,const char *expected){
+    char status[16],metrics[16];
+    PopPanelAudio v=population_panel_view(&r,overflow);
+    population_panel_lines(v,status,metrics);
+    assert(v.mode==mode&&v.pitch==r.controls.pitch&&v.rate==r.controls.rate&&v.pending==r.pending);
+    assert(v.owner==(mode>=2u?r.owner:0u)&&v.full_seen==(overflow!=0));
+    assert(strcmp(status,expected)==0);
+    assert(metrics[0]=='P'&&metrics[5]=='R'&&metrics[9]=='%'&&metrics[11]=='Q'&&(unsigned)(metrics[12]-'0')==r.pending&&metrics[13]=='/'&&metrics[14]=='4'&&!metrics[15]);
+    assert((unsigned)(metrics[1]-'0')*100u+(unsigned)(metrics[2]-'0')*10u+(unsigned)(metrics[3]-'0')==r.controls.pitch);
+    assert((unsigned)(metrics[6]-'0')*100u+(unsigned)(metrics[7]-'0')*10u+(unsigned)(metrics[8]-'0')==r.controls.rate);
+    /* History and command revisions alone are not visible state. */
+    PopAppliedReceipt changed=r;changed.event_id^=1u;changed.command_version^=256u;
+    assert(population_panel_equal(v,population_panel_view(&changed,overflow)));
+    changed=r;changed.pending=r.pending==CAP?0u:r.pending+1u;
+    assert(!population_panel_equal(v,population_panel_view(&changed,overflow)));
+    changed=r;changed.controls.rate=r.controls.rate==200u?50u:200u;
+    assert(!population_panel_equal(v,population_panel_view(&changed,overflow)));
+    assert(!population_panel_equal(v,population_panel_view(&r,overflow?0u:1u)));
 }
 static PopAdmission submit_note(uint32_t origin,unsigned revision,unsigned note,int missing){
 #ifdef POP_HERALD
@@ -129,8 +150,10 @@ int main(void){
     assert(pcm()==0);
     PopAppliedReceipt r=readback();
     assert(r.controls.identity==200&&r.muted&&r.command_version==wanted.version);
+    panel_check(r,0,"AUDIO MUTED");
     trigger(57);assert(pcm()>0);r=readback();
     assert(r.event_id==1&&r.event_origin==0&&r.active_origin==0&&r.active);
+    panel_check(r,2,"FM1 NOTE 057");
     uint32_t a=population_companion_begin();assert(a&& !population_companion_begin());
     rejected_ingress(a,16384);
     assert(submit(a,16384)==POP_QUEUED);
@@ -147,6 +170,7 @@ int main(void){
     assert(submit(b,16385)==POP_QUEUED);
     assert(pcm()>0);r=readback();
     assert(r.event_id==3&&r.event_origin==b&&r.active_origin==b);
+    panel_check(r,3,"EXT NOTE 060");
     assert(submit(b,16386)==POP_QUEUED);
     assert(population_companion_end(b));
     uint32_t c=population_companion_begin();assert(c!=b&&c);
@@ -159,6 +183,7 @@ int main(void){
     assert(population_companion_end(c));
     assert(pcm()==0);r=readback();
     assert(!r.active&&!r.owner&&!r.active_origin&&r.event_id==5&&r.event_origin==c);
+    panel_check(r,1,"AUDIO IDLE");
     uint32_t d=population_companion_begin();
     for(unsigned i=0;i<CAP;i++)assert(submit(d,16388+i)==POP_QUEUED);
     rejected_ingress(d,16400);
@@ -205,6 +230,7 @@ int main(void){
     assert(readback().command_version==old_version);
     assert(pcm()==0);r=readback();
     assert(r.controls.rate==150&&r.command_version==wanted.version&&r.muted);
+    panel_check(r,0,"AUDIO MUTED");
     for(unsigned i=0;i<CAP;i++)assert(submit(f,16500+i)==POP_QUEUED);
     uint32_t first_version=fifo[rd%CAP].version;
     unsigned first_rate=fifo[rd%CAP].controls.rate;
@@ -213,6 +239,7 @@ int main(void){
     assert(wr==old_wr&&wr-rd==CAP);
     int32_t first_pcm[512]={0};app_audio(first_pcm,256);
     r=readback();assert(r.event_version==first_version&&r.controls.rate==first_rate&&r.pending==CAP-1);
+    panel_check(r,3,"EXT NOTE 060");
     assert(pcm()>0);r=readback();
     assert(r.controls.rate==175&&r.command_version==wanted.version&&!r.pending);
     assert(population_companion_end(f));assert(pcm()==0);
@@ -580,6 +607,7 @@ int main(void){
     assert(!lease.token&&!companion_origin.live&&pcm()==0);
     puts("POPULATION_FRAMED_CANDIDATE_PASS");
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
+    puts("POPULATION_APPLIED_PANEL_PASS");
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");
 #else
