@@ -1,0 +1,40 @@
+VIBEWARE — Windows speech-panel evaluator, private owner audition
+2 December 2026 | #115 b72850fef4572b970a1e9cdb8b30780bbd04af18
+
+Requirements: Windows x64, Microsoft Visual C++ v14 x64 Redistributable
+(VCRUNTIME140.dll and Windows UCRT). If already installed, no action needed.
+If missing, obtain the official Microsoft redistributable (no DLLs bundled):
+https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+Python 3.9+ is optional for the verified setup/automated demo below.
+No hardware or flashing. XIP files are emulator-only, not firmware installers.
+
+Download the original, unmodified ZIPs (GitHub authentication may be required):
+Host: https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46937065973/artifacts/15638390517
+SHA256 d879fc5a92445c931951ebf250c9fd723c0d9d19bf798b77e673736f624732d6
+Target: artifact 15628648837 from #112 c985de9624f16bb67b1912f25f2805ab6bf21576.
+https://github.com/techrote/FM-1-VIBEWARE/pull/112
+SHA256 4951f63c824dac1be2cc0619cc53fbed4f13fa516edc0ed2bbd8dcd154f028d2
+Use the two companion-emulator.xip.bin files only. Do not flash them.
+
+From the directory containing prepare_speech.py, in CMD:
+  py -3 prepare_speech.py "path to host.zip" "path to target.zip" "Speech Demo" --run
+Omit --run to prepare and verify only. The output folder must not exist.
+The helper checks both original ZIPs, all 12 host manifest entries and both
+exact XIP images. The --run option executes the verified host on Windows,
+records four LCD captures and two WAV files per instrument, and verifies
+LCD repeat, PLAY audio and HOME panic tail. Open the BMPs and WAVs in the
+instrument capture directories. local-execution.json is written on success.
+
+Manual alternative (no Python): verify both ZIPs with Get-FileHash -Algorithm
+SHA256 in PowerShell, extract into separate directories. From the host folder,
+run the supplied Run-PanelDemo.cmd with one exact companion XIP path and a
+new output folder. Repeat for the other instrument. Inspect advance-01.wav
+and lcd-03.bmp for PLAY, advance-02.wav and lcd-04.bmp for HOME.
+
+Evidence: hosted Windows native build and extracted smoke succeeded in run
+46937065973, job 143661359987. QA080 independently accepted static package
+identity only; independent Windows-native execution remains outstanding.
+The new setup helper was executed on Linux with both authenticated ZIPs;
+its demo/verification function ran against the exact accepted Linux #110 host.
+The Windows execution branch of this helper has not been run here.
+No firmware/XIP or redistributable is bundled in this sidecar.
