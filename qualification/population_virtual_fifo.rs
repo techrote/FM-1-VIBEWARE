@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Actual pinned target USB pressure witness; no firmware or emulator modifications.
-// Ordinary MIDI notes are pipelined; exactly one CY1 request is outstanding.
+// Ordinary MIDI notes and one complete CY1 request share a single bounded OUT.
+// Pinned emulator usb.rs::midi_frame sends up to 16 event packets per OUT.
 // Read-only, exact-image queue observation; never write target RAM or alter its scheduler.
 use fm1_soc::machine::{Machine, Options};
 use std::{fs, path::Path};
@@ -141,8 +142,9 @@ fn main(){
         expect(&mut m,&mut seq,12,&accepted,13,&[1]);
         expect(&mut m,&mut seq,14,&[3],15,&canonical(&accepted));
     }
-    // Distinct occupancy-triggered pressure: use observed real queue depth,
-    // not guessed wall-clock phase. Each trial has one typed request in flight.
+    // Previous occupancy-triggered sends reached CAP4 but arrived too late.
+    // Enqueue 4 or 5 notes and the complete typed request before running CPU.
+    // Both fit within one 16-event USB-MIDI OUT on the pinned emulator.
     // The ordinary MIDI sources never touch Herald source3.
     let mut summaries=String::new();
     let mut global_peak=0;
@@ -158,7 +160,10 @@ fn main(){
             advance(&mut m,60);
         }
         assert_eq!(m.soc.usb.midi_pending(),0);
-        let n=[16,32,64][trial%3];
+        let n=4+trial%2;
+        // Vary the natural audio phase without suspending or changing it.
+        advance(&mut m,[0,1,2,3,4,5][trial]);
+        assert_eq!(m.soc.usb.midi_pending(),0);
         let mut probe=Probe::new(herald);
         assert_eq!(probe.sample(&m),0,"idle before pressure");
         for i in 0..n {
@@ -167,20 +172,20 @@ fn main(){
             // independently owned standalone input, not companion traffic.
             m.soc.usb.midi_send(&[0x90,48+(i%3) as u8,100]);
         }
-        println!("trial={trial} notes={n} queued_usb_packets={}",m.soc.usb.midi_pending());
-        let deadline=m.soc.periph.ms()+if trial<3{12}else{35};
-        let mut depth=probe.sample(&m);
-        // Observe between short real execution slices. Do not hold or modify
-        // the audio consumer. Send immediately at first observed full depth.
-        while depth<4 && m.soc.periph.ms()<deadline{
-            m.run(512).expect("observed target execution");
-            depth=probe.sample(&m);
-        }
-        println!("TYPED_SEND trial={trial} observed_depth={depth} pending_usb_packets={}",m.soc.usb.midi_pending());
         let proposed=event(revision+1,revision);
         let (op,payload):(u8,&[u8])=if herald{(12,&proposed)}else{(11,&commit)};
         seq+=1;
+        // midi_send appends complete messages without advancing execution.
+        // Pinned usb_midi_packets uses one event per three SysEx bytes.
+        let pending=m.soc.usb.midi_pending();
+        let packets=(frame(op,seq,payload).len()+2)/3;
+        assert_eq!(pending,n);
+        assert_eq!(packets,if herald{11}else{6});
+        assert!(pending+packets<=16,"single OUT capacity");
+        assert_eq!(probe.sample(&m),0,"no target execution during enqueue");
+        println!("COALESCED_OUT trial={trial} notes={n} typed_packets={packets} total={}",pending+packets);
         let result=request_probed(&mut m,op,seq,payload,Some(&mut probe));
+        assert_eq!(m.soc.usb.midi_pending(),0,"complete OUT delivered");
         let summary=probe.summary(trial);
         println!("{summary}");
         summaries.push_str(&summary);summaries.push('\n');
@@ -196,6 +201,7 @@ fn main(){
             continue;
         }
         assert_eq!(result,(9,vec![7]),"expected QUEUED or explicit full-FIFO BUSY");
+        assert_eq!(probe.peak,4,"correlated BUSY requires observed full target FIFO");
         let busy_seq=seq;
         println!("FIFO_BUSY_OBSERVED trial={trial} sequence={busy_seq}");
         if herald {expect(&mut m,&mut seq,14,&[3],15,&canonical(&accepted));}
@@ -231,6 +237,6 @@ fn main(){
         fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_PASS instrument={} trial={trial} busy_seq={busy_seq} prior_id={prior_id} retried_id={}\n",args[1],event_id(&hist))).unwrap();
         println!("VIRTUAL_FIFO_RETRY_PASS {}",args[1]);return;
     }
-    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in occupancy-triggered mixed-input pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
+    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in coalesced single-OUT mixed-input pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
     panic!("VIRTUAL_FIFO_RETRY_NOT_REACHED");
 }
