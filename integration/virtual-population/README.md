@@ -12,7 +12,7 @@ source mutation. #103 remains frozen.
 Download the original private archives separately (keep ZIPs intact):
 - UI source: https://github.com/techrote/FM-1-CYDaux/actions/runs/46829761961/artifacts/15579810472
 - Linux host: https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46799954324/artifacts/15565502064
-- Target: https://github.com/techrote/FM-1-VIBEWARE/actions/artifacts/15556180172
+- Target: https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46776114193/artifacts/15556180172
 
 Use Linux x86-64 with Python 3 and g++/UBSan support. Windows users may try
 WSL2; not verified on Windows or WSL. No Rust toolchain, Git checkout, package
