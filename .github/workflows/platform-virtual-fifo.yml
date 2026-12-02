@@ -1,0 +1,105 @@
+name: PLATFORM actual virtual FIFO retry
+on:
+  pull_request:
+    paths:
+      - 'qualification/population_virtual_fifo.rs'
+      - '.github/workflows/platform-virtual-fifo.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  frozen-target-pressure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      EMU_REF: 736aded65c8e2e9d652cf595fca248734483a877
+      TARGET_REF: 52fc7865e43432b1d85ec7ad3fa63128dfa7dae2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Authenticate the immutable target artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          mkdir -p fifo-evidence "$RUNNER_TEMP/targets"
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/15556180172/zip > "$RUNNER_TEMP/target.zip"
+          printf '%s  %s\n' 0d14a439567d3a843f932f763acb190a63a086d3d2dfa9e38b50eca7229986f2 "$RUNNER_TEMP/target.zip" | sha256sum -c -
+          unset GH_TOKEN
+          python3 - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          pins={"chimeravox":"4fecfa921eb4e9b15dc3bc56d01e4cfd7cbd9b99b0b3afd8a11561ee00795987",
+                "semantic_herald":"fb5ee1499c69eeeb6a917b3729b96ea8040eaf262035f2653b7f43cb38335de0"}
+          with zipfile.ZipFile(root/"target.zip") as z:
+              assert z.testzip() is None
+              for name,pin in pins.items():
+                  file=name+"-companion-emulator.xip.bin"
+                  matches=[n for n in z.namelist() if pathlib.Path(n).name==file]
+                  assert len(matches)==1
+                  raw=z.read(matches[0]); assert hashlib.sha256(raw).hexdigest()==pin
+                  (root/"targets"/file).write_bytes(raw)
+          pathlib.Path("fifo-evidence/target-hashes.txt").write_text("".join(f"{v}  {k}\n" for k,v in pins.items()))
+          PY
+          printf 'EVALUATOR=%s\nTARGET=%s\nEMU=%s\nARTIFACT=15556180172\n' "$EXPECTED" "$TARGET_REF" "$EMU_REF" > fifo-evidence/pins.txt
+      - name: Build only the new emulator-side evaluator
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/emu"
+          git -C "$RUNNER_TEMP/emu" remote add origin https://github.com/joakimeriksson/fm1-emu.git
+          git -C "$RUNNER_TEMP/emu" fetch --depth=1 origin "$EMU_REF"
+          git -C "$RUNNER_TEMP/emu" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/emu" rev-parse HEAD)" = "$EMU_REF"
+          test "$(git -C "$RUNNER_TEMP/emu" rev-parse HEAD:LICENSE)" = 7085c906c5d905fb71ba05c5d0221c4c1f79c118
+          rustup toolchain install 1.95.0 --profile minimal
+          project="$RUNNER_TEMP/fifo"
+          mkdir -p "$project/src"
+          cp qualification/population_virtual_fifo.rs "$project/src/main.rs"
+          cat > "$project/Cargo.toml" <<EOF
+          [package]
+          name = "population-virtual-fifo"
+          version = "0.1.0"
+          edition = "2021"
+          [dependencies]
+          fm1-soc = { path = "$RUNNER_TEMP/emu/crates/fm1-soc" }
+          fm1-core = { path = "$RUNNER_TEMP/emu/crates/fm1-core" }
+          EOF
+          rustup run 1.95.0 cargo generate-lockfile --offline --manifest-path "$project/Cargo.toml"
+          rustup run 1.95.0 cargo metadata --offline --locked --format-version 1 --manifest-path "$project/Cargo.toml" > fifo-evidence/cargo-metadata.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open("fifo-evidence/cargo-metadata.json"))["packages"]
+          assert {x["name"] for x in p}=={"population-virtual-fifo","fm1-soc","fm1-core","fm1-isa"}
+          assert all(x["source"] is None for x in p)
+          assert all(x["license"]=="MIT" for x in p if x["name"]!="population-virtual-fifo")
+          PY
+          rustup run 1.95.0 cargo build --release --offline --locked --manifest-path "$project/Cargo.toml"
+          cp "$project/src/main.rs" fifo-evidence/evaluator.rs
+          cp "$project/Cargo.lock" fifo-evidence/
+          cp "$RUNNER_TEMP/emu/LICENSE" fifo-evidence/LICENSE-EMU
+          rustup run 1.95.0 rustc --version --verbose > fifo-evidence/rustc.txt
+      - name: Execute bounded mixed MIDI and typed retry for both actual images
+        run: |
+          set -euo pipefail
+          status=0
+          for name in chimeravox semantic_herald; do
+            mkdir -p "fifo-evidence/$name"
+            if timeout 480 "$RUNNER_TEMP/fifo/target/release/population-virtual-fifo" "$name" "$RUNNER_TEMP/targets/$name-companion-emulator.xip.bin" "fifo-evidence/$name" 2>&1 | tee "fifo-evidence/$name/transcript.log"; then
+              grep -q VIRTUAL_FIFO_RETRY_PASS "fifo-evidence/$name/result.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          (cd fifo-evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-virtual-fifo-retry-evidence
+          path: fifo-evidence/
+          if-no-files-found: error
+          retention-days: 30
