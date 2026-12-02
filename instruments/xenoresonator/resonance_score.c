@@ -1,5 +1,5 @@
 /* Editable native Xenoresonator score. No target ABI or transport contract. */
-#include "prepared_performance.h"
+#include "sustained_contact.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +42,7 @@ static int valid(const long long *v){
     case 3:return between(a,0,3)&&!b&&!c; /* material */
     case 4:return between(a,-12,12)&&!b&&!c; /* interval */
     case 5:return between(a,0,1)&&between(b,0,32768)&&!c; /* contact */
+    case 7:return between(a,0,1)&&between(b,0,127)&&!c; /* sustained contact */
     default:return 0;
     }
 }
@@ -58,7 +59,8 @@ static int load(FILE *f,Score *s){
     }
     return 1;
 }
-static void event(XenoPrepared *p,const Event *e){
+static void event(XenoContact *contact,const Event *e){
+    XenoPrepared *p=&contact->prepared;
     switch(e->op){
     case 0:xeno_controls(&p->core,e->a,e->b,e->c);break;
     case 1:xeno_prepared_strike(p,e->a,e->b);break;
@@ -67,6 +69,7 @@ static void event(XenoPrepared *p,const Event *e){
     case 4:(void)xeno_prepared_interval(p,e->a);break;
     case 5:(void)xeno_prepared_touch(p,e->a,e->b);break;
     case 6:xeno_panic(&p->core);break;
+    case 7:(void)xeno_contact_set(contact,e->a,e->b);break;
     }
 }
 static void put16(FILE *f,unsigned v){fputc((int)(v&255u),f);fputc((int)((v>>8)&255u),f);}
@@ -76,14 +79,14 @@ static int render(FILE *f,const Score *s,unsigned chunk){
     fwrite("RIFF",1,4,f);put32(f,36+bytes);fwrite("WAVEfmt ",1,8,f);put32(f,16);
     put16(f,1);put16(f,1);put32(f,XENO_RATE);put32(f,2*XENO_RATE);put16(f,2);put16(f,16);
     fwrite("data",1,4,f);put32(f,bytes);
-    XenoPrepared p; xeno_prepared_reset(&p,s->seed,s->material);
+    XenoContact p; xeno_contact_reset(&p,s->seed,s->material);
     unsigned i=0,pos=0,peak=0;uint64_t energy=0;int16_t buf[BLOCK];
     while(pos<total){
         while(i<s->n&&s->e[i].ms*FRAMES_MS==pos)event(&p,&s->e[i++]);
-        if(pos==end)xeno_panic(&p.core);
+        if(pos==end)xeno_panic(&p.prepared.core);
         unsigned next=i<s->n?s->e[i].ms*FRAMES_MS:pos<end?end:total;
         unsigned n=next-pos;if(n>chunk)n=chunk;
-        xeno_render(&p.core,buf,n);
+        xeno_contact_render(&p,buf,n);
         for(unsigned j=0;j<n;j++){
             unsigned a=(unsigned)abs(buf[j]);if(a>peak)peak=a;energy+=(uint64_t)a*a;
             if(pos>=end&&a)return 0;
