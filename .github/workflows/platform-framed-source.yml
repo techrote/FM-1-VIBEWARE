@@ -1,0 +1,56 @@
+name: PLATFORM framed source-only QA handoff
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/platform-framed-source.yml'
+      - 'platform/companion/framed_source_handoff.py'
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      TARGET: e6809bb4b91e29dd92898dbb7a6b4fb67c79c2a5
+      CYDAUX_REF: 2b96c084522a1557a3f67468a78b040e85133585
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Guard exact candidate and acquire frozen inputs
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git merge-base --is-ancestor "$TARGET" HEAD
+          git worktree add --detach "$RUNNER_TEMP/platform-framed" "$TARGET"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          git init -q "$RUNNER_TEMP/cydaux-framed"
+          git -C "$RUNNER_TEMP/cydaux-framed" remote add origin https://github.com/techrote/FM-1-CYDaux.git
+          git -C "$RUNNER_TEMP/cydaux-framed" fetch --depth=1 origin "$CYDAUX_REF"
+          git -C "$RUNNER_TEMP/cydaux-framed" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cydaux-framed" rev-parse HEAD)" = "$CYDAUX_REF"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+      - name: Create and extract-verify private sparse source handoff
+        run: |
+          set -euo pipefail
+          python3 platform/companion/framed_source_handoff.py "$RUNNER_TEMP/platform-framed" "$RUNNER_TEMP/cydaux-framed"
+          sha256sum VIBEWARE-framed-source.zip > VIBEWARE-framed-source.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-framed-source-only
+          path: |
+            VIBEWARE-framed-source.zip
+            VIBEWARE-framed-source.sha256
+          if-no-files-found: error
+          retention-days: 30
