@@ -216,12 +216,14 @@ class AuditionServer(HTTPServer):
     def __init__(self, address, engines: list[Native], html: bytes):
         self.engines = engines
         self.selected = 0
+        self.generation = 0  # server-owned, never reused within a session
         self.token = secrets.token_urlsafe(24)
         self.html = html
         super().__init__(address, Handler)
 
     def state(self):
         state = self.engines[self.selected].state()
+        state["generation"] = self.generation
         state["instruments"] = INFO
         return state
 
@@ -279,14 +281,17 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 query = parse_qs(route.query, strict_parsing=True)
                 kind = int(query["instrument"][0])
+                generation = int(query["generation"][0])
+                if len(query["generation"]) != 1 or len(query["instrument"]) != 1:
+                    raise ValueError
                 frames = int(query.get("frames", ["2205"])[0])
                 if not 1 <= frames <= MAX_FRAMES:
                     raise ValueError
             except (KeyError, ValueError):
-                self.json(400, {"error": "Audio requires instrument and 1..8192 frames."})
+                self.json(400, {"error": "Audio requires instrument, generation and 1..8192 frames."})
                 return
-            if kind != self.server.selected:
-                self.json(409, {"error": "Instrument changed; discard stale audio request."})
+            if kind != self.server.selected or generation != self.server.generation:
+                self.json(409, {"error": "Selection generation changed; discard stale audio request."})
                 return
             self.reply(200, self.server.engines[kind].render(frames), "application/octet-stream")
         else:
@@ -309,8 +314,19 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             self.json(400, {"error": "Expected bounded JSON with an instrument index."})
             return
+        if route not in ("/api/select", "/api/event"):
+            self.json(404, {"error": "Unknown route."})
+            return
+        generation = body.get("generation")
+        if type(generation) is not int or generation < 0:
+            self.json(400, {"error": "Expected current server generation."})
+            return
+        if generation != self.server.generation:
+            self.json(409, {"error": "Selection generation changed; discard stale request."})
+            return
         if route == "/api/select":
             self.server.close_audio()
+            self.server.generation += 1
             self.server.selected = kind
             self.server.engines[kind].reset()
             self.json(200, self.server.state())
@@ -328,7 +344,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         engine = self.server.engines[kind]
         accepted = engine.event(EVENTS[event], *values)
-        self.json(200 if accepted else 422, dict(accepted=accepted, state=engine.state(),
+        # Panic and restore are also ownership barriers: delayed commands and
+        # render requests from before either operation must not restart audio.
+        if accepted and event in ("panic", "reset"):
+            self.server.generation += 1
+        state = engine.state()
+        state["generation"] = self.server.generation
+        self.json(200 if accepted else 422, dict(accepted=accepted, state=state,
                   error=None if accepted else "Event refused; queue overflow requests panic."))
 
 
@@ -360,29 +382,77 @@ def http_self_test(engines: list[Native]) -> None:
         code, html = request("/", auth=False)
         assert code == 200 and b"Native preview" in html
         assert request("/api/state", auth=False)[0] == 403
-        assert request("/api/select", {"instrument": 8})[0] == 400
-        for kind in range(8):
-            code, raw = request("/api/select", {"instrument": kind})
+        assert request("/api/select", {"instrument": 8, "generation": 0})[0] == 400
+        generation = json.loads(request("/api/state")[1])["generation"]
+
+        def select(kind):
+            nonlocal generation
+            code, raw = request("/api/select", {"instrument": kind, "generation": generation})
             state = json.loads(raw)
             assert code == 200 and state["instrument"] == kind
+            assert state["generation"] == generation + 1
             assert len(state["instruments"]) == 8
-            assert request("/api/event", {"instrument": kind, "event": "note", "a": 48, "b": 100})[0] == 200
+            generation = state["generation"]
+
+        def event(kind, name, **values):
+            nonlocal generation
+            code, raw = request("/api/event", dict(instrument=kind, event=name,
+                                                  generation=generation, **values))
+            if code == 200:
+                generation = json.loads(raw)["state"]["generation"]
+            return code
+
+        def audio(kind, frames=8192, gen=None):
+            return request(f"/api/audio?instrument={kind}&frames={frames}&generation={generation if gen is None else gen}")
+
+        for kind in range(8):
+            select(kind)
+            old_gen = generation
+            old = dict(instrument=kind, event="note", a=48, b=100, generation=old_gen)
+            assert request("/api/event", old)[0] == 200
             capture = bytearray()
             for _ in range(12):
-                code, pcm = request(f"/api/audio?instrument={kind}&frames=2205")
+                code, pcm = audio(kind, 2205)
                 assert code == 200 and len(pcm) == 8820
                 capture.extend(pcm)
             assert any(capture), (kind, "HTTP silent capture")
-            assert request("/api/event", {"instrument": kind, "event": "panic"})[0] == 200
-            code, silence = request(f"/api/audio?instrument={kind}&frames=8192")
-            assert code == 200 and not any(silence), (kind, "HTTP panic tail")
-        assert request("/api/audio?instrument=0&frames=256")[0] == 409
-        assert request("/api/audio?instrument=7&frames=8193")[0] == 400
-        assert request("/api/audio?instrument=7&frames=0")[0] == 400
-        assert request("/api/event", {"instrument": 7, "event": []})[0] == 400
-        assert request("/api/event", {"instrument": 7, "event": "parameter", "a": 256, "b": 1})[0] == 422
-        assert request("/api/event", {"instrument": 7, "event": "note", "a": True, "b": 100})[0] == 400
-        print("Loopback HTTP PASS: all eight actual PCM captures/panic tails, token, stale selection and malformed bounds", flush=True)
+            select((kind + 1) % 8)
+            assert request("/api/event", old)[0] == 409
+            select(kind)
+            assert request("/api/event", old)[0] == 409
+            assert audio(kind, gen=old_gen)[0] == 409
+            assert request("/api/select", {"instrument": kind, "generation": old_gen})[0] == 409
+            assert request("/api/event", {"instrument": kind, "event": "note"})[0] == 400
+            code, pcm = audio(kind)
+            assert code == 200 and not any(pcm), (kind, "stale A-B-A event sounded")
+            # Re-selecting the same instrument is another distinct generation.
+            select(kind)
+            assert event(kind, "note", a=48, b=100) == 200
+            assert any(audio(kind)[1]), (kind, "fresh note silent")
+            before_panic = generation
+            assert event(kind, "panic") == 200
+            assert generation == before_panic + 1
+            assert request("/api/event", dict(old, generation=before_panic))[0] == 409
+            code, pcm = audio(kind)
+            assert code == 200 and not any(pcm), (kind, "panic tail")
+            before_reset = generation
+            assert event(kind, "reset") == 200
+            assert generation == before_reset + 1
+            assert request("/api/event", dict(old, generation=before_reset))[0] == 409
+            code, pcm = audio(kind)
+            assert code == 200 and not any(pcm), (kind, "restore tail")
+            assert event(kind, "note", a=48, b=100) == 200
+            assert any(audio(kind)[1]), (kind, "recovery silent")
+            assert event(kind, "panic") == 200
+            assert not any(audio(kind)[1])
+            print(f"Selection generation PASS {kind}: stale event/audio/select refused; fresh PCM and recovery sound", flush=True)
+        assert audio(0, 256)[0] == 409
+        assert audio(7, 8193)[0] == 400
+        assert audio(7, 0)[0] == 400
+        assert event(7, []) == 400
+        assert event(7, "parameter", a=256, b=1) == 422
+        assert event(7, "note", a=True, b=100) == 400
+        print("Loopback HTTP PASS: eight actual PCM generation barriers, token, bounds and recovery", flush=True)
     finally:
         server.shutdown()
         thread.join(timeout=2)

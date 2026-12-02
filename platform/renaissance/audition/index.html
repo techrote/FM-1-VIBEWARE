@@ -46,7 +46,7 @@ main{max-width:1040px;margin:auto;padding:36px 24px 28px}header{display:flex;jus
 "use strict";
 const $=id=>document.getElementById(id);
 const token=new URLSearchParams(location.hash.slice(1)).get("token")||"";
-let selected=0, info=[], epoch=0, busy=false, connected=false;
+let selected=0, info=[], epoch=0, generation=null, busy=false, connected=false;
 let context=null, gainNode=null, running=false, nextTime=0, pumpTimer=null;
 let controls=Promise.resolve(), macroTimer=null, polling=false;
 const sources=new Set(), pendingMacros=new Map();
@@ -83,16 +83,16 @@ function fail(error){
 }
 function caught(promise){promise.catch(fail);}
 function queueEvent(event,values={}){
-  const e=epoch,k=selected;
+  const e=epoch,k=selected,g=generation;
   const next=controls.catch(()=>{}).then(async()=>{
-    if(e!==epoch||k!==selected)return;
-    const response=await api("/api/event",{instrument:k,event,...values});
+    if(e!==epoch||k!==selected||g!==generation)return;
+    const response=await api("/api/event",{instrument:k,event,...values,generation:g});
     return response.json();
   });
   controls=next;return next;
 }
 function update(state,full=false){
-  if(state.instrument!==selected)return;
+  if(state.instrument!==selected||state.generation!==generation)return;
   if(full){
     const spec=info[selected];
     $("scene").replaceChildren(...spec.scenes.map((name,i)=>new Option(name,String(i))));
@@ -154,12 +154,12 @@ async function ensureAudio(){
 async function pump(){
   if(!running)return;
   let delay=0;
-  const requestEpoch=epoch,k=selected;
+  const requestEpoch=epoch,k=selected,g=generation;
   try{
     if(busy||context.state!=="running"||nextTime>context.currentTime+0.10){delay=12;return;}
-    const response=await api("/api/audio?instrument="+k+"&frames=2205");
+    const response=await api("/api/audio?instrument="+k+"&frames=2205&generation="+g);
     const raw=await response.arrayBuffer();
-    if(requestEpoch!==epoch||k!==selected||busy||!running)return;
+    if(requestEpoch!==epoch||k!==selected||g!==generation||busy||!running)return;
     if(raw.byteLength!==2205*4)throw Error("Native PCM size mismatch.");
     const view=new DataView(raw),buffer=context.createBuffer(2,2205,44100);
     for(let channel=0;channel<2;channel++){
@@ -173,10 +173,14 @@ async function pump(){
   }catch(error){if(requestEpoch===epoch&&!busy&&running)fail(error);}
   finally{if(running)pumpTimer=setTimeout(pump,delay);}
 }
+async function generationBarrier(event){
+  const response=await api("/api/event",{instrument:selected,event,generation});
+  const result=await response.json();generation=result.state.generation;
+}
 function panic(){
   if(!connected)return Promise.resolve();
   return barrier(async()=>{
-    await api("/api/event",{instrument:selected,event:"panic"});
+    await generationBarrier("panic");
     status("Panic · silent until a new performance");
   },"Panic · clearing native state");
 }
@@ -184,8 +188,8 @@ function selectInstrument(){
   if(busy)return Promise.resolve();
   const kind=Number($("instrument").value);
   return barrier(async()=>{
-    const response=await api("/api/select",{instrument:kind});
-    selected=kind;update(await response.json(),true);
+    const response=await api("/api/select",{instrument:kind,generation});
+    const state=await response.json();selected=kind;generation=state.generation;update(state,true);
     status("Ready · "+info[selected].name);
   },"Selecting instrument");
 }
@@ -226,8 +230,8 @@ $("perturb").addEventListener("click",()=>caught(queueEvent("perturb")));
 $("record").addEventListener("click",()=>caught(queueEvent("record")));
 $("recall").addEventListener("click",()=>caught(queueEvent("recall",{a:2})));
 $("restore").addEventListener("click",()=>caught(barrier(async()=>{
-  await api("/api/event",{instrument:selected,event:"panic"});
-  await api("/api/event",{instrument:selected,event:"reset"});
+  await generationBarrier("panic");
+  await generationBarrier("reset");
   status("Factory restore · press PLAY to explore");
 },"Restoring instrument")));
 $("gain").addEventListener("input",()=>{
@@ -246,7 +250,7 @@ document.addEventListener("visibilitychange",()=>{
 window.addEventListener("pagehide",()=>{
   running=false;stopBuffers();
   fetch("/api/event",{method:"POST",headers:{"X-Session-Token":token,"Content-Type":"application/json"},
-    body:JSON.stringify({instrument:selected,event:"panic"}),keepalive:true}).catch(()=>{});
+    body:JSON.stringify({instrument:selected,event:"panic",generation}),keepalive:true}).catch(()=>{});
 });
 setInterval(async()=>{
   if(!connected||busy||polling||!running)return;
@@ -257,7 +261,7 @@ setInterval(async()=>{
 (async()=>{
   try{
     if(!token)throw Error("Open the complete session URL printed by server.py, including its token.");
-    const state=await(await api("/api/state")).json();info=state.instruments;selected=state.instrument;
+    const state=await(await api("/api/state")).json();info=state.instruments;selected=state.instrument;generation=state.generation;
     $("instrument").replaceChildren(...info.map((item,i)=>new Option(item.name,String(i))));
     $("instrument").value=String(selected);connected=true;update(state,true);enable();
     status("Ready · press PLAY for native audio");

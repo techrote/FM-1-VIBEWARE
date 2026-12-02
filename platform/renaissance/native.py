@@ -60,7 +60,10 @@ def main():
         return {f.relative_to(ROOT).as_posix():hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(sources)}
     inputs=source_hashes()
     revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
-    dirty=subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).splitlines()
+    from prepare_checkout import tracked_source_differences
+    dirty=tracked_source_differences()
+    assert not dirty,"exact committed source mismatch: "+repr(dirty)
+    git_status=subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).splitlines()
     results={}
     for name,files in TESTS.items():
         paths=[ROOT/"instruments"/f for f in files];sources.update(paths)
@@ -93,7 +96,8 @@ def main():
     sources.update(ROOT/"instruments"/f for f in ["xenoresonator/xeno.c","chronomorph/chrono.c","ecophon/ecophon.c","chronomorph/audition_renaissance.c","chronomorph/render_renaissance.py"])
     compiler=run([args.cc,"--version"],out/"compiler.txt")
     assert source_hashes()==inputs,"source changed during native qualification"
-    receipt={"status":"PASS","source_revision":revision,"source_dirty":dirty,"compiler":compiler,
+    assert not tracked_source_differences(),"tracked source changed during native qualification"
+    receipt={"status":"PASS","source_revision":revision,"source_dirty":dirty,"git_status_diagnostic":git_status,"compiler":compiler,
         "sanitizer":args.sanitizer,"asan_options":env.get("ASAN_OPTIONS"),
         "scope":"cloud native cores; no hardware, listening or target timing claim",
         "source_sha256":inputs,

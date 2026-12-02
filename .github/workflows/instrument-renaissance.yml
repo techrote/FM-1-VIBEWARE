@@ -1,15 +1,18 @@
-name: Instrument Renaissance cloud qualification
+name: Instrument Renaissance delivery qualification
 on:
   pull_request:
     paths:
       - 'platform/renaissance/**'
+      - 'platform/assessment/**'
+      - 'delivery/assessment/**'
+      - 'delivery/grimoire/**'
       - 'instruments/**'
       - '.github/workflows/instrument-renaissance.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: renaissance-${{ github.event.pull_request.number || github.ref }}
+  group: renaissance-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 jobs:
   native:
@@ -45,7 +48,7 @@ jobs:
           SANITIZER: ${{ matrix.sanitizer }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED"
-          git -c core.autocrlf=false checkout-index -a -f
+          python platform/renaissance/prepare_checkout.py
           args=()
           if [ -n "$SANITIZER" ]; then args+=(--sanitizer "$SANITIZER"); fi
           python platform/renaissance/native.py --cc "$CC" --out renaissance-native "${args[@]}"
@@ -59,14 +62,13 @@ jobs:
             renaissance-native/**/*.txt
             renaissance-native/**/*.wav
           if-no-files-found: error
-  target:
-    needs: native
+  firmware:
     strategy:
       fail-fast: false
       matrix:
-        instrument: [xenoresonator, chronomorph, ecophon, grimoire, voxform, chimeravox, ferrophase, reservoir]
+        instrument: [xenoresonator, chronomorph, ecophon, grimoire, ferrophase, reservoir, voxform, chimeravox]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,19 +76,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build and execute the actual target
-        env:
-          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
-          INSTRUMENT: ${{ matrix.instrument }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$EXPECTED"
-          python platform/renaissance/target.py --name "$INSTRUMENT" --out renaissance-target --cache "$RUNNER_TEMP/renaissance-deps"
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/cache@v4
         with:
-          name: renaissance-target-${{ matrix.instrument }}
-          path: renaissance-target/
+          path: ${{ runner.temp }}/renaissance-assessment-deps
+          key: fm1-renaissance-deps-v2-cb896562-92f17b28-8fbece73-${{ matrix.instrument }}
+      - name: Existing package contract
+        run: python -m unittest delivery/grimoire/test_mflasher_fwsc.py -v
+      - name: Build verified actual AC791N firmware and M-Flasher package
+        run: |
+          python platform/assessment/renaissance_build.py --deps "$RUNNER_TEMP/renaissance-assessment-deps" --output assessment-build --candidates "${{ matrix.instrument }}"
+      - name: Independently rebuild application, ELF and complete package
+        run: |
+          python platform/assessment/renaissance_reproducibility.py --deps "$RUNNER_TEMP/renaissance-assessment-deps" --build assessment-build --repeat assessment-rebuild
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/renaissance-virtual
+          key: fm1-renaissance-virtual-736aded6-rust195-${{ matrix.instrument }}
+      - name: Execute exact packaged code on both flash parts
+        run: |
+          python platform/assessment/renaissance_virtual.py --build assessment-build --deps "$RUNNER_TEMP/renaissance-virtual" --instrument "${{ matrix.instrument }}" --output "virtual-evidence/${{ matrix.instrument }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renaissance-firmware-${{ matrix.instrument }}
+          path: |
+            assessment-build/
+            virtual-evidence/
           if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: renaissance-qualification-failure-${{ matrix.instrument }}
+          path: |
+            assessment-build/**/*.json
+            assessment-build/**/*.log
+            assessment-build/**/*.txt
+            assessment-rebuild/**/*.json
+            assessment-rebuild/**/*.log
+            virtual-evidence/**/*.json
+            virtual-evidence/**/*.log
+          if-no-files-found: warn
+          retention-days: 30
   parity:
     needs: native
     runs-on: ubuntu-24.04
@@ -119,8 +149,9 @@ jobs:
           python-version: '3.12'
       - name: Build and independently extract native audition
         run: |
-          git -c core.autocrlf=false checkout-index -a -f
+          python platform/renaissance/prepare_checkout.py
           python platform/renaissance/package.py --cc gcc --out renaissance-audition
+          python platform/renaissance/audition_stress.py --bundle renaissance-audition/bundle --out renaissance-audition/logs/actual-core-stress.json
       - uses: actions/upload-artifact@v4
         with:
           name: renaissance-audition-${{ matrix.os }}
@@ -161,4 +192,81 @@ jobs:
         with:
           name: renaissance-browser-evidence
           path: browser-evidence/
+          if-no-files-found: error
+  owner-collection:
+    needs: [native, parity, firmware, audition, browser]
+    if: ${{ always() && needs.native.result == 'success' && needs.parity.result == 'success' && needs.audition.result == 'success' && needs.browser.result == 'success' && (needs.firmware.result == 'success' || needs.firmware.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: renaissance-firmware-*
+          path: qualified-firmware
+      - uses: actions/download-artifact@v4
+        if: needs.firmware.result == 'failure'
+        with:
+          pattern: renaissance-qualification-failure-*
+          path: failed-firmware
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: renaissance-native-*
+          path: native-captures
+      - uses: actions/download-artifact@v4
+        with:
+          name: renaissance-audition-windows-latest
+          path: desktop-windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: renaissance-audition-ubuntu-24.04
+          path: desktop-linux
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: renaissance-package-evidence-*
+          path: desktop-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: renaissance-browser-evidence
+          path: browser-evidence
+      - name: Assemble only source-bound qualified candidates
+        run: |
+          python delivery/assessment/renaissance_collection.py --firmware qualified-firmware --failures failed-firmware --native native-captures --windows desktop-windows --linux desktop-linux --desktop-evidence desktop-evidence --browser browser-evidence --output FM-1-VIBEWARE-Renaissance-Assessment-002
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM-1-VIBEWARE-Renaissance-Assessment-002
+          path: FM-1-VIBEWARE-Renaissance-Assessment-002.zip
+          if-no-files-found: error
+          retention-days: 90
+  downloaded-owner-audit:
+    needs: owner-collection
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: FM-1-VIBEWARE-Renaissance-Assessment-002
+          path: downloaded-collection
+      - name: Audit downloaded ZIP and extracted Windows actual-core audition
+        shell: bash
+        run: |
+          mkdir -p audit
+          python delivery/assessment/verify_renaissance_collection.py downloaded-collection/FM-1-VIBEWARE-Renaissance-Assessment-002.zip --extract-and-run > audit/verification.txt
+          cat audit/verification.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renaissance-downloaded-owner-audit
+          path: audit/
           if-no-files-found: error
