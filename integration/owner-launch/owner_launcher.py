@@ -78,8 +78,141 @@ def install(archives, destination):
         raise
 
 
+SPEECH_ARCHIVE = 'VIBEWARE-original-speech-score.zip'
+SPEECH_OUTER = '65fcd9241dd19813730d7b053efccd18df7f6c128c81290d42734f55d5925196'
+SPEECH_INNER = '64ea7b53decaba757a0f291074428813998b3c1e9f930a05a4a0f1ab32e53a46'
+SPEECH_MANIFEST = 'f73c40a25fc880339cbf6b52d169fce759a945ac849d8b80b5e4d17582cbf245'
+SPEECH_HEAD = '51f1fe2dc02f65a6f6b94873cdc5eaaac09df28e'
+
+
+def verify_speech(root):
+    root = Path(root)
+    if root.is_symlink() or not root.is_dir() or root.resolve().parent != root.parent.resolve():
+        raise ValueError('Speech package missing or redirected')
+    root = root.resolve(strict=True)
+    manifest = root/'manifest.json'
+    if sha(manifest) != SPEECH_MANIFEST:
+        raise ValueError('Expected exact #83 speech score manifest')
+    expected = json.loads(manifest.read_text(encoding='utf-8'))['files']
+    actual = {p.relative_to(root).as_posix(): sha(p) for p in root.rglob('*')
+              if p.is_file() and p != manifest and not p.is_symlink() and p.resolve().is_relative_to(root)}
+    if actual != expected or any(p.is_symlink() for p in root.rglob('*')):
+        raise ValueError('Speech score payload mismatch')
+    return root
+
+
+def install_speech(archive, root):
+    import io
+    root = verify(root)
+    destination = root/'speech-score'
+    data = Path(archive).read_bytes()
+    if hashlib.sha256(data).hexdigest() != SPEECH_OUTER:
+        raise ValueError('Wrong speech score outer archive')
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        if z.namelist() != ['VIBEWARE-private-speech-score-Windows.zip']:
+            raise ValueError('Unexpected speech artifact contents')
+        data = z.read(z.namelist()[0])
+    if hashlib.sha256(data).hexdigest() != SPEECH_INNER:
+        raise ValueError('Wrong speech score inner archive')
+    destination.mkdir()  # Never replace an existing installation.
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            z.extractall(destination)
+        return verify_speech(destination)
+    except BaseException:
+        shutil.rmtree(destination)
+        raise
+
+
+def render_speech_take(root, score, *, native_test_package=None):
+    import tempfile
+    root = verify(root)
+    package = verify_speech(root/'speech-score')
+    if not score.strip() or len(score.encode('utf-8')) > 32768:
+        raise ValueError('Expected nonempty score of at most 32 KiB')
+    if native_test_package is None and os.name != 'nt':
+        raise RuntimeError('Native Windows speech score requires Windows')
+    # Only the local test calls this override, using a rebuilt scratch package.
+    runner = Path(native_test_package).resolve(strict=True) if native_test_package else package
+    takes = root/'compositions'
+    take = Path(tempfile.mkdtemp(prefix='speech-', dir=takes))
+    try:
+        source = take/'score.json'; source.write_text(score, encoding='utf-8', newline='\n')
+        wav = take/'performance.wav'
+        cp = subprocess.run([sys.executable, '-B', str(runner/'score_package.py'), 'score', str(source), str(wav)],
+                            cwd=take, capture_output=True, text=True, timeout=250, check=False)
+        if cp.returncode:
+            raise RuntimeError(cp.stderr.strip()[:2000] or f'Renderer exit {cp.returncode}')
+        receipt = json.loads(cp.stdout)
+        verify_speech(package)
+        verify(root)
+        (take/'receipt.json').write_text(json.dumps({'source_head': SPEECH_HEAD,
+            'execution': 'Linux rebuilt test package' if native_test_package else 'Windows packaged renderer',
+            'score_sha256': sha(source), 'wav_sha256': sha(wav), 'renderer_receipt': receipt}, indent=2)+'\n', encoding='utf-8')
+        return take, receipt
+    except BaseException:
+        shutil.rmtree(take)
+        raise
+
+
+def speech_gui(root):
+    import concurrent.futures
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+    root = verify(root); package = verify_speech(root/'speech-score')
+    app = tk.Tk(); app.title('VIBEWARE / Speech Composition'); app.geometry('880x690')
+    frame = ttk.Frame(app, padding=12); frame.pack(fill='both', expand=True)
+    ttk.Label(frame, text='Chimeravox / Semantic Herald — offline speech score', font=('TkDefaultFont', 14, 'bold')).pack(anchor='w')
+    ttk.Label(frame, text='Edit JSON cues: text, phonemes or Herald style; 1–32 cues, up to 120 seconds.').pack(anchor='w')
+    bar = ttk.Frame(frame); bar.pack(fill='x', pady=8)
+    editor = tk.Text(frame, font=('Consolas', 11), undo=True, wrap='word'); editor.pack(fill='both', expand=True)
+    status = tk.StringVar(value='Ready — each render creates a new external take.'); ttk.Label(frame, textvariable=status, wraplength=820).pack(anchor='w')
+    latest = [None]; pending = [None]; pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    def replace(text):
+        if editor.edit_modified() and not messagebox.askyesno('Replace score?', 'Discard unsaved changes?'): return
+        editor.delete('1.0', 'end'); editor.insert('1.0', text); editor.edit_modified(False)
+    def example(name): replace((package/'scores'/name).read_text(encoding='utf-8'))
+    def open_score():
+        name = filedialog.askopenfilename(initialdir=root/'compositions', filetypes=[('JSON score','*.json')])
+        if not name: return
+        try:
+            p = Path(name)
+            if p.stat().st_size > 32768: raise ValueError('Score exceeds 32 KiB')
+            replace(p.read_text(encoding='utf-8'))
+        except Exception as e: messagebox.showerror('Open failed', str(e))
+    def done():
+        if not pending[0].done(): app.after(100, done); return
+        try:
+            take, receipt = pending[0].result(); latest[0] = take
+            status.set(f"Rendered {receipt['frames']/24000:.2f}s: {take}")
+        except Exception as e: status.set('Render refused; editor retained.'); messagebox.showerror('Render failed', str(e))
+        finally: pending[0] = None; button.config(state='normal')
+    def render():
+        if pending[0] is not None: return
+        pending[0] = pool.submit(render_speech_take, root, editor.get('1.0','end-1c'))
+        button.config(state='disabled'); status.set('Rendering actual native speech engine…'); done()
+    def play():
+        if latest[0] is not None and os.name == 'nt': os.startfile(str(latest[0]/'performance.wav'))
+    def guide():
+        if os.name == 'nt': os.startfile(str(package/'START-HERE.md'))
+    ttk.Button(bar, text='Example', command=lambda: example('example.json')).pack(side='left')
+    ttk.Button(bar, text='Timed rests', command=lambda: example('alternating-rests.json')).pack(side='left')
+    ttk.Button(bar, text='Open score', command=open_score).pack(side='left')
+    ttk.Button(bar, text='Guide', command=guide).pack(side='left')
+    button = ttk.Button(bar, text='Render new take', command=render); button.pack(side='left')
+    ttk.Button(bar, text='Play last take', command=play).pack(side='left')
+    def close():
+        if pending[0] is not None: messagebox.showinfo('Rendering', 'Wait for the current render to finish.'); return
+        if editor.edit_modified() and not messagebox.askyesno('Close?', 'Close with unsaved changes?'): return
+        pool.shutdown(wait=False); app.destroy()
+    app.protocol('WM_DELETE_WINDOW', close); example('example.json'); app.mainloop()
+
+
 def command(root, action):
     root = verify(root)
+    if action == 'speech':
+        verify_speech(root/'speech-score')
+        return [sys.executable, '-B', str(Path(__file__).resolve()), str(root), '--speech-editor']
     if action == 'score':
         return [sys.executable, '-B', str(root/'workspace/score_workspace.py'), str(root/'collection'), str(root/'compositions')]
     if action in LIVE.values():
@@ -123,6 +256,8 @@ def gui(root):
         for label, action in entries.items():
             ttk.Button(row, text=label, command=lambda a=action, f=fn: f(a)).pack(side='left', padx=(0, 5))
     ttk.Button(frame, text='Open four-workshop Score Workspace', command=lambda: launch('score')).pack(anchor='w', pady=15)
+    if (root/'speech-score').exists():
+        ttk.Button(frame, text='Open Speech Composition', command=lambda: launch('speech')).pack(anchor='w', pady=(0, 10))
     ttk.Label(frame, textvariable=status, wraplength=620).pack(anchor='w')
     def close():
         if active[0] and active[0].poll() is None:
@@ -137,6 +272,8 @@ def main():
     p.add_argument('root', nargs='?', type=Path)
     p.add_argument('--install', type=Path, metavar='ARCHIVE_DIRECTORY')
     p.add_argument('--verify', action='store_true')
+    p.add_argument('--speech-archive', type=Path, help='Optional original #83 outer artifact ZIP')
+    p.add_argument('--speech-editor', action='store_true', help=argparse.SUPPRESS)
     a = p.parse_args()
     root = a.root or Path(__file__).resolve().parent/'VIBEWARE installed'
     if a.install is not None:
@@ -145,8 +282,16 @@ def main():
         root = install(Path(__file__).resolve().parent, root)
     else:
         root = verify(root)
+    speech_archive = a.speech_archive or Path(__file__).resolve().parent/SPEECH_ARCHIVE
+    if (root/'speech-score').exists():
+        verify_speech(root/'speech-score')
+    elif a.speech_archive is not None or (a.root is None and speech_archive.is_file()):
+        install_speech(speech_archive, root)
     if a.verify:
         print('Verified #107 collection and #111 workspace:', root)
+        if (root/'speech-score').exists(): print('Verified optional #83 speech score:', root/'speech-score')
+    elif a.speech_editor:
+        speech_gui(root)
     else:
         gui(root)
 
