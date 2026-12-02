@@ -1,0 +1,128 @@
+name: PLATFORM Windows LCD and panel evaluator
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/platform-lcd-qa-windows.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-adapter:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Authenticate accepted source and target archives
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import hashlib, os, pathlib, subprocess, zipfile
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['EXPECTED']
+          work=pathlib.Path(os.environ['RUNNER_TEMP'])/'platform-lcd-windows'
+          work.mkdir()
+          for name, aid, digest in [
+              ('host',15621436497,'4e31f1d1563a5128a8913d3fa774d2ab4032376518e57cd64f3eca7fe4f7fbc4'),
+              ('target',15628648837,'4951f63c824dac1be2cc0619cc53fbed4f13fa516edc0ed2bbd8dcd154f028d2')]:
+              path=work/(name+'.zip')
+              with path.open('wb') as f:
+                  subprocess.run(['gh','api',f'repos/techrote/FM-1-VIBEWARE/actions/artifacts/{aid}/zip'],stdout=f,check=True)
+              assert sha(path.read_bytes())==digest, name
+              with zipfile.ZipFile(path) as z: assert z.testzip() is None
+          PY
+      - name: Build exact accepted LCD adapter for Windows with pinned local crates
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess, zipfile
+          def run(*args, **kw): subprocess.run([str(x) for x in args],check=True,**kw)
+          def git(*args): return subprocess.check_output(['git',*map(str,args)],text=True).strip()
+          def blob(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          work=pathlib.Path(os.environ['RUNNER_TEMP'])/'platform-lcd-windows'
+          emu=work/'emu'; emu.mkdir()
+          ref='736aded65c8e2e9d652cf595fca248734483a877'
+          run('git','-C',emu,'init','-q')
+          run('git','-C',emu,'remote','add','origin','https://github.com/joakimeriksson/fm1-emu.git')
+          run('git','-C',emu,'fetch','--depth=1','origin',ref)
+          run('git','-C',emu,'checkout','--detach','FETCH_HEAD')
+          assert git('-C',emu,'rev-parse','HEAD')==ref
+          assert git('-C',emu,'rev-parse','HEAD:LICENSE')=='7085c906c5d905fb71ba05c5d0221c4c1f79c118'
+          project=work/'adapter'; (project/'src').mkdir(parents=True)
+          handoff=pathlib.Path('handoff-windows'); handoff.mkdir()
+          with zipfile.ZipFile(work/'host.zip') as z:
+              source=z.read('adapter.rs'); lock=z.read('Cargo.lock')
+              assert blob(source)=='9ad9fd8f00ead0e89b84048434f295887c54b158'
+              assert hashlib.sha256(lock).hexdigest()=='45540f90f3465409f73c891bab347d7752973c84161156ec55a1ff93c3453db5'
+              for name in ('adapter.rs','Cargo.lock','LICENSE-EMU','LICENSE-CYDAUX'):
+                  (handoff/name).write_bytes(z.read(name))
+          (project/'src/main.rs').write_bytes(source)
+          (project/'Cargo.lock').write_bytes(lock)
+          (project/'Cargo.toml').write_text('[package]\nname = "cydaux-population-usb"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nfm1-soc = { path = "../emu/crates/fm1-soc" }\nfm1-core = { path = "../emu/crates/fm1-core" }\n',encoding='ascii')
+          run('rustup','toolchain','install','1.95.0','--profile','minimal')
+          cargo=['rustup','run','1.95.0','cargo']
+          metadata=subprocess.check_output(cargo+['metadata','--offline','--locked','--format-version','1'],cwd=project)
+          packages=json.loads(metadata)['packages']
+          assert {x['name'] for x in packages}=={'cydaux-population-usb','fm1-soc','fm1-core','fm1-isa'}
+          assert all(x['source'] is None for x in packages)
+          assert all(x['license']=='MIT' for x in packages if x['name']!='cydaux-population-usb')
+          run(*cargo,'build','--release','--offline','--locked',cwd=project)
+          assert (project/'Cargo.lock').read_bytes()==lock
+          shutil.copy2(project/'target/release/cydaux-population-usb.exe',handoff/'cydaux-population-usb.exe')
+          shutil.copy2(project/'Cargo.toml',handoff/'build-Cargo.toml')
+          (handoff/'cargo-metadata.json').write_bytes(metadata)
+          (handoff/'rustc.txt').write_bytes(subprocess.check_output(['rustup','run','1.95.0','rustc','--version','--verbose']))
+          (handoff/'pins.txt').write_text('HOST_PARENT=beaf79740e2f3aafb43e9ffbfc826385e5ff4f39\nHOST_ARTIFACT=15621436497\nHOST_SHA256=4e31f1d1563a5128a8913d3fa774d2ab4032376518e57cd64f3eca7fe4f7fbc4\nADAPTER_BLOB=9ad9fd8f00ead0e89b84048434f295887c54b158\nCYDAUX=5dc5007a925e40f01d0853449567838244868bbb\nEMU='+ref+'\nTARGET_PARENT=c985de9624f16bb67b1912f25f2805ab6bf21576\nTARGET_ARTIFACT=15628648837\nTARGET_SHA256=4951f63c824dac1be2cc0619cc53fbed4f13fa516edc0ed2bbd8dcd154f028d2\n',encoding='ascii')
+          PY
+      - name: Execute extracted Windows host against both exact speech targets
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, os, pathlib, shutil, struct, subprocess, tempfile, wave, zipfile
+          work=pathlib.Path(os.environ['RUNNER_TEMP'])/'platform-lcd-windows'
+          handoff=pathlib.Path('handoff-windows')
+          pins={'chimeravox':'61c7b69a4cb4385e72947466b6711fca7db12c50aebe7aa1a5307464ba82e6af',
+                'semantic_herald':'101b0e8cf93a584bfc7db0ba2ba63c2c588212250b11ec9670aba01af6dab41d'}
+          commands='LCD SNAP\nLCD SNAP\nKEY PLAY\nADVANCE 100\nLCD SNAP\nKEY HOME\nADVANCE 150\nLCD SNAP\nQUIT\n'
+          receipts=[]
+          with tempfile.TemporaryDirectory(prefix='LCD extracted package ') as d, zipfile.ZipFile(work/'target.zip') as z:
+              d=pathlib.Path(d); exe=d/'cydaux-population-usb.exe'
+              shutil.copy2(handoff/exe.name,exe)
+              for name,pin in pins.items():
+                  filename=name+'-companion-emulator.xip.bin'
+                  found=[n for n in z.namelist() if pathlib.Path(n).name==filename]; assert len(found)==1
+                  raw=z.read(found[0]); assert hashlib.sha256(raw).hexdigest()==pin
+                  img=d/filename; img.write_bytes(raw)
+                  out=d/(name+' captures'); out.mkdir()
+                  p=subprocess.run([str(exe),str(img),str(out)],input=commands,text=True,capture_output=True,timeout=150,check=True,cwd=out)
+                  lines=p.stdout.splitlines(); assert len(lines)==9 and lines[0].startswith('CYDAUX_USB READY ')
+                  a,b=(l.split() for l in lines[1:3]); assert a[:2]==b[:2]==['CYDAUX_USB','LCD'] and a[2]==b[2] and a[4:]==b[4:] and a[3]=='1' and b[3]=='2'
+                  frames=[(out/f'lcd-{i:02}.bmp').read_bytes() for i in range(1,5)]
+                  assert all(x[:2]==b'BM' and struct.unpack_from('<ii',x,18)==(240,240) for x in frames)
+                  assert frames[0]==frames[1] and frames[2]!=frames[3]
+                  assert lines[3].split()[-1]=='PLAY' and lines[6].split()[-1]=='HOME'
+                  for index,line in [(1,lines[4]),(2,lines[7])]:
+                      fields=line.split(); assert fields[:2]==['CYDAUX_USB','PCM']
+                      with wave.open(str(out/f'advance-{index:02}.wav'),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(2,2,44100)
+                          data=w.readframes(w.getnframes())
+                      pcm=struct.unpack('<'+'h'*(len(data)//2),data)
+                      assert (len(pcm),sum(v!=0 for v in pcm),sum(v!=0 for v in pcm[-4410:]))==tuple(map(int,fields[3:]))
+                      assert any(pcm) if index==1 else not any(pcm[-4410:])
+                  receipts.append(name+'\n'+'\n'.join(lines))
+          (handoff/'windows-smoke.txt').write_text('\n'.join(receipts)+'\n',encoding='ascii')
+          (handoff/'START-HERE.txt').write_text('Private Windows x64 host-only emulator evaluator; NOT firmware, release or physical hardware qualification.\nUse the separately authorized exact #112 target artifact 15628648837 and verify pins.txt. Do not flash XIP.\nRun: cydaux-population-usb.exe "path to companion-emulator.xip.bin" "existing fresh capture directory"\nAfter READY: LCD SNAP, KEY PLAY, ADVANCE 100, LCD SNAP, KEY HOME, ADVANCE 150, LCD SNAP, QUIT.\nMIDI hex is available for scripted companion controls; see exact adapter.rs. No machine advancement on LCD SNAP.\nRun-PanelDemo.cmd accepts an XIP path and a new output directory and executes the same panel demonstration.\nListen to advance-01.wav, inspect lcd-03.bmp, and verify panic in advance-02.wav/lcd-04.bmp.\nHost only; no target binaries included. Author smoke is not independent acceptance.\n',encoding='ascii')
+          (handoff/'Run-PanelDemo.cmd').write_bytes(b'@echo off\r\nsetlocal\r\nif "%~2"=="" exit /b 2\r\nif not exist "%~f1" exit /b 2\r\nif exist "%~f2" exit /b 2\r\nmkdir "%~f2" || exit /b 2\r\n(\r\n echo LCD SNAP\r\n echo LCD SNAP\r\n echo KEY PLAY\r\n echo ADVANCE 100\r\n echo LCD SNAP\r\n echo KEY HOME\r\n echo ADVANCE 150\r\n echo LCD SNAP\r\n echo QUIT\r\n) | "%~dp0cydaux-population-usb.exe" "%~f1" "%~f2"\r\nexit /b %errorlevel%\r\n')
+          (handoff/'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in sorted(handoff.iterdir()) if p.is_file()),encoding='ascii')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-lcd-qa-windows-host
+          path: handoff-windows/
+          if-no-files-found: error
+          retention-days: 30
