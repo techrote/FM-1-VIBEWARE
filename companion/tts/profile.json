@@ -1,0 +1,77 @@
+{
+  "family": "tts-instruments",
+  "version": 2,
+  "status": "Draft/HOLD implementation contract; native and pinned virtual-target qualification required before disposition",
+  "standaloneRequired": true,
+  "wireProtocol": {
+    "family": "CY1",
+    "version": "1.0",
+    "sessionAndSequence": "existing common CYDaux lifecycle",
+    "speechExtension": {
+      "textChunkOp": 10,
+      "textCommitOp": 11,
+      "textMaxBytes": 384,
+      "chunkMaxBytes": 43,
+      "modes": {"0": "text", "1": "explicit phonetics"},
+      "queueFullError": 7
+    }
+  },
+  "eventPolicy": {
+    "capacity": 4,
+    "ordering": "FIFO admission order",
+    "monophonicPriority": "each admitted plan/phoneme replaces the currently sounding plan at the next audio block; already-admitted events remain ordered",
+    "overflow": "reject newest event explicitly; increment overflow telemetry; CY1 returns error 7",
+    "panic": "non-droppable serial with a snapshotted FIFO cutoff; cancels active speech and all pre-panic events while preserving events admitted by a later restart",
+    "planningThread": "main/control time only; audio callback only copies/starts already bounded plans and renders",
+    "appliedState": "CY1 state reply is deferred until the command version is audio-applied and no admitted speech event remains pending in the FIFO",
+    "stagingLifecycle": "panic, disconnect and lease expiry retire any partial text/phonetic transaction; a new CY1 session must submit fresh chunks before commit",
+    "wirePacing": "replacement begins with acknowledged panic; exactly one TextChunk/TextCommit mutation is outstanding and the next step waits for matching applied-state acknowledgement"
+  },
+  "profiles": [
+    {
+      "instrument": "voxform",
+      "cy1Instrument": 4,
+      "parameterMask": 31,
+      "presets": 4,
+      "noteRange": [36,84],
+      "parameters": [
+        {"index":0,"id":"morph","wireRange":[0,127],"engineRange":[0,254]},
+        {"index":1,"id":"articulation","wireRange":[0,127],"engineRange":[0,254]},
+        {"index":2,"id":"ratePercent","wireRange":[0,127],"engineRange":[50,200]},
+        {"index":3,"id":"whisper","wireRange":[0,127],"engineRange":[0,254]},
+        {"index":4,"id":"spectralTilt","wireRange":[0,127],"engineRange":[0,254]}
+      ],
+      "functions": ["bounded arbitrary text", "explicit phonetic plans with stress 0/1/2", "four phrase banks", "note-to-phoneme triggering", "panic/cancel", "vowel-space performance", "applied-state telemetry"],
+      "standalone": ["note keys phoneme/pitch", "PLAY phrase bank", "SEL bank selection", "K1 morph", "K2 whisper", "K3 rate", "HOME panic", "MIDI note/CC/program control"]
+    },
+    {
+      "instrument": "glossolalia",
+      "cy1Instrument": 5,
+      "parameterMask": 255,
+      "presets": ["generative", "text-derived", "explicit-phonetic"],
+      "noteRange": [36,84],
+      "parameters": [
+        {"index":0,"id":"syllables","wireRange":[0,127],"engineRange":[1,32]},
+        {"index":1,"id":"complexity","wireRange":[0,127],"engineRange":[0,254]},
+        {"index":2,"id":"mutation","wireRange":[0,127],"engineRange":[0,254]},
+        {"index":3,"id":"density","wireRange":[0,127],"engineRange":[0,254]},
+        {"index":4,"id":"bpm","wireRange":[0,127],"engineRange":[40,240]},
+        {"index":5,"id":"scale","wireRange":[0,127],"values":["open-fifths","minor","whole-tone","chromatic"]},
+        {"index":6,"id":"seed","wireRange":[0,127],"deterministic":true},
+        {"index":7,"id":"inventory","wireRange":[0,127],"values":["balanced","sonorant","fricative","plosive"]}
+      ],
+      "functions": ["actual on-target seeded grammar", "text-derived planning", "explicit phonetic planning", "deterministic regeneration", "live seed/mutation/complexity/density/scale/inventory control", "panic/cancel", "applied-state telemetry"],
+      "standalone": ["note keys root+regenerate", "PLAY regenerate", "SEL mode", "GLO inventory", "K1 mutation", "K2 complexity", "K3 seed", "HOME panic", "MIDI note/CC/program control"]
+    }
+  ],
+  "telemetry": {
+    "source": "actual target applied state through CY1",
+    "fields": ["parameter values", "preset/mode", "note/root", "playing", "segment index", "event-overflow count", "PCM peak", "applied revision"]
+  },
+  "evidenceLimits": [
+    "No physical FM-1 flashing claim.",
+    "No physical CYD touchscreen timing claim.",
+    "No human intelligibility claim.",
+    "Virtual-target timing is modeled evidence, not measured device timing."
+  ]
+}

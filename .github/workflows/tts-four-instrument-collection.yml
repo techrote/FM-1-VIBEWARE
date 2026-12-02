@@ -1,0 +1,50 @@
+name: TTS four-instrument extracted collection
+on:
+  pull_request:
+    paths:
+      - 'qualification/tts_collection/**'
+      - '.github/workflows/tts-four-instrument-collection.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  extracted:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            replay: linux
+          - os: windows-latest
+            replay: windows
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Download exact original artifacts (private, read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p originals
+          for id in 15285159484 15310770003 15286080046 15310880232 15285064712 15309962918 15329481701; do
+            curl --fail --location --silent --show-error --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/$id/zip" -o "originals/github-actions-artifact-$id.zip"
+          done
+      - name: Verify all inputs and execute extracted original binaries
+        run: |
+          set -euo pipefail
+          python qualification/tts_collection/collection.py originals "Private Speech Collection" --replay ${{ matrix.replay }}
+          mkdir receipts
+          cp "Private Speech Collection/"{artifact-pins.json,audio-audit.json,manifest.json,${{ matrix.replay }}-fresh-replay.txt} receipts/
+          git rev-parse HEAD > receipts/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tts-collection-receipts-${{ matrix.replay }}
+          path: receipts/
+          if-no-files-found: error

@@ -37,8 +37,9 @@ static void app_main(void) {
         } else for(unsigned k=0;k<27;k++) if(down&(1u<<k)) {
             e.flags|=CM_PANEL_KEY;e.key_warp=(int8_t)((int)(k*120u/26u)-60);
         }
-        e.tempo_delta=fm1_enc_take(ENC_KNOB1);
-        e.warp_delta=fm1_enc_take(ENC_KNOB2);
+        int32_t k1=fm1_enc_take(ENC_KNOB1), k2=fm1_enc_take(ENC_KNOB2);
+        if(editor) { e.rotation_delta=k1; e.density_delta=k2; }
+        else { e.tempo_delta=k1; e.warp_delta=k2; }
         e.variation_delta=fm1_enc_take(ENC_KNOB3);
         if(buttons&(1u<<BTN_PLAY))e.flags|=CM_PANEL_PLAY;
         if(buttons&(1u<<BTN_SEQ))e.flags|=CM_PANEL_SEQ;
@@ -47,7 +48,7 @@ static void app_main(void) {
          * interrupts are disabled. Queue failure is visible and fails muted;
          * HOME remains admissible even at capacity. */
         uint32_t lock=irq_save();
-        if(e.flags||e.tempo_delta||e.warp_delta||e.variation_delta||e.pattern_toggle) {
+        if(e.flags||e.tempo_delta||e.warp_delta||e.variation_delta||e.pattern_toggle||e.rotation_delta||e.density_delta) {
             if(!cm_panel_event_submit(&panel,&ingress,&e)) {
                 CmPanelEvent home={.flags=CM_PANEL_HOME};
                 (void)cm_panel_event_submit(&panel,&ingress,&home);
@@ -70,7 +71,7 @@ static void app_main(void) {
                 steps[16]=0;
                 draw_text_box(0,144,240,&FONT_S,lanes[editor_lane],C_WHITE,1);
                 draw_text_box(0,180,240,&FONT_S,steps,C_WHITE,1);
-                draw_text_box(0,210,240,&FONT_S,"EDIT EXIT / HOME MUTE",C_WHITE,1);
+                draw_text_box(0,210,240,&FONT_S,"K1 ROT / K2 DENS / K3 VAR",C_WHITE,1);
             } else {
                 draw_text_box(0,144,240,&FONT_S,"K1 TEMPO / K2 WARP / K3 VAR",C_WHITE,1);
                 draw_text_box(0,180,240,&FONT_S,"KEY WARP / SCL PRESET RESET",C_WHITE,1);

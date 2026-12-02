@@ -10,7 +10,93 @@ SHA = re.compile(r'[0-9a-f]{40}\Z')
 LEDGERS = ('integration/target-batch-002.json', 'integration/target-batch-003.json',
            'integration/target-batch-009.json', 'integration/target-batch-011.json',
            'integration/target-batch-012.json', 'integration/target-batch-013.json',
-           'integration/target-batch-015.json', 'integration/target-batch-021.json')
+           'integration/target-batch-015.json', 'integration/target-batch-021.json',
+           'integration/target-batch-proposed.json',
+           'integration/target-batch-speech-proposed.json')
+
+
+# The speech ledger records more than its six shared target imports. All
+# 39 imported and 16 explicitly retained paths are part of this frozen proposal.
+SPEECH_PATHS = frozenset("""
+.github/workflows/tts-four-instrument-collection.yml
+.github/workflows/tts-instruments.yml
+.github/workflows/tts-population-003.yml
+.github/workflows/tts-target.yml
+companion/tts/population-proposal.json
+companion/tts/profile.json
+instruments/chimeravox/fm1_app.c
+instruments/glossolalia/README.md
+instruments/glossolalia/audition.c
+instruments/glossolalia/fm1_app.c
+instruments/glossolalia/gloss.c
+instruments/glossolalia/gloss.h
+instruments/glossolalia/profile.json
+instruments/semantic_herald/fm1_app.c
+instruments/tts_population/fm1_app.h
+instruments/tts_population/population.c
+instruments/tts_population/population.h
+instruments/voxform/PROVENANCE.md
+instruments/voxform/README.md
+instruments/voxform/audition.c
+instruments/voxform/fm1_app.c
+instruments/voxform/profile.json
+instruments/voxform/voxform.c
+instruments/voxform/voxform.h
+platform/companion/cyd_endpoint.c
+platform/companion/cyd_endpoint.h
+qualification/TTS-INSTRUMENTS-002.md
+qualification/TTS-INSTRUMENTS-003.md
+qualification/analyze_tts_target.py
+qualification/tts_collection/README.md
+qualification/tts_collection/collection.py
+qualification/tts_collection/launch.cmd
+qualification/tts_common_corpus.c
+qualification/tts_cydaux_contract.cpp
+qualification/tts_native.py
+qualification/tts_population.c
+qualification/tts_population_target.sh
+qualification/tts_target.sh
+qualification/tts_usb_harness.rs
+""".split())
+RETAINED_PATHS = frozenset("""
+.github/workflows/cydaux-endpoint.yml
+.github/workflows/platform-emulator.yml
+AGENTS.md
+README.md
+docs/ARCHITECTURE.md
+docs/QUALIFICATION.md
+docs/WORKERS.md
+platform/companion/ci.sh
+platform/companion/grimoire_app.c
+platform/companion/grimoire_control.h
+platform/companion/test_grimoire_endpoint.c
+platform/companion/usb_harness.rs
+platform/emulator/README.md
+platform/emulator/ci.sh
+platform/emulator/grimoire_app.c
+platform/emulator/include/string.h
+""".split())
+
+
+def speech_pins(batch, existing):
+    pins = dict(existing)
+    for field, allowed in (('speech_sources', SPEECH_PATHS),
+                           ('preserved_divergent_paths', RETAINED_PATHS)):
+        seen = set()
+        for item in batch[field]:
+            path, mode, sha = (item[k] for k in ('path', 'mode', 'sha'))
+            if (not isinstance(path, str) or path not in allowed or path in seen
+                    or mode not in ('100644', '100755')
+                    or not isinstance(sha, str) or not SHA.fullmatch(sha)):
+                raise ValueError(f'Invalid or duplicate {field} pin: {path!r}')
+            expected = (mode, sha)
+            if path in pins and pins[path] != expected:
+                raise ValueError(f'Conflicting ledger pin: {path}')
+            seen.add(path)
+            pins[path] = expected
+        if seen != allowed:
+            raise ValueError(f'Incomplete {field} inventory')
+    return pins
 
 
 def git(repo, *args):
@@ -42,6 +128,7 @@ def check(repo, ref):
     pins = effective_pins(batches)
     if not pins:
         raise ValueError('Empty effective target inventory')
+    pins = speech_pins(batches[-1], pins)
     actual = {}
     for entry in git(repo, 'ls-tree', '-r', '-z', commit).split(b'\0'):
         if not entry:
@@ -51,9 +138,9 @@ def check(repo, ref):
         actual[path.decode('utf-8')] = (mode, sha) if kind == 'blob' else None
     mismatches = [dict(path=path, expected=expected, actual=actual.get(path))
                   for path, expected in sorted(pins.items()) if actual.get(path) != expected]
-    # Explicitly scoped: imported paths only; not an exhaustive tree or execution gate.
+    # Explicitly scoped: ledger paths only; not an exhaustive tree or execution gate.
     return dict(commit=commit, imported_paths=len(pins), mismatches=mismatches,
-                scope='ledger-imported Git blobs and modes only')
+                scope='ledger imported and explicitly retained Git blobs and modes only')
 
 
 def main():

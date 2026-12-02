@@ -1,0 +1,71 @@
+# TTS-INSTRUMENTS-002 exact-head qualification freeze: corpus-regression-repaired candidate.
+name: TTS instruments FM-1 virtual target
+on:
+  pull_request:
+    paths:
+      - 'instruments/voxform/**'
+      - 'instruments/glossolalia/**'
+      - 'platform/companion/cyd_endpoint.c'
+      - 'platform/companion/cyd_endpoint.h'
+      - 'qualification/tts_target.sh'
+      - 'qualification/tts_usb_harness.rs'
+      - 'qualification/tts_cydaux_contract.cpp'
+      - 'qualification/analyze_tts_target.py'
+      - '.github/workflows/tts-target.yml'
+  workflow_dispatch:
+    inputs:
+      cydaux_ref:
+        description: Exact FM-1-CYDaux companion platform source SHA
+        required: true
+        type: string
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+jobs:
+  linux-virtual-target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CYDAUX_REF: ${{ inputs.cydaux_ref || 'da4af8cd782eac347b405179eff280a7982d3be0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify stacked PLATFORM base is present
+        run: |
+          test -f platform/emulator/rate.h
+          test -f platform/emulator/elf_xip.py
+      - name: Strict native smoke before target work
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/voxform/audition.c -o /tmp/voxform
+          /tmp/voxform --test
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/glossolalia/audition.c -o /tmp/glossolalia
+          /tmp/glossolalia --test
+      - name: Build exact target adapters and execute pinned emulator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-VIBEWARE.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_1=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          git ls-remote https://github.com/techrote/FM-1-VIBEWARE.git HEAD >/dev/null
+          git ls-remote https://github.com/techrote/FM-1-CYDaux.git HEAD >/dev/null
+          bash qualification/tts_target.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tts-fm1-virtual-evidence
+          path: tts-target-results/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "disposition": "Draft/HOLD",
+  "issue": 34,
+  "baseline": {
+    "pr": 35,
+    "commit": "7a7aeb640a94fe381ad15c73d6990e855e336296",
+    "tree": "d1f723cf250145170a7c8b05436950ee52a49c9d",
+    "qa": "https://github.com/techrote/FM-1-VIBEWARE/issues/7#issuecomment-7256895172"
+  },
+  "companion": {
+    "repository": "techrote/FM-1-CYDaux",
+    "pr": 23,
+    "commit": "da4af8cd782eac347b405179eff280a7982d3be0",
+    "tree": "8f07eaed6cfb5a3903e100e042e3ca906a936654",
+    "qa": "https://github.com/techrote/FM-1-VIBEWARE/issues/7#issuecomment-7263290160",
+    "reconciliation_tree": "1cdce7c78bd3893212108748dcd885b57d2c8240",
+    "source_review": "https://github.com/techrote/FM-1-VIBEWARE/issues/34#issuecomment-7267442356"
+  },
+  "accepted_benchmark_only": [
+    {
+      "pr": 50,
+      "commit": "84a8dca9b910499b57a041ed9be7ec6ee0ffb845",
+      "qa": "https://github.com/techrote/FM-1-VIBEWARE/issues/7#issuecomment-7273493168",
+      "artifact": 15360695704,
+      "sha256": "05371d9302996dc574df94cd0e0a15cce920cb2616dcdfd1ab4a9e1794e1f100",
+      "scope": "Corrected benchmark-only absolute PCM timing; not ordinary graphical runtime or musical adoption."
+    },
+    {
+      "pr": 54,
+      "commit": "ce67b2e844601a89630658744114f735e143bc20",
+      "qa": "https://github.com/techrote/FM-1-VIBEWARE/issues/7#issuecomment-7276140546",
+      "artifact": 15369552327,
+      "sha256": "7107d2a4bcb2b36c3d1a1cd2c96b0299be0f1a5dd919e96d1b97ea392be08cf9",
+      "scope": "DMA-drain numerical witness, 24 exact PCM executions; not fill timestamps, graphical runtime, or musical adoption."
+    }
+  ],
+  "excluded": {
+    "pr": 49,
+    "commit": "133b82661662ab8f21452349065d0e8ae0549638",
+    "reason": "Decay core musical adoption still separately pending SYNTH/owner; benchmark acceptance is not production admission. Retain baseline xeno.c 9fab00036d045ab46c48143a5fd509fca42856fa."
+  },
+  "gates": {
+    "committed_provenance": "PENDING",
+    "legacy_windows_native_fresh_extracted_source": "PENDING",
+    "legacy_linux_windows_virtual_target": "PENDING",
+    "speech_native": "PENDING",
+    "speech_virtual_target": "PENDING",
+    "shared_companion": "PENDING",
+    "speech_archive_replay": "PENDING",
+    "combined_independent": "NOT RUN",
+    "extended_common_companion": "NOT RUN",
+    "physical": "HOLD",
+    "release": "HOLD",
+    "main_promotion": "HOLD"
+  },
+  "note": "This is a staged source integration on #35, not a mainline merge. Prior exact-head evidence is preserved; it is not transferred to the changed candidate. Benchmark-only #50/#54 evidence is retained without importing or rerunning their frozen experimental workflows. The two added speech endpoints remain standalone-only until common companion qualification."
+}

@@ -17,13 +17,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
-      CYDAUX_REF: ${{ inputs.cydaux_ref || '6216f961865c1645e4107e309459ffac4317f67f' }}
+      CYDAUX_REF: ${{ inputs.cydaux_ref || 'da4af8cd782eac347b405179eff280a7982d3be0' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - name: Independent C/C++ contract and actual pi32v2 USB emulator qualification
-        run: bash platform/companion/ci.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-VIBEWARE.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_1=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          git ls-remote https://github.com/techrote/FM-1-VIBEWARE.git HEAD >/dev/null
+          git ls-remote https://github.com/techrote/FM-1-CYDaux.git HEAD >/dev/null
+          bash platform/companion/ci.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -36,14 +52,29 @@ jobs:
     timeout-minutes: 50
     env:
       VIBEWARE_USB_INSTRUMENT: grimoire
-      CYDAUX_REF: 6216f961865c1645e4107e309459ffac4317f67f
+      CYDAUX_REF: ${{ inputs.cydaux_ref || 'da4af8cd782eac347b405179eff280a7982d3be0' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Grimoire host, common codec, actual target, both USB clock models and TCP bridge
-        run: bash platform/companion/ci.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-VIBEWARE.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_1=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          git ls-remote https://github.com/techrote/FM-1-VIBEWARE.git HEAD >/dev/null
+          git ls-remote https://github.com/techrote/FM-1-CYDaux.git HEAD >/dev/null
+          bash platform/companion/ci.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

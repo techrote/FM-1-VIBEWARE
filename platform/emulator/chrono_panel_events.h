@@ -2,6 +2,7 @@
 #define VW_CHRONO_PANEL_EVENTS_H
 #include "chrono_ingress.h"
 #include "chrono_pattern_toggle.h"
+#include "pattern_transform.h"
 /* Serialized local panel events, not a transport or wire contract. Producer
  * excludes the audio ISR. The ISR drains once before rendering; no stale
  * producer-side absolute macro or play snapshot is reapplied. */
@@ -13,6 +14,7 @@ typedef struct {
     int8_t key_warp;
     uint8_t flags, pattern_lane;
     uint16_t pattern_toggle;
+    int32_t rotation_delta, density_delta;
 } CmPanelEvent;
 typedef struct {
     CmPanelEvent events[CM_PANEL_CAPACITY];
@@ -23,8 +25,8 @@ static inline int cm_panel_event_submit(CmPanelQueue *p,CmIngress *q,const CmPan
     /* HOME is global and non-droppable even when either queue is full. */
     if(e->flags&CM_PANEL_HOME) {p->count=0;cm_ingress_panel_panic(q);return 1;}
     if((e->flags&CM_PANEL_KEY)&&(e->key_warp< -60||e->key_warp>60))return 0;
-    if(e->pattern_toggle&&e->pattern_lane>=CM_LANES)return 0;
-    if(!e->flags&&!e->tempo_delta&&!e->warp_delta&&!e->variation_delta&&!e->pattern_toggle)return 1;
+    if((e->pattern_toggle||e->rotation_delta||e->density_delta)&&e->pattern_lane>=CM_LANES)return 0;
+    if(!e->flags&&!e->tempo_delta&&!e->warp_delta&&!e->variation_delta&&!e->pattern_toggle&&!e->rotation_delta&&!e->density_delta)return 1;
     if(q->barrier==2||p->count==CM_PANEL_CAPACITY)return 0;
     p->events[p->count++]=*e;return 1;
 }
@@ -50,6 +52,8 @@ static inline void cm_panel_event_apply(CmRuntime *r,const CmPanelEvent *e) {
         cm_sample_score_cancel(&r->score);
     }
     if(e->pattern_toggle)(void)cm_panel_pattern_toggle(&r->score,&r->core,e->pattern_lane,e->pattern_toggle);
+    if(e->rotation_delta||e->density_delta)
+        (void)cm_transform_relative(&r->score,&r->core,e->pattern_lane,e->rotation_delta,e->density_delta,0,0);
     if(e->flags&CM_PANEL_SEQ) {
         (void)cm_runtime_transport(r,CM_ORIGIN_PANEL,CM_TRANSPORT_START);
         (void)cm_runtime_score_begin(r,&bank,4);
