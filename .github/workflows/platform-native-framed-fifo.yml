@@ -15,11 +15,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify unchanged runtime and execute both compilers
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 52fc7865e43432b1d85ec7ad3fa63128dfa7dae2
           git diff --exit-code 52fc7865e43432b1d85ec7ad3fa63128dfa7dae2 HEAD -- instruments platform qualification/population_origin.py
           mkdir -p framed-fifo-evidence
           git rev-parse HEAD > framed-fifo-evidence/head.txt

@@ -142,7 +142,7 @@ int main(void){
     admission(POP_WIRE_PANIC,0,0,3);
     assert(block()==0);
     cyd_endpoint_disconnect(&ep);assert(!lease.token&&block()==0);
-    printf("FRAMED_FIFO_RETRY_PASS profile=%u capacity=%u busy_seq=%u applied=%u nonzero=%u\\n",
+    printf("FRAMED_FIFO_RETRY_PASS profile=%u capacity=%u busy_seq=%u applied=%u nonzero=%u\n",
            profile_id,CAP,refused,applied_event,signal);
     return 0;
 }
