@@ -1,0 +1,67 @@
+name: Integration Resonant Keys desktop workshop
+on:
+  pull_request:
+    paths:
+      - 'integration/keys-desktop/**'
+      - '.github/workflows/integration-keys-desktop.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-keys-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard exact base and retrieve pinned source
+        run: |
+          set -euo pipefail
+          BASE=df9aeac41d935d22e83f0a41ab7ce3a0e1624224
+          PIN=caaf0908edbc948d27b70bd8b247c636e36c7663
+          git merge-base --is-ancestor "$BASE" HEAD
+          test "$(git diff --no-renames --name-status "$BASE" HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/integration-keys-desktop.yml integration/keys-desktop/package.py)"
+          mkdir -p source-input receipts
+          for f in keys_score.c keys_score_example.txt resonant_keys.h; do
+            git show "$PIN:instruments/xenoresonator/$f" > "source-input/$f"
+          done
+          git rev-parse HEAD > receipts/revision.txt
+          gcc --version > receipts/compiler.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-ensemble-desktop-windows
+          run-id: 46835368546
+          github-token: ${{ github.token }}
+          path: base-input
+      - name: Build pinned optional score workshop
+        run: |
+          set -euo pipefail
+          python integration/keys-desktop/package.py build base-input/VIBEWARE-ensemble-desktop-Windows.zip VIBEWARE-keys-desktop-Windows.zip source-input | tee receipts/build.txt
+      - name: Execute extracted native package delta
+        run: |
+          set -euo pipefail
+          python integration/keys-desktop/package.py probe VIBEWARE-keys-desktop-Windows.zip | tee receipts/probe.txt
+          sha256sum VIBEWARE-keys-desktop-Windows.zip > receipts/package-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-keys-desktop-windows
+          path: VIBEWARE-keys-desktop-Windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-keys-desktop-receipts
+          path: receipts/
+          if-no-files-found: warn
