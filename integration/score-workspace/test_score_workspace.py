@@ -13,6 +13,32 @@ from score_workspace import (verify_collection, external_workspace, render_score
 ARCHIVE_SHA = '06221b90cf5065c8b1b68d13e4abefdbc88a582bd3c9767c2095c20c556fdb0a'
 
 
+def check_receipt_delta(root, manifest, workspace, text, native, run, outputs):
+    def check(take, out, requested, expected):
+        receipt = json.loads((take/'receipt.json').read_text(encoding='utf-8'))
+        assert receipt['receipt_schema'] == 2
+        assert receipt['requested_lattice'] == {'smoothing': requested, 'coupling': 127}
+        assert receipt['outputs'] == out
+        assert 'smoothing' not in receipt and 'coupling' not in receipt
+        assert [o['renderer_args'] for o in out] == [['256', str(a), str(b)] for a,b in expected]
+        assert [o['applied_lattice'] for o in out] == [{'smoothing': a, 'coupling': b} for a,b in expected]
+    modes = [(0,0), (1,0), (1,127)]
+    check(run, outputs, 1, modes)
+    other, oo = render_score(root, manifest, workspace, 'lattice', text, compare=True,
+                             smooth=0, native_test_exe=native)
+    check(other, oo, 0, modes)
+    assert [o['sha256'] for o in oo] == [o['sha256'] for o in outputs]
+    for smooth in (0, 1):
+        single, result = render_score(root, manifest, workspace, 'lattice', text,
+                                      smooth=smooth, native_test_exe=native)
+        check(single, result, smooth, [(smooth,127)])
+        direct = single/'direct.wav'
+        command = native or root/'lattice/bridge-score.exe'
+        subprocess.run([str(command), str(single/'score.txt'), str(direct),
+                        *result[0]['renderer_args']], check=True, capture_output=True)
+        assert sha(direct) == result[0]['sha256']
+
+
 def test(archive):
     assert sha(archive) == ARCHIVE_SHA
     with tempfile.TemporaryDirectory(prefix='VIBEWARE test ') as tmp:
@@ -33,6 +59,12 @@ def test(archive):
             expected = {'hard':'hard.wav','smooth':'smooth.wav','coupled':'lattice.wav'} if kind=='lattice' else {'performance': reference}
             for o in outputs:
                 assert o['sha256'] == sha(folder/expected[Path(o['file']).stem]), (kind,o)
+            if kind=='lattice':
+                check_receipt_delta(root, manifest, workspace, text, native, run, outputs)
+            if kind!='lattice':
+                receipt = json.loads((run/'receipt.json').read_text(encoding='utf-8'))
+                assert receipt['requested_lattice'] is None
+                assert outputs[0]['applied_lattice'] is None
             if kind=='habitat':
                 assert (run/'performance.csv').read_text().splitlines() == (folder/'migratory-seasons.csv').read_text().splitlines()
             receipts.append({'kind':kind,'outputs':outputs})
