@@ -1,0 +1,135 @@
+name: PLATFORM pinned virtual USB QA executable handoff
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/platform-virtual-usb-qa.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CYDAUX_REF: 5dc5007a925e40f01d0853449567838244868bbb
+      EMU_REF: 736aded65c8e2e9d652cf595fca248734483a877
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Acquire immutable authorized inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          git init -q "$RUNNER_TEMP/cydaux"
+          git -C "$RUNNER_TEMP/cydaux" remote add origin https://github.com/techrote/FM-1-CYDaux.git
+          git -C "$RUNNER_TEMP/cydaux" fetch --depth=1 origin "$CYDAUX_REF"
+          git -C "$RUNNER_TEMP/cydaux" checkout --detach FETCH_HEAD
+          unset auth GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          test "$(git -C "$RUNNER_TEMP/cydaux" rev-parse HEAD)" = "$CYDAUX_REF"
+          test "$(git -C "$RUNNER_TEMP/cydaux" rev-parse HEAD:tools/population_virtual_usb.rs)" = 35e6159655dc000d138a98e1537c919b94c6e81e
+          test "$(git -C "$RUNNER_TEMP/cydaux" rev-parse HEAD:LICENSE)" = aa67241fbcad88642d585472c7d89a7ec9e1788a
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/15556180172/zip > "$RUNNER_TEMP/target.zip"
+          printf '%s  %s\n' 0d14a439567d3a843f932f763acb190a63a086d3d2dfa9e38b50eca7229986f2 "$RUNNER_TEMP/target.zip" | sha256sum -c -
+          unset GH_TOKEN
+          git init -q "$RUNNER_TEMP/emu"
+          git -C "$RUNNER_TEMP/emu" remote add origin https://github.com/joakimeriksson/fm1-emu.git
+          git -C "$RUNNER_TEMP/emu" fetch --depth=1 origin "$EMU_REF"
+          git -C "$RUNNER_TEMP/emu" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/emu" rev-parse HEAD)" = "$EMU_REF"
+          test "$(git -C "$RUNNER_TEMP/emu" rev-parse HEAD:LICENSE)" = 7085c906c5d905fb71ba05c5d0221c4c1f79c118
+      - name: Build unchanged host adapter with offline locked local crates
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal
+          project="$RUNNER_TEMP/adapter"
+          mkdir -p "$project/src" handoff
+          cp "$RUNNER_TEMP/cydaux/tools/population_virtual_usb.rs" "$project/src/main.rs"
+          cat > "$project/Cargo.toml" <<EOF
+          [package]
+          name = "cydaux-population-usb"
+          version = "0.1.0"
+          edition = "2021"
+          [dependencies]
+          fm1-soc = { path = "$RUNNER_TEMP/emu/crates/fm1-soc" }
+          fm1-core = { path = "$RUNNER_TEMP/emu/crates/fm1-core" }
+          EOF
+          rustup run 1.95.0 cargo generate-lockfile --offline --manifest-path "$project/Cargo.toml"
+          rustup run 1.95.0 cargo metadata --offline --locked --format-version 1 --manifest-path "$project/Cargo.toml" > handoff/cargo-metadata.json
+          python3 - <<'PY'
+          import json
+          p=json.load(open("handoff/cargo-metadata.json"))["packages"]
+          assert {x["name"] for x in p}=={"cydaux-population-usb","fm1-soc","fm1-core","fm1-isa"}
+          assert all(x["source"] is None for x in p)
+          assert all(x["license"]=="MIT" for x in p if x["name"]!="cydaux-population-usb")
+          PY
+          rustup run 1.95.0 cargo build --release --offline --locked --manifest-path "$project/Cargo.toml"
+          cp "$project/target/release/cydaux-population-usb" handoff/
+          cp "$project/src/main.rs" handoff/adapter.rs
+          cp "$project/Cargo.lock" handoff/
+          cp "$project/Cargo.toml" handoff/build-Cargo.toml
+          cp "$RUNNER_TEMP/cydaux/LICENSE" handoff/LICENSE-CYDAUX
+          cp "$RUNNER_TEMP/emu/LICENSE" handoff/LICENSE-EMU
+          rustup run 1.95.0 rustc --version --verbose > handoff/rustc.txt
+          ldd handoff/cydaux-population-usb > handoff/ldd.txt
+          file handoff/cydaux-population-usb > handoff/file.txt
+          printf 'CYDAUX=%s\nEMU=%s\nPLATFORM_TARGET_ARTIFACT=15556180172\nPLATFORM_TARGET_ARCHIVE_SHA256=0d14a439567d3a843f932f763acb190a63a086d3d2dfa9e38b50eca7229986f2\n' "$CYDAUX_REF" "$EMU_REF" > handoff/pins.txt
+      - name: Smoke extracted host executable with both existing emulator images
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, pathlib, shutil, subprocess, tempfile, zipfile
+          root=pathlib.Path("handoff")
+          pins={"chimeravox":"4fecfa921eb4e9b15dc3bc56d01e4cfd7cbd9b99b0b3afd8a11561ee00795987",
+                "semantic_herald":"fb5ee1499c69eeeb6a917b3729b96ea8040eaf262035f2653b7f43cb38335de0"}
+          with tempfile.TemporaryDirectory(prefix="QA smoke ") as d:
+              d=pathlib.Path(d)
+              exe=d/"cydaux-population-usb"
+              shutil.copy2(root/exe.name,exe)
+              receipts=[]
+              with zipfile.ZipFile(pathlib.Path(__import__("os").environ["RUNNER_TEMP"])/"target.zip") as z:
+                  assert z.testzip() is None
+                  for name,pin in pins.items():
+                      filename=name+"-companion-emulator.xip.bin"
+                      found=[n for n in z.namelist() if pathlib.Path(n).name==filename]
+                      assert len(found)==1
+                      raw=z.read(found[0]); assert hashlib.sha256(raw).hexdigest()==pin
+                      img=d/filename; img.write_bytes(raw)
+                      out=d/name; out.mkdir()
+                      p=subprocess.run([str(exe),str(img),str(out)],input="QUIT\n",text=True,capture_output=True,timeout=120,check=True)
+                      lines=p.stdout.splitlines()
+                      assert len(lines)==1 and lines[0].startswith("CYDAUX_USB READY ")
+                      assert int(lines[0].split()[-1])>=2300
+                      receipts.append(name+" "+lines[0])
+              (root/"enumeration-smoke.txt").write_text("\n".join(receipts)+"\n")
+          PY
+          cat > handoff/START-HERE.txt <<'EOF'
+          Private Linux x86-64 host-only QA executable, not firmware or a release.
+          Verify SHA256SUMS, pins and source blobs, chmod +x cydaux-population-usb.
+          Use the existing authenticated PLATFORM artifact 15556180172 separately.
+          Invoke ./cydaux-population-usb /path/to/pinned-companion.xip.bin /existing/capture-directory
+          Read CYDAUX_USB READY; stdin accepts MIDI hex, ADVANCE milliseconds, QUIT.
+          Use the original adapter.rs as the precise contract, and independent QA-controlled
+          requests, assertions and captures. Author enumeration smoke is not independent
+          functional acceptance. No target binaries are present in this handoff.
+          Source: techrote/FM-1-CYDaux at pins.txt CYDAUX, tools/population_virtual_usb.rs;
+          joakimeriksson/fm1-emu at pins.txt EMU, fm1-soc/core/isa local crates.
+          Original licenses included. No upstream edits, physical connection or flashing.
+          EOF
+          (cd handoff && sha256sum * > "$RUNNER_TEMP/QA-SHA256SUMS" && cp "$RUNNER_TEMP/QA-SHA256SUMS" SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-virtual-usb-qa-linux-host
+          path: handoff/
+          if-no-files-found: error
+          retention-days: 30
