@@ -1,0 +1,66 @@
+name: PLATFORM Windows speech setup execution
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/platform-windows-speech-setup.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-wrapper:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Execute exact setup wrapper on original Windows and target ZIPs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess, sys
+          def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
+          def git(*args): return subprocess.check_output(['git', *args]).strip()
+          assert os.name == 'nt'
+          assert git('rev-parse','HEAD').decode() == os.environ['EXPECTED']
+          source = 'platform/tools/prepare_speech.py'
+          assert git('rev-parse','HEAD:'+source) == b'ed2466d3f19037b10735511aa44d4a6b5644ae08'
+          work = pathlib.Path(os.environ['RUNNER_TEMP']) / 'Speech setup original archives'
+          work.mkdir()
+          script = work / 'prepare_speech.py'
+          script.write_bytes(subprocess.check_output(['git','show','HEAD:'+source]))
+          pins = {'host': (15638390517,'d879fc5a92445c931951ebf250c9fd723c0d9d19bf798b77e673736f624732d6'),
+                  'target': (15628648837,'4951f63c824dac1be2cc0619cc53fbed4f13fa516edc0ed2bbd8dcd154f028d2')}
+          for name,(aid,digest) in pins.items():
+              path = work / (name+'.zip')
+              with path.open('wb') as f:
+                  subprocess.run(['gh','api',f'repos/techrote/FM-1-VIBEWARE/actions/artifacts/{aid}/zip'],stdout=f,check=True)
+              assert sha(path) == digest
+          out = work / 'Prepared Speech Demo'
+          subprocess.run([sys.executable,str(script),str(work/'host.zip'),str(work/'target.zip'),str(out),'--run'],cwd=work,check=True,timeout=360)
+          result = json.loads((out/'local-execution.json').read_text(encoding='utf-8'))
+          assert set(result['pcm_counts']) == {'chimeravox','semantic_herald'}
+          evidence = pathlib.Path('windows-setup-evidence')
+          evidence.mkdir()
+          for name,counts in result['pcm_counts'].items():
+              assert len(counts) == 2 and counts[0][1] > 0 and counts[1][2] == 0
+              dest = evidence / name
+              dest.mkdir()
+              for filename in ['command-receipt.txt', 'advance-01.wav', 'advance-02.wav', *[f'lcd-{i:02}.bmp' for i in range(1,5)]]:
+                  shutil.copyfile(out/(name+' captures')/filename,dest/filename)
+          for filename in ['prepared.json','local-execution.json']:
+              shutil.copyfile(out/filename,evidence/filename)
+          assert all(sha(work/(name+'.zip')) == digest for name,(_,digest) in pins.items())
+          (evidence/'qualification.json').write_text(json.dumps({'head':os.environ['EXPECTED'],'setup_blob':'ed2466d3f19037b10735511aa44d4a6b5644ae08','archives':pins,'scope':'hosted Windows author execution; independent and physical gates retained','python':sys.version},indent=2),encoding='utf-8')
+          (evidence/'SHA256SUMS').write_text(''.join(sha(p)+'  '+p.relative_to(evidence).as_posix()+'\n' for p in sorted(evidence.rglob('*')) if p.is_file()),encoding='ascii')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-windows-speech-setup-execution
+          path: windows-setup-evidence/
+          if-no-files-found: error
+          retention-days: 30
