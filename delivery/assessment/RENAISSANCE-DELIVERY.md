@@ -59,3 +59,44 @@ of source code alone.
 Remaining: exact workflow results, independent artifact download audit,
 physical boot/recovery/control feel/analogue audio and owner acceptance.
 Stack high-water and physical total-ISR timing remain unmeasured.
+
+## First delivery campaign and independent host observations
+
+Campaign [46776087240](https://github.com/techrote/FM-1-VIBEWARE/actions/runs/46776087240)
+at `617bb39b8b3295418bfd034b8a93fc5dbe7babcc`: all three native compiler/platform
+jobs and 53-WAV parity passed. Windows desktop packaging rejected a source-byte
+mismatch in `instruments/chimeravox/RENAISSANCE.md`; the checksum gate was not
+relaxed. This successor uses exact Git blob rehydration on clean CI checkouts,
+permitting only newline-normalization differences and rejecting unrelated changes.
+
+Independent downloaded Linux evidence in the author environment:
+
+- Historical artifact 15444505234, SHA256
+  `25923693f7cb686c6ab4522780689c356ae87284b35202b1084c9c7bc65248f0`,
+  all 89 manifest files verified and extracted actual-core self-test passed.
+  The independently repeated QA-032 A-B-A witness accepted the delayed command
+  with HTTP 200 and nonzero PCM in all eight old selections. All panic tails
+  were silent.
+- Corrected first-delivery artifact 15554511878, SHA256
+  `1d6c17fd45e5e9b77eb20633eea0f7d94134851f4e9f33cad9bf22bcdffc3308`,
+  all 89 manifest files verified; extracted HTTP self-test passed all eight
+  generation barriers and fresh-note/panic/restore recovery from unrelated cwd.
+  This evidence is tied to the first-delivery commit, not a later package.
+- A local browser run could not navigate the loopback page because the host
+  browser's administrator policy blocked it. The hosted browser gate remains
+  mandatory; no browser PASS is claimed from that attempt.
+- Additional native stress against the unchanged historical eight actual
+  libraries: 44 scenes, 176 macro-corner renders, no silent corner, no full-scale
+  samples, panic and reset/retrigger pass for every scene. Worst observed PCM
+  peaks by instrument: Xeno 15707, Chrono 10792, Eco 11817, Grimoire 13646,
+  Ferrophase 10603, Reservoir 15079, Voxform 17390, Chimeravox 16000.
+  Sympathetic Memory retains a much stronger sustained gain (normal RMS
+  10534 PCM versus 74–297 for the other five scenes in this note fixture).
+  This is a deliberate low-MASTER comparison in the guide; bounded peaks do
+  not establish equal perceived levels or musical quality. No evidence yet
+  warrants changing the scene architecture or normalizing its audio.
+  Short-window means and full-scale counts are not internal limiter or
+  perceptual DC-bias measurements.
+
+The new actual-core stress script repeats the 44-scene/corner checks and
+longer continuous callback sessions on each final Windows/Linux package.

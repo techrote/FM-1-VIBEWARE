@@ -48,7 +48,7 @@ jobs:
           SANITIZER: ${{ matrix.sanitizer }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED"
-          git -c core.autocrlf=false checkout-index -a -f
+          python platform/renaissance/prepare_checkout.py
           args=()
           if [ -n "$SANITIZER" ]; then args+=(--sanitizer "$SANITIZER"); fi
           python platform/renaissance/native.py --cc "$CC" --out renaissance-native "${args[@]}"
@@ -149,8 +149,9 @@ jobs:
           python-version: '3.12'
       - name: Build and independently extract native audition
         run: |
-          git -c core.autocrlf=false checkout-index -a -f
+          python platform/renaissance/prepare_checkout.py
           python platform/renaissance/package.py --cc gcc --out renaissance-audition
+          python platform/renaissance/audition_stress.py --bundle renaissance-audition/bundle --out renaissance-audition/logs/actual-core-stress.json
       - uses: actions/upload-artifact@v4
         with:
           name: renaissance-audition-${{ matrix.os }}

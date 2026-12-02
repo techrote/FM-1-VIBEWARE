@@ -50,9 +50,15 @@ def main():
     require(len(native_rows)==3,"three native compiler/platform receipts required")
     base=native_rows[0]
     require(all(r["source_sha256"]==base["source_sha256"] and
-                r["audio"]==base["audio"] for r in native_rows),"native source/PCM evidence differs")
+                {k:v["sha256"] for k,v in r["audio"].items()}=={k:v["sha256"] for k,v in base["audio"].items()} for r in native_rows),"native source/PCM evidence differs")
     for desktop in (a.windows,a.linux):
         verify_desktop(desktop,head,ROOT)
+    stress_paths=sorted(a.desktop_evidence.rglob("actual-core-stress.json"))
+    require(len(stress_paths)==2,"missing Windows/Linux actual-core stress receipts")
+    for path in stress_paths:
+        stress=load(path)
+        require(stress["status"]=="PASS" and stress["source_revision"]==head and len(stress["rows"])==8,
+                "desktop stress identity/status mismatch")
     shutil.copytree(a.windows,out/"desktop-windows")
     shutil.copytree(a.desktop_evidence,out/"evidence/desktop")
     shutil.copytree(a.browser,out/"evidence/browser")
