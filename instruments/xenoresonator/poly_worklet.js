@@ -1,0 +1,5 @@
+class PolyProcessor extends AudioWorkletProcessor {
+  constructor(options){super();this.e=new WebAssembly.Instance(new WebAssembly.Module(options.processorOptions.wasm)).exports;this.e.panel_init(42,4);this.frames=0;this.ticks=0;this.peak=0;this.port.onmessage=({data:m})=>{const ok=Array.isArray(m.args)&&m.args.length===5&&m.args.every(x=>Number.isInteger(x)&&x>=-2147483648&&x<=2147483647)&&!!this.e.panel_command(...m.args);this.port.postMessage({ack:m.id,ok});};this.port.postMessage({ready:true});}
+  process(_,outputs){const out=outputs[0][0];if(!out)return true;const p=this.e.panel_render(out.length);if(!p){out.fill(0);return false;}const pcm=new Int16Array(this.e.memory.buffer,p,out.length);for(let i=0;i<out.length;i++){out[i]=pcm[i]/32768;this.peak=Math.max(this.peak,Math.abs(pcm[i]));}this.frames+=out.length;if(++this.ticks===10){this.port.postMessage({frames:this.frames,peak:this.peak,slots:Array.from({length:4},(_,s)=>Array.from({length:12},(_,f)=>this.e.panel_state(s,f)))});this.ticks=0;this.peak=0;}return true;}
+}
+registerProcessor('poly-xeno',PolyProcessor);
