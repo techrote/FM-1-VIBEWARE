@@ -83,7 +83,7 @@ def main():
         ("normal","p25q80",BASE,4500,True),
         ("repeat","p25q80",BASE,4500,True),
         ("alternate-flash","uc25hq80",BASE,4500,True),
-        ("controls-extreme","p25q80",STRESS + (",1900-1950:REC,2500-2550:SEQ" if name=="grimoire" else ""),4500,True),
+        ("controls-extreme","p25q80",STRESS.replace("2000-2050:GLO","1900-1950:REC,2000-2050:GLO").replace("2550:K2:+127","2500-2550:SEQ,2550:K2:+127") if name=="grimoire" else STRESS,4500,True),
         ("recovery","p25q80",RECOVERY,5200,True),
         ("recovery-repeat","p25q80",RECOVERY,5200,True),
         ("midi","p25q80",MIDI,4500,True)]
