@@ -1,0 +1,72 @@
+name: Integration corrected desktop collection
+on:
+  pull_request:
+    paths:
+      - 'integration/corrected-desktop/**'
+      - '.github/workflows/integration-corrected-desktop.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-corrected-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard exact pinned inputs and isolated delivery paths
+        run: |
+          set -euo pipefail
+          BASE=bac565238e821859be4b4a85c05662a3264321d8
+          test "$(git rev-parse "$BASE^{tree}")" = 9c0c2ae703f93bee7fcc0b0a7d1a2ae66c9ef027
+          git merge-base --is-ancestor "$BASE" HEAD
+          git cat-file -e 9e90408c5293991a1698c6bfc291d1f5cf12eb39^{commit}
+          test "$(git diff --no-renames --name-status "$BASE" HEAD | LC_ALL=C sort)" = "$(printf 'A\t%s\n' .github/workflows/integration-corrected-desktop.yml integration/corrected-desktop/package.py)"
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-eight-private-native-windows
+          run-id: 46772654174
+          github-token: ${{ github.token }}
+          path: base-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: ecophon-habitat-score-Windows
+          run-id: 46811799637
+          github-token: ${{ github.token }}
+          path: habitat-input
+      - name: Compile corrected native engines and assemble pinned collection
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          git rev-parse HEAD > receipts/delivery-revision.txt
+          gcc --version > receipts/compiler.txt
+          python integration/corrected-desktop/package.py build base-input/VIBEWARE-56-private-native-Windows.zip habitat-input VIBEWARE-corrected-desktop-Windows.zip . | tee receipts/build.txt
+      - name: Actual clean extracted native and Habitat execution
+        run: |
+          set -euo pipefail
+          python integration/corrected-desktop/package.py probe VIBEWARE-corrected-desktop-Windows.zip 2>&1 | tee receipts/probe.txt
+          sha256sum VIBEWARE-corrected-desktop-Windows.zip > receipts/package-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-corrected-desktop-windows
+          path: VIBEWARE-corrected-desktop-Windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-corrected-desktop-receipts
+          path: receipts/
+          if-no-files-found: error
