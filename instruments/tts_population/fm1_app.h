@@ -191,22 +191,22 @@ static PopAdmission population_companion_text_commit_current(uint32_t token,unsi
     return population_companion_text_commit(token,mode,total,wanted.controls.pitch);
 }
 #endif
-static void trigger(unsigned note){
+static PopAdmission trigger(unsigned note){
     CvControls c=wanted.controls;
     c.pitch=(uint8_t)(note<36?36:note>84?84:note);
-    if(!space()){overflow++;return;}
+    if(!space()){overflow++;return POP_BUSY;}
 #ifdef POP_HERALD
     ShEvent old=context.last[source];
-    if(old.revision==65535u)return;
+    if(old.revision==65535u)return POP_REFUSED;
     ShEvent e={SH_VERSION,(uint8_t)source,(uint8_t)kind,(uint8_t)urgency,(uint8_t)certainty,(uint16_t)(old.revision+1u),0};
     if(kind==SH_CHANGE||kind==SH_ACK||kind==SH_CANCEL)e.reference=old.revision;
     ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
-    (void)population_submit_herald(0,&e,&p,(uint8_t)note);
+    return population_submit_herald(0,&e,&p,(uint8_t)note);
 #else
     vf_plan plan;
     int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
-    if(result!=0)return;
-    (void)population_submit_chimera(0,&plan,c,(uint8_t)note);
+    if(result!=0)return POP_REFUSED;
+    return population_submit_chimera(0,&plan,c,(uint8_t)note);
 #endif
 }
 static int16_t next(void *p){return cv_next((Chimera *)p);}
@@ -414,6 +414,19 @@ static void population_panel_lines(PopPanelAudio v,char status[16],char metrics[
     population_panel_digits(metrics+1,v.pitch);population_panel_digits(metrics+6,v.rate);
     metrics[12]=v.pending<=CAP?(char)('0'+v.pending):'?';
 }
+#ifdef POP_HERALD
+/* Foreground panel PLAY admission is not an audio-start receipt. */
+enum { POP_PLAY_NONE=4 };
+static const char *population_panel_play_line(unsigned result){
+    switch(result){
+    case POP_QUEUED:return "PLAY: QUEUED";
+    case POP_SUPPRESSED:return "PLAY: SUPPRESSED";
+    case POP_BUSY:return "PLAY: BUSY";
+    case POP_REFUSED:return "PLAY: REFUSED";
+    default:return "";
+    }
+}
+#endif
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
 }
@@ -465,6 +478,7 @@ static void app_main(void){
     PopPanelAudio shown_audio={0};int have_audio=0;
 #ifdef POP_HERALD
     sh_init(&context);
+    unsigned play_result=POP_PLAY_NONE,shown_play=POP_PLAY_NONE;
 #endif
 #ifdef POP_TYPED_USB_CANDIDATE
     (void)population_frame_init(&population_usb_endpoint,&population_usb_lease,2);
@@ -524,8 +538,19 @@ static void app_main(void){
         if(buttons&(1u<<BTN_SEL))bank=(bank+1u)%4u;
         if(buttons&(1u<<BTN_GLO)){wanted.controls.breath=(uint8_t)(wanted.controls.breath>100?0:220);wanted.controls.roughness=(uint8_t)(wanted.controls.breath?90:0);wanted.version++;publish();}
 #endif
-        if(buttons&(1u<<BTN_PLAY))trigger(wanted.controls.pitch);
-        if(buttons&(1u<<BTN_HOME))panic_now();
+        if(buttons&(1u<<BTN_PLAY)){
+#ifdef POP_HERALD
+            play_result=trigger(wanted.controls.pitch);
+#else
+            (void)trigger(wanted.controls.pitch);
+#endif
+        }
+        if(buttons&(1u<<BTN_HOME)){
+            panic_now();
+#ifdef POP_HERALD
+            play_result=POP_PLAY_NONE;
+#endif
+        }
         PopAppliedReceipt observation;
         if(!read_audio_receipt(&observation))continue;
         PopPanelAudio view=population_panel_view(&observation,overflow);
@@ -571,5 +596,11 @@ static void app_main(void){
                 draw_text_box(0,205,240,&FONT_S,view.full_seen?"FULL SEEN / HOME":"PLAY / HOME PANIC",C_WHITE,1);
             shown_audio=view;have_audio=1;
         }
+#ifdef POP_HERALD
+        if(play_result!=shown_play){
+            draw_text_box(0,222,240,&FONT_S,population_panel_play_line(play_result),C_WHITE,1);
+            shown_play=play_result;
+        }
+#endif
     }
 }

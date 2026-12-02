@@ -155,8 +155,28 @@ fn main(){
     // Herald's duplicate SIGNAL intentionally suppresses. Select a different
     // source before triggering a new standalone event after lease retirement.
     // Dinghy BTN_SEL is matrix button 3, named SCL in the pinned emulator.
-    if herald{panel_press(&mut m,"SCL");}
-    panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+250;run_to(&mut m,until);
+    if herald{
+        // The old source still has an active canonical SIGNAL. PLAY is
+        // suppressed after panic; this is not an audio start.
+        let blank=m.soc.lcd.fb[222*240..238*240].to_vec();
+        assert!(blank.iter().all(|p|*p==blank[0]),"PLAY row not cleared by HOME");
+        let suppressed_start=m.soc.periph.audio.len();
+        panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+        assert!(m.soc.periph.audio.len()>suppressed_start);
+        assert_eq!(audible(&m.soc.periph.audio[suppressed_start..]),0,"suppressed PLAY must stay muted");
+        let suppressed_status=lcd_capture(&m,out,"local-suppressed",herald);
+        assert_eq!(panic_status,suppressed_status,"suppressed PLAY changed audio status");
+        let feedback=m.soc.lcd.fb[222*240..238*240].to_vec();
+        assert_ne!(blank,feedback,"suppressed PLAY feedback not visible");
+        assert!(feedback.iter().any(|p|*p!=feedback[0]),"blank PLAY feedback");
+        panel_press(&mut m,"SCL");
+        panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+250;run_to(&mut m,until);
+        lcd_capture(&m,out,"local-queued",herald);
+        assert_ne!(feedback.as_slice(),&m.soc.lcd.fb[222*240..238*240],"queued PLAY feedback unchanged");
+        println!("HERALD_PLAY_FEEDBACK_LCD_PASS");
+    }else{
+        panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+250;run_to(&mut m,until);
+    }
     assert!(audible(&m.soc.periph.audio[start..])>256,"standalone after lease expiry");
     let new=43;
     expect_payload(request(&mut m,1,new,0,&[id],2),&[id,1,0,if herald{0}else{2},if herald{6}else{3},2]);
