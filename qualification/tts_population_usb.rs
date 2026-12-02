@@ -48,7 +48,7 @@ fn wav(path:&Path,pcm:&[i16]){
 }
 fn audible(pcm:&[i16])->usize{pcm.iter().filter(|s|**s!=0).count()}
 fn panel_press(m:&mut Machine,name:&str){
-    let id=key_id(name).expect("pinned panel mapping");
+    let id=key_id(name).unwrap_or_else(||panic!("pinned panel mapping missing {name}"));
     m.soc.periph.apply(&Action::Key{id,down:true});let until=m.soc.periph.ms()+80;run_to(m,until);
     m.soc.periph.apply(&Action::Key{id,down:false});let until=m.soc.periph.ms()+80;run_to(m,until);
 }
@@ -60,6 +60,10 @@ fn main(){
     let args:Vec<String>=std::env::args().collect();
     assert_eq!(args.len(),4,"population USB INSTRUMENT XIP OUT");
     let herald=args[1]=="semantic_herald";assert!(herald||args[1]=="chimeravox");
+    // Fail before long emulator execution if the pinned panel aliases drift.
+    for (name, matrix_id) in [("PLAY",12),("HOME",8),("SCL",3)] {
+        assert_eq!(key_id(name),Some(matrix_id),"pinned panel mapping {name}");
+    }
     let id=if herald{7}else{6};
     let image=fs::read(&args[2]).expect("candidate raw XIP");
     let opts=Options{strict:false,jit:true,lcd_timed:true,..Options::default()};
@@ -113,7 +117,8 @@ fn main(){
     let start=m.soc.periph.audio.len();
     // Herald's duplicate SIGNAL intentionally suppresses. Select a different
     // source before triggering a new standalone event after lease retirement.
-    if herald{panel_press(&mut m,"SEL");}
+    // Dinghy BTN_SEL is matrix button 3, named SCL in the pinned emulator.
+    if herald{panel_press(&mut m,"SCL");}
     panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+250;run_to(&mut m,until);
     assert!(audible(&m.soc.periph.audio[start..])>256,"standalone after lease expiry");
     let new=43;
