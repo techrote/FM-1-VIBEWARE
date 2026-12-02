@@ -1,0 +1,36 @@
+name: PLATFORM native framed FIFO retry
+on:
+  pull_request:
+    paths:
+      - 'qualification/population_framed_fifo.py'
+      - '.github/workflows/platform-native-framed-fifo.yml'
+permissions:
+  contents: read
+jobs:
+  real-adapter-framed-pressure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify unchanged runtime and execute both compilers
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 52fc7865e43432b1d85ec7ad3fa63128dfa7dae2
+          git diff --exit-code 52fc7865e43432b1d85ec7ad3fa63128dfa7dae2 HEAD -- instruments platform qualification/population_origin.py
+          mkdir -p framed-fifo-evidence
+          git rev-parse HEAD > framed-fifo-evidence/head.txt
+          for cc in gcc clang; do
+            python3 qualification/population_framed_fifo.py --cc "$cc" | tee "framed-fifo-evidence/$cc.log"
+            test "$(grep -c FRAMED_FIFO_RETRY_PASS "framed-fifo-evidence/$cc.log")" = 2
+          done
+          diff -u framed-fifo-evidence/gcc.log framed-fifo-evidence/clang.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-native-framed-fifo
+          path: framed-fifo-evidence/
+          if-no-files-found: error
