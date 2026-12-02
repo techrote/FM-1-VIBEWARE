@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "disposition": "Draft/HOLD",
+  "kind": "four-target-standalone-convergence",
+  "parent": "5b5a2baa8724be08da39de4cc134367ee59ceccc",
+  "source": {
+    "pr": 32,
+    "commit": "40921997dd8cfacb191b2cc29223808bf5562985",
+    "delta_base": "af4f208ab8bfebc9aa7a6f177e070d0153a01d20",
+    "qa_acceptance": "https://github.com/techrote/FM-1-VIBEWARE/issues/7#issuecomment-7253411103",
+    "qa_run": 46235733747,
+    "qa_job": 141261228186,
+    "windows_artifact": 15302175784,
+    "windows_sha256": "9e89d8095f3f23153a3625f02e311086ec287fd5a3c563668a0f030626a33455",
+    "linux_artifact": 15299268930,
+    "linux_sha256": "4a8e70256ca30fa693a5797d1f4e686c8c07768dd02784964f292698f3eca651"
+  },
+  "imported": [
+    {
+      "path": "platform/emulator/README.md",
+      "sha": "e0e6d7ffc0c9237eac0de9c21d3b1cfabb536d6f",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/ecophon_app.c",
+      "sha": "5c15b27a4442ba90ea955b1cc720eae107e944a8",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/ecophon_panel_runtime.h",
+      "sha": "4beea122316edfbaaa776fb9cf7ee33d3372a8ba",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/test_ecophon_panel_runtime.c",
+      "sha": "22b94ccb8d8752c6cc13ff4b8e9aa98e5b270b96",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/test_xeno_idle_journey.c",
+      "sha": "ea75ff6b7bbc51c190fdcce51d18a52d2aa4a853",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/test_xeno_panel_runtime.c",
+      "sha": "c3f39667ec9fa1b20722f213dc2f59d34ac2bbef",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/xeno_app.c",
+      "sha": "6605d9144b70289d9777e4185e36ac5e68443273",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/xeno_panel_runtime.h",
+      "sha": "f7928aa1db250e9d7528fc851e1076cd45eeb20a",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/emulator/ci.sh",
+      "sha": "2073d9281cf2770c93f0de3a231e1f3aff1f01ad",
+      "mode": "100755"
+    },
+    {
+      "path": "platform/emulator/ci_windows.py",
+      "sha": "133f10b8cbd1b95fddf52edae98fde405a767865",
+      "mode": "100644"
+    }
+  ],
+  "reconciliation": [
+    {
+      "path": "platform/emulator/ci.sh",
+      "base": "1ae04ad456c61681f7043c4881397506ddf82d85",
+      "author": "0cde761a2b9de2a70f96ce839c74e8628e9862a7",
+      "previous": "40a181b8d2d7cc89989c13e8a021846ae87b8af4",
+      "result": "2073d9281cf2770c93f0de3a231e1f3aff1f01ad",
+      "author_hunks": 7,
+      "cumulative_hunks": 4
+    },
+    {
+      "path": "platform/emulator/ci_windows.py",
+      "base": "b21dcdcebddfa17681940b9d196c871078de836d",
+      "author": "55b36115dc27c2c3e49d19dc6f38030f4b314e6f",
+      "previous": "ffcb4cc1ffa17bcf7ac51a9acc83f99fc3761c5b",
+      "result": "133f10b8cbd1b95fddf52edae98fde405a767865",
+      "author_hunks": 7,
+      "cumulative_hunks": 6
+    }
+  ],
+  "local": {
+    "merge": "Both original versions exactly reconstructed from disjoint base hunks; no overlapping modifications. Fresh target execution NOT RUN; DNS blocked."
+  },
+  "combined_gates": {
+    "hosted": "NOT RUN",
+    "independent": "NOT RUN",
+    "physical": "HOLD",
+    "distribution": "HOLD"
+  }
+}

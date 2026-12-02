@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "kind": "combined-companion-bridge-integration",
+  "disposition": "Draft/HOLD",
+  "parent": "b6366a3f0e915342eefb6f960734db16d054f280",
+  "previous_combined_hosted_runs": [
+    {
+      "id": 46156020242,
+      "jobs": [
+        141012734947,
+        141012735098
+      ],
+      "status": "PASS"
+    },
+    {
+      "id": 46156020243,
+      "jobs": [
+        141012734658,
+        141017655595
+      ],
+      "status": "PASS"
+    },
+    {
+      "id": 46156020252,
+      "jobs": [
+        141012734862
+      ],
+      "status": "PASS"
+    }
+  ],
+  "source": {
+    "pr": 33,
+    "commit": "990ffd8cc8ee819c5477367e3f683f03e2e288db",
+    "author_run": 46157858671,
+    "author_jobs": [
+      141018361071,
+      141018361286
+    ],
+    "status": "PASS",
+    "companion_dependency": "6216f961865c1645e4107e309459ffac4317f67f"
+  },
+  "imported": [
+    {
+      "path": ".github/workflows/cydaux-endpoint.yml",
+      "sha": "ed5a31abfcd182c292b75aad3c2751f20dfce0e0",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/companion/ci.sh",
+      "sha": "6ab7017ee2e6ea8206cf89960d7127590bac3abb",
+      "mode": "100755"
+    },
+    {
+      "path": "platform/companion/bridge_usb_stdio.rs",
+      "sha": "5d6ca3adc1fdb096cc0ed1f5c8f2507d22745652",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/companion/sequence_witness.py",
+      "sha": "ad36b3d4185b959cbcefde274a44a3b7d36222a2",
+      "mode": "100644"
+    },
+    {
+      "path": "platform/companion/test_bridge_usb.py",
+      "sha": "b9067c8e8154d6217cf2644969d37b92067ce60c",
+      "mode": "100644"
+    }
+  ],
+  "preserved_autonomy": {
+    "pr": 24,
+    "commit": "dceed6756bcc6784fdbd116f1a76e5b726ac936a",
+    "files": {
+      "platform/companion/grimoire_app.c": "0640609a46fd124f54beb911529863b3f4c6534b",
+      "platform/companion/grimoire_control.h": "fb247c32981c41faf0dcb183187623dbcac770e3",
+      "platform/companion/test_grimoire_endpoint.c": "f78d0a71c64c89940e450acedc0e2510f0a517db",
+      "platform/companion/usb_harness.rs": "4f220aff1f1c04300894f9e47f5910dd543faa56"
+    }
+  },
+  "local": "Git DNS unavailable; inspected exact source and disjoint delta against shared ancestor; no new local target execution claimed",
+  "combined_successor": "NOT RUN at assembly; fresh exact-head CI required",
+  "independent": "HOLD pending independent combined reproduction",
+  "physical": "HOLD",
+  "distribution": "HOLD; source-only and evidence policies unchanged"
+}
