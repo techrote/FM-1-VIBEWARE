@@ -1,0 +1,39 @@
+name: Integration score workspace
+on:
+  pull_request:
+    paths:
+      - 'integration/score-workspace/**'
+      - '.github/workflows/integration-score-workspace.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-workspace:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-lattice-desktop-windows
+          run-id: 46874626475
+          github-token: ${{ github.token }}
+          path: frozen-input
+      - name: Exercise actual packaged renderers from external workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          python integration/score-workspace/test_score_workspace.py frozen-input/VIBEWARE-lattice-desktop-Windows.zip | tee receipts/workspace.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: score-workspace-windows-receipt
+          path: receipts/
+          if-no-files-found: warn
