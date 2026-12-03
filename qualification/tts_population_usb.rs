@@ -84,6 +84,18 @@ fn lcd_capture(m:&Machine,out:&Path,name:&str,herald:bool)->Vec<u16>{
     status.to_vec()
 }
 
+fn chimera_bank_rows(m:&Machine,split:bool){
+    let fb=&m.soc.lcd.fb;
+    for (y,visible) in [(45usize,true),(65usize,split)]{
+        let row=&fb[y*240..(y+18)*240];
+        let bg=row[0];
+        assert_eq!(row.iter().any(|p|*p!=bg),visible,"Chimeravox bank row y={y}");
+        assert!(row.chunks_exact(240).all(|line|
+            line[..8].iter().chain(line[232..].iter()).all(|p|*p==bg)),
+            "Chimeravox bank text touches reserved margins y={y}");
+    }
+}
+
 fn expect_payload(reply:Vec<u8>,payload:&[u8]){
     assert_eq!(&reply[14..reply.len()-1],payload);
 }
@@ -183,6 +195,27 @@ fn main(){
     if !herald{expect_payload(request(&mut m,11,new,1,&[0,1,0],9),&[4]);}
     let until=m.soc.periph.ms()+1650;run_to(&mut m,until);
     expect_payload(request(&mut m,16,new,2,&[0],9),&[3]);
+    if !herald{
+        // The previous actual bank 1 LCD touched both edges. Cycle the
+        // real panel through every bank; test the extra row and its clearing.
+        chimera_bank_rows(&m,false);
+        for selected in [1u8,2,3,0] {
+            panel_press(&mut m,"SCL");
+            chimera_bank_rows(&m,selected==1);
+            lcd_capture(&m,out,&format!("bank-{selected}"),false);
+            if selected==1{
+                let start=m.soc.periph.audio.len();
+                panel_press(&mut m,"PLAY");
+                let until=m.soc.periph.ms()+250;run_to(&mut m,until);
+                assert!(audible(&m.soc.periph.audio[start..])>256,"split bank must play");
+                panel_press(&mut m,"HOME");
+                let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+                let pcm=&m.soc.periph.audio;
+                assert!(pcm[pcm.len()-4410..].iter().all(|v|*v==0),"bank panic");
+            }
+        }
+        println!("LCD_CHIMERA_BANK_MARGIN_PASS");
+    }
     wav(&out.join("typed-target.wav"),&voice);
     fs::write(out.join("result.txt"),"CANDIDATE_TYPED_USB_PASS: actual emulated target, no physical or independent claim\n").unwrap();
     println!("CANDIDATE_TYPED_USB_PASS instrument={} samples={}",args[1],voice.len());
