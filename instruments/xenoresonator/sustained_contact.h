@@ -43,17 +43,22 @@ static inline void xeno_contact_drive(XenoContact *p){
         s->im_frac[m]=(int16_t)(fractional?b%unit:0);
     }
 }
-static inline void xeno_contact_render(XenoContact *p,int16_t *out,size_t n){
+static inline void xeno_contact_render_with_release(XenoContact *p,int16_t *out,size_t n,const uint8_t *loss){
     /* Disabled path uses original render block partition. Clock still advances. */
     if(!(p->strength[0]||p->strength[1])||!p->prepared.core.held){
-        xeno_render(&p->prepared.core,out,n);
+        if(loss)xeno_render_release(&p->prepared.core,out,n,*loss);
+        else xeno_render(&p->prepared.core,out,n);
         p->phase=(uint8_t)((p->phase+n%XENO_CONTACT_PERIOD)%XENO_CONTACT_PERIOD);return;
     }
     while(n){
         if(!p->phase)xeno_contact_drive(p);
         size_t k=XENO_CONTACT_PERIOD-p->phase;if(k>n)k=n;
-        xeno_render(&p->prepared.core,out,k);
+        if(loss)xeno_render_release(&p->prepared.core,out,k,*loss);
+        else xeno_render(&p->prepared.core,out,k);
         p->phase=(uint8_t)((p->phase+k)%XENO_CONTACT_PERIOD);out+=k;n-=k;
     }
+}
+static inline void xeno_contact_render(XenoContact *p,int16_t *out,size_t n){
+    xeno_contact_render_with_release(p,out,n,NULL);
 }
 #endif
