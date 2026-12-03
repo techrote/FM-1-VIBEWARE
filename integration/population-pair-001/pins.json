@@ -1,0 +1,258 @@
+{
+  "schema": 1,
+  "disposition": "Draft/HOLD staging only; independent paired QA and integrated exact-head gates outstanding; no promotion, registration, physical or release authority",
+  "baseline": {
+    "pr": 71,
+    "commit": "aecf208e64e03a0a5be4406495e2b2ae149a81c4",
+    "tree": "474c10d978028de6c6148f705aa34205dc2c5b01"
+  },
+  "platform": {
+    "pr": 58,
+    "commit": "6454484ef905c7c565df9aef9143e5501c5e283d",
+    "base": "915e8272029f8b5a2cd9aa4d36b7fe8ed9a49469",
+    "tree": "d2bfb08ad19b1ec76eded885eff48c7947c10127",
+    "scope": "independent native Chimera adapter PASS only",
+    "qa": "https://github.com/techrote/FM-1-VIBEWARE/pull/58#issuecomment-7325566087"
+  },
+  "companion": {
+    "repo": "techrote/FM-1-CYDaux",
+    "pr": 24,
+    "commit": "1f9420a19df8c055e6bfe7f0fc2f735a4dd5d22f",
+    "paired_platform": "6454484ef905c7c565df9aef9143e5501c5e283d",
+    "paired_run": 46743621045,
+    "paired_artifact": 15538703174,
+    "artifact_sha256": "d3b7b4dec4a3e0fe354045a36c6fbd2bfcba1bcf591a1195cc96c6e74863d3c9",
+    "scope": "author native localhost TCP, direct typed/lease and test-only CY1 envelope; not registered population wire or USB; independent paired QA outstanding"
+  },
+  "legacy_companion_pin": "da4af8cd782eac347b405179eff280a7982d3be0",
+  "paths": [
+    {
+      "path": ".github/workflows/population-endpoint.yml",
+      "before": null,
+      "after": {
+        "sha": "ecc6664e6abca30fb11d0d14556f2a7e997429a1",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "instruments/tts_population/fm1_app.h",
+      "before": {
+        "sha": "0b69dcfb5fbc305f530b1c41b09711d2089ceff4",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "after": {
+        "sha": "d221b3d71a1ab9dc4b3fcdcda58097af1c58694e",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/POPULATION-ENDPOINT-001.md",
+      "before": null,
+      "after": {
+        "sha": "d121dd5b78d9006d54239760423729a71457bbdb",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/cyd_endpoint.c",
+      "before": {
+        "sha": "31252999ff26bf8a2fbdd5c20f07f299ca64f4c5",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "after": {
+        "sha": "3d127b44bc22a9e140452e5870cad4f586809d52",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/cyd_endpoint.h",
+      "before": {
+        "sha": "02e5313f918adbd21fb4ee34cc6979ff3fdcfb19",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "after": {
+        "sha": "ed235b069d15eb38f0c61b9910c5e3d23fb2add6",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/population_endpoint.h",
+      "before": null,
+      "after": {
+        "sha": "3e21dfeae5ecf3c2d980f14fa8155796c0c94100",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/population_origin.h",
+      "before": null,
+      "after": {
+        "sha": "0a41fc6a41868226aa1b37a3fefb978dbe6b755c",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/population_receipt.h",
+      "before": null,
+      "after": {
+        "sha": "ea5382b7dd956d349dd010c565b23fe2a50ae451",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/test_lifecycle.c",
+      "before": null,
+      "after": {
+        "sha": "71db8e3d5a07c32f05bc1d274dd9624247dbeb3a",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "qualification/population_endpoint.c",
+      "before": null,
+      "after": {
+        "sha": "afd80349ce52ad98976fb3598191a0b8b076604a",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "qualification/population_origin.py",
+      "before": null,
+      "after": {
+        "sha": "da5c5ee826543382976eb35dab17d7a94aeac64e",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "qualification/tts_population_target.sh",
+      "before": {
+        "sha": "7e3b681ad13d5782feebb9a99514c28636016182",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "after": {
+        "sha": "79973e29c819d4ca330c2d20719aca6b44d1da10",
+        "mode": "100644",
+        "type": "blob"
+      }
+    }
+  ],
+  "preserved_other_relevant": [
+    {
+      "path": ".github/workflows/tts-target.yml",
+      "baseline": {
+        "sha": "0d68675a960c2cb30eced16a5d85e727dc6c2eaf",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "f8c4e07afc4f212aac1b9ca3d4c9a92a19e2f1db",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/ci.sh",
+      "baseline": {
+        "sha": "ecc6726c1092fa2c34cd184f9f17e93a690a0fdd",
+        "mode": "100755",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "6ab7017ee2e6ea8206cf89960d7127590bac3abb",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/grimoire_app.c",
+      "baseline": {
+        "sha": "168bb2feff96019888283203065f3ee0b1d98ad2",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "b863f58fc4d1f7de0ced3383934bffc0fb723ef8",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/grimoire_control.h",
+      "baseline": {
+        "sha": "fb247c32981c41faf0dcb183187623dbcac770e3",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "649bfc6e5d84e06b9237e9a192d357776ca15682",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/test_grimoire_endpoint.c",
+      "baseline": {
+        "sha": "f78d0a71c64c89940e450acedc0e2510f0a517db",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "26009de6353defa1073ac161cbbd793fccbb6073",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "platform/companion/usb_harness.rs",
+      "baseline": {
+        "sha": "aa39c75c252071d408916a1d95a1bca6e38caf53",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "54a442d5166380ad229da8cf2c92371639258653",
+        "mode": "100644",
+        "type": "blob"
+      }
+    },
+    {
+      "path": "qualification/tts_target.sh",
+      "baseline": {
+        "sha": "58b1f45d71a30e0173478a6030ff9512220b8cc5",
+        "mode": "100644",
+        "type": "blob"
+      },
+      "platform": {
+        "sha": "c6517ed15cdd03c6577d9ba3c607ffb2625adf3d",
+        "mode": "100644",
+        "type": "blob"
+      }
+    }
+  ],
+  "qualification": [
+    "Existing exact-head semantic admission native workflow",
+    "Existing TTS population Linux/Windows and virtual target workflow",
+    "Existing TTS virtual target and USB workflows with accepted CYDaux #23 pin",
+    "Independent paired native witness and integrated exact-head delta disposition"
+  ],
+  "limitations": [
+    "No registered population typed wire/USB or physical claim",
+    "No dependency repin of accepted legacy routes",
+    "No new golden changes; no automatic mainline promotion"
+  ]
+}
