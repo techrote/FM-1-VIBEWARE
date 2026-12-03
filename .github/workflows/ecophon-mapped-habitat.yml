@@ -1,0 +1,38 @@
+name: PLATFORM Ecophon mapped habitat
+on:
+  pull_request:
+    paths:
+      - 'platform/emulator/ecophon_panel_runtime.h'
+      - 'platform/emulator/test_ecophon_mapped_ingress.c'
+      - '.github/workflows/ecophon-mapped-habitat.yml'
+permissions:
+  contents: read
+jobs:
+  mapped-habitat:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Exact-head native mapped and legacy panel
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          mkdir -p mapped-evidence
+          for cc in gcc clang; do
+            for fixture in test_ecophon_mapped_ingress test_ecophon_panel_runtime; do
+              "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I instruments/ecophon instruments/ecophon/ecophon.c "platform/emulator/$fixture.c" -o "/tmp/$fixture-$cc"
+              "/tmp/$fixture-$cc" | tee "mapped-evidence/$fixture-$cc.txt"
+            done
+          done
+          for fixture in test_ecophon_mapped_ingress test_ecophon_panel_runtime; do
+            cmp "mapped-evidence/$fixture-gcc.txt" "mapped-evidence/$fixture-clang.txt"
+          done
+          git rev-parse HEAD > mapped-evidence/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecophon-mapped-habitat-evidence
+          path: mapped-evidence/

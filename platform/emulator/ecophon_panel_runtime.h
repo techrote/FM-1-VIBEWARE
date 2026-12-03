@@ -3,10 +3,11 @@
 #include "target_performance.h"
 #include "rate.h"
 /* Main submits under IRQ exclusion; the audio owner alone applies edits.
- * This is a standalone panel seam, not a companion wire contract. */
+ * Local panel and mapped habitat ingress; no companion wire contract. */
 #define ECO_PANEL_CAPACITY 8u
-enum { EP_PRESET=1u, EP_KEY=2u, EP_PLAY=4u, EP_SEQ=8u, EP_HOME=16u };
+enum { EP_PRESET=1u, EP_KEY=2u, EP_PLAY=4u, EP_SEQ=8u, EP_HOME=16u, EP_ENV=32u };
 typedef struct {
+    /* EP_ENV alone uses these three slots as absolute values (0..255). */
     int32_t fertility_delta, pressure_delta, sharing_delta;
     uint8_t flags, pressure, memory; /* memory: 1/2 capture, 3/4 recall */
 } EcoPanelEvent;
@@ -20,10 +21,27 @@ typedef struct {
     uint8_t initialized, preset;
 } EcoPanelRuntime;
 static inline int eco_panel_submit(EcoPanelQueue *q,const EcoPanelEvent *e) {
-    if(e->flags&~31u||e->memory>4u)return 0;
+    if(e->flags&EP_ENV) {
+        if(e->flags!=EP_ENV||e->memory||e->pressure||
+           e->fertility_delta<0||e->fertility_delta>255||
+           e->sharing_delta<0||e->sharing_delta>255||
+           e->pressure_delta<0||e->pressure_delta>255)return 0;
+    } else if(e->flags&~31u||e->memory>4u)return 0;
     if(e->flags&EP_HOME) {q->count=0;q->panic=1;return 1;}
     if(q->panic||q->count==ECO_PANEL_CAPACITY)return 0;
     q->event[q->count++]=*e;return 1;
+}
+/* Producer holds the same IRQ exclusion as local panel submission. QUEUED
+ * is not an audio-applied acknowledgement; HOME can discard queued edits.
+ * Observe eco_target_view under exclusion after the audio boundary. A
+ * transport must separately own session validity and correlated receipts. */
+typedef enum { ECO_MAP_INVALID=-1, ECO_MAP_BUSY=0, ECO_MAP_QUEUED=1 } EcoMapAdmission;
+static inline EcoMapAdmission eco_panel_submit_environment(EcoPanelQueue *q,
+                                                            unsigned f,unsigned s,unsigned p) {
+    if(f>255u||s>255u||p>255u)return ECO_MAP_INVALID;
+    EcoPanelEvent e={.fertility_delta=(int32_t)f,.sharing_delta=(int32_t)s,
+                     .pressure_delta=(int32_t)p,.flags=EP_ENV};
+    return eco_panel_submit(q,&e)?ECO_MAP_QUEUED:ECO_MAP_BUSY;
 }
 static inline void eco_panel_reset_target(EcoPanelRuntime *r,unsigned preset) {
     if(eco_target_reset(&r->target,42,preset)) {
@@ -32,6 +50,11 @@ static inline void eco_panel_reset_target(EcoPanelRuntime *r,unsigned preset) {
 }
 static inline void eco_panel_event_apply(EcoPanelRuntime *r,const EcoPanelEvent *e) {
     EcoTargetPerformance *t=&r->target;
+    if(e->flags==EP_ENV) {
+        (void)eco_target_apply(t,(unsigned)e->fertility_delta,
+                              (unsigned)e->sharing_delta,(unsigned)e->pressure_delta);
+        return;
+    }
     if(e->flags&EP_PRESET)eco_panel_reset_target(r,(r->preset+1u)&3u);
     if(e->flags&EP_KEY)(void)eco_target_edit(t,ECO_FIELD_PRESSURE,e->pressure,0);
     if(e->fertility_delta)(void)eco_target_edit(t,ECO_FIELD_FERTILITY,e->fertility_delta,1);
