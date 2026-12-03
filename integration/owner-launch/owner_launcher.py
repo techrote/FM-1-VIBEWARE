@@ -155,6 +155,50 @@ def render_speech_take(root, score, *, native_test_package=None):
         raise
 
 
+def save_speech_draft(root, score):
+    """Save unfinished UTF-8 text outside immutable packages, without synthesis."""
+    import tempfile
+    root = verify(root)
+    verify_speech(root/'speech-score')
+    data = score.encode('utf-8')
+    if not score.strip() or len(data) > 32768:
+        raise ValueError('Expected nonempty draft of at most 32 KiB')
+    fd, name = tempfile.mkstemp(prefix='speech-draft-', suffix='.json', dir=root/'compositions')
+    path = Path(name)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+        return path
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+
+def reopen_speech_take(root, receipt_path):
+    """Reopen a completed local take without rendering or modifying the editor."""
+    root = verify(root)
+    verify_speech(root/'speech-score')
+    compositions = root/'compositions'
+    receipt_path = Path(receipt_path)
+    take = receipt_path.parent
+    if (receipt_path.name != 'receipt.json' or not take.name.startswith('speech-')
+            or take.is_symlink() or take.resolve().parent != compositions.resolve()
+            or receipt_path.is_symlink() or not receipt_path.is_file()):
+        raise ValueError('Choose a completed speech take receipt in compositions')
+    source, wav = take/'score.json', take/'performance.wav'
+    for p, limit in ((receipt_path, 262144), (source, 32768), (wav, 16777216)):
+        if p.is_symlink() or not p.is_file() or p.stat().st_size > limit:
+            raise ValueError(f'Missing, redirected or oversized take file: {p.name}')
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    if (not isinstance(receipt, dict) or receipt.get('source_head') != SPEECH_HEAD
+            or receipt.get('execution') != 'Windows packaged renderer'
+            or receipt.get('score_sha256') != sha(source)
+            or receipt.get('wav_sha256') != sha(wav)):
+        raise ValueError('Take receipt or payload mismatch')
+    return take.resolve(), receipt
+
+
 def speech_gui(root):
     import concurrent.futures
     import tkinter as tk
@@ -180,6 +224,13 @@ def speech_gui(root):
             if p.stat().st_size > 32768: raise ValueError('Score exceeds 32 KiB')
             replace(p.read_text(encoding='utf-8'))
         except Exception as e: messagebox.showerror('Open failed', str(e))
+    def save_draft():
+        try:
+            path = save_speech_draft(root, editor.get('1.0','end-1c'))
+            editor.edit_modified(False)
+            status.set(f'Draft saved (not rendered): {path}')
+        except Exception as e:
+            messagebox.showerror('Save draft failed', str(e))
     def done():
         if not pending[0].done(): app.after(100, done); return
         try:
@@ -191,16 +242,43 @@ def speech_gui(root):
         if pending[0] is not None: return
         pending[0] = pool.submit(render_speech_take, root, editor.get('1.0','end-1c'))
         button.config(state='disabled'); status.set('Rendering actual native speech engine…'); done()
+    def previous_take():
+        name = filedialog.askopenfilename(initialdir=root/'compositions', filetypes=[('Take receipt','receipt.json')])
+        if not name: return
+        try:
+            take, _ = reopen_speech_take(root, name)
+            latest[0] = take
+            status.set(f'Selected previous take: {take.name} — editor unchanged.')
+        except Exception as e:
+            messagebox.showerror('Open take failed', str(e))
+    def edit_take():
+        if latest[0] is None:
+            messagebox.showinfo('No take selected', 'Render or open a completed take first.')
+            return
+        try:
+            take, _ = reopen_speech_take(root, latest[0]/'receipt.json')
+            replace((take/'score.json').read_text(encoding='utf-8'))
+        except Exception as e:
+            messagebox.showerror('Edit take failed', str(e))
     def play():
-        if latest[0] is not None and os.name == 'nt': os.startfile(str(latest[0]/'performance.wav'))
+        if latest[0] is not None and os.name == 'nt':
+            try:
+                take, _ = reopen_speech_take(root, latest[0]/'receipt.json')
+                os.startfile(str(take/'performance.wav'))
+            except Exception as e:
+                messagebox.showerror('Playback refused', str(e))
     def guide():
         if os.name == 'nt': os.startfile(str(package/'START-HERE.md'))
     ttk.Button(bar, text='Example', command=lambda: example('example.json')).pack(side='left')
     ttk.Button(bar, text='Timed rests', command=lambda: example('alternating-rests.json')).pack(side='left')
     ttk.Button(bar, text='Open score', command=open_score).pack(side='left')
+    ttk.Button(bar, text='Save draft', command=save_draft).pack(side='left')
     ttk.Button(bar, text='Guide', command=guide).pack(side='left')
     button = ttk.Button(bar, text='Render new take', command=render); button.pack(side='left')
-    ttk.Button(bar, text='Play last take', command=play).pack(side='left')
+    take_bar = ttk.Frame(frame); take_bar.pack(fill='x', pady=4)
+    ttk.Button(take_bar, text='Open previous take', command=previous_take).pack(side='left')
+    ttk.Button(take_bar, text='Play selected take', command=play).pack(side='left')
+    ttk.Button(take_bar, text='Edit selected score', command=edit_take).pack(side='left')
     def close():
         if pending[0] is not None: messagebox.showinfo('Rendering', 'Wait for the current render to finish.'); return
         if editor.edit_modified() and not messagebox.askyesno('Close?', 'Close with unsaved changes?'): return

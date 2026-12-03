@@ -50,6 +50,13 @@ class SpeechLauncherTest(unittest.TestCase):
             self.assertNotEqual(other, take)
             self.assertEqual(set(p.name for p in other.iterdir()), {'score.json','performance.wav','receipt.json'})
             self.assertEqual(json.loads((other/'receipt.json').read_text())['wav_sha256'], app.sha(other/'performance.wav'))
+            if os.name == 'nt':
+                # Actual packaged-renderer receipt, not a synthetic Windows claim.
+                reopened, saved = app.reopen_speech_take(root, other/'receipt.json')
+                self.assertEqual(reopened, other.resolve())
+                self.assertEqual(saved['renderer_receipt'], edited_receipt)
+                self.assertEqual(saved['score_sha256'], app.sha(other/'score.json'))
+                self.assertEqual(saved['wav_sha256'], app.sha(other/'performance.wav'))
             before = set((root/'compositions').iterdir())
             with self.assertRaises(RuntimeError): app.render_speech_take(root, '[{"mode":"herald","style":99,"gap_ms":0}]', native_test_package=native)
             self.assertEqual(before, set((root/'compositions').iterdir()))
@@ -71,7 +78,7 @@ class SpeechLauncherTest(unittest.TestCase):
             self.assertIn('Open Speech Composition', seen)
             seen.clear()
             with patch.object(tk.Tk, 'mainloop', smoke): app.speech_gui(root)
-            self.assertEqual(seen, ['Example','Timed rests','Open score','Guide','Render new take','Play last take'])
+            self.assertEqual(seen, ['Example','Timed rests','Open score','Save draft','Guide','Render new take','Open previous take','Play selected take','Edit selected score'])
             print(json.dumps({'speech_head':app.SPEECH_HEAD, 'reference_frames':receipt['frames'],
                 'reference_pcm_sha256':receipt['pcm_sha256'], 'edited_frames':edited_receipt['frames'],
                 'edited_pcm_sha256':edited_receipt['pcm_sha256'], 'edited_gap_frames':7992,
