@@ -1,0 +1,41 @@
+name: Xenoresonator editable performance scores
+on:
+  pull_request:
+    paths:
+      - 'instruments/xenoresonator/host_performance_score/**'
+      - 'instruments/xenoresonator-performance/**'
+      - '.github/workflows/xenoresonator-performance-score.yml'
+permissions:
+  contents: read
+jobs:
+  score:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify candidate
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build and qualify actual score adapter
+        run: |
+          python instruments/xenoresonator/host_performance_score/build_score_package.py "owner score evaluator"
+          if [ "$RUNNER_OS" = Linux ]; then
+            python instruments/xenoresonator/host_performance_score/build_score_package.py "ubsan score evaluator" --sanitize
+          fi
+          git rev-parse HEAD > "owner score evaluator/SOURCE-REVISION.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xenoresonator-scores-${{ matrix.os }}
+          path: owner score evaluator/
+          if-no-files-found: error
