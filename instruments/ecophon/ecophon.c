@@ -34,6 +34,6 @@ static void tick(Eco *e){
     if(!alive && e->resource[0]>=1000u && !e->a[0].envelope){e->resource[0]-=1000u;unsigned species=rnd(e)%2u;unsigned trait=rnd(e)%16u;spawn(e,0,0,species,trait,1000u);++e->births;}
 }
 void eco_render(Eco *e,int16_t *out,size_t frames){for(size_t n=0;n<frames;++n){if(!e->countdown){tick(e);e->countdown=ECO_TICK;}--e->countdown;int32_t mix=0;for(unsigned i=0;i<ECO_AGENTS;++i){EcoAgent *a=&e->a[i];unsigned target=a->alive?min(3000u,a->energy):0u;unsigned env=a->envelope;if(env<target)env+=min(8u,target-env);else if(env>target)env-=min(8u,env-target);a->envelope=(uint16_t)env;uint32_t inc=a->inc;if(a->alive && !e->ablation)inc+=(inc/4096u)*(e->resource[a->patch]/128u);
-        a->phase+=inc;unsigned q=a->phase>>16;int32_t tri=(q<32768u?(int32_t)q:(int32_t)(65535u-q))*2-32767;int32_t wave=a->species?(tri*3+(q<16384u?32767:-32767)+ECO_BALANCED_PULSE*16384)/4:tri;mix+=wave*(int32_t)env/32768;}
+        a->phase+=inc;unsigned q=a->phase>>16;int32_t tri=(q<32768u?(int32_t)q:(int32_t)(65535u-q))*2-32767;int32_t wave=a->species?(tri*3+(q<16384u?32767+ECO_BALANCED_PULSE*16384:-32767+ECO_BALANCED_PULSE*16384))/4:tri;mix+=wave*(int32_t)env/32768;}
     out[n]=e->muted?0:(int16_t)mix;
 }}
