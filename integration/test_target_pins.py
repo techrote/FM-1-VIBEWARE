@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from check_target_pins import LEDGERS, SPEECH_PATHS, RETAINED_PATHS, check, effective_pins, speech_pins
+from check_target_pins import CORRECTION_LEDGER, CORRECTION_REPLACED, CORRECTION_ADDED
 
 
 class TargetPins(unittest.TestCase):
@@ -134,6 +135,98 @@ class TargetPins(unittest.TestCase):
             speech_pins(batch, {item['path']: ('100644', '0' * 40)})
         matching = speech_pins(batch, {item['path']: (item['mode'], item['sha'])})
         self.assertEqual(len(matching), 55)
+
+    def prepare_correction(self):
+        # Include ci.sh in both historical imported and retained inventories.
+        old = {item['path']: item for item in self.batches[-1]['preserved_divergent_paths']}
+        for path in sorted(CORRECTION_REPLACED):
+            if path not in old:
+                self.put(path, path + ' original')
+                old[path] = self.pin(path, '100644')
+            self.batches[-1]['imported'].append(old[path])
+        self.put(LEDGERS[-1], json.dumps(self.batches[-1]))
+        self.commit()
+        self.before = self.git('rev-parse', 'HEAD')
+        self.assertEqual(check(self.root, self.before)['mismatches'], [])
+        self.correction = dict(schema=1, disposition='Draft/HOLD', correction='ecophon-memory-001', changes=[])
+        for path in sorted(CORRECTION_REPLACED | CORRECTION_ADDED):
+            self.put(path, path + ' corrected bytes')
+            item = self.pin(path, '100644')
+            item['previous'] = old[path]['sha'] if path in CORRECTION_REPLACED else None
+            self.correction['changes'].append(item)
+        self.put(CORRECTION_LEDGER, json.dumps(self.correction))
+        self.commit()
+
+    def test_correction_preserves_old_ref_and_pins_new_fixtures(self):
+        self.prepare_correction()
+        self.assertEqual(check(self.root, self.before)['imported_paths'], 60)
+        result = check(self.root, 'HEAD')
+        self.assertEqual(result['imported_paths'], 64)
+        self.assertEqual(result['mismatches'], [])
+        for path in sorted(CORRECTION_REPLACED | CORRECTION_ADDED):
+            self.put(path, 'drift')
+        self.assertEqual(check(self.root, 'HEAD')['mismatches'], [])
+        self.commit()
+        self.assertEqual({x['path'] for x in check(self.root, 'HEAD')['mismatches']},
+                         CORRECTION_REPLACED | CORRECTION_ADDED)
+
+    def test_correction_missing_fixture_and_mode_drift(self):
+        self.prepare_correction()
+        path = sorted(CORRECTION_ADDED)[0]
+        self.git('rm', path)
+        self.commit()
+        self.assertIsNone(check(self.root, 'HEAD')['mismatches'][0]['actual'])
+        path = sorted(CORRECTION_REPLACED)[0]
+        self.git('update-index', '--chmod=+x', path)
+        self.git('commit', '-qm', 'mode drift')
+        self.assertEqual(len(check(self.root, 'HEAD')['mismatches']), 2)
+
+    def test_correction_refuses_bad_manifest(self):
+        self.prepare_correction()
+        changes = self.correction['changes']
+        replacement = next(x for x in changes if x['previous'] is not None)
+        addition = next(x for x in changes if x['previous'] is None)
+        invalid = (
+            changes[:-1], changes + [changes[0]],
+            changes + [dict(changes[0], path='docs/QUALIFICATION.md')],
+            [dict(x, previous='0' * 40) if x == replacement else x for x in changes],
+            [dict(x, sha=x['previous']) if x == replacement else x for x in changes],
+            [dict(x, mode='100755') if x == replacement else x for x in changes],
+            [dict(x, previous='0' * 40) if x == addition else x for x in changes],
+            [dict(x, mode='100755') if x == addition else x for x in changes],
+            [dict(x, sha='invalid') if x == addition else x for x in changes],
+        )
+        for i, entries in enumerate(invalid):
+            with self.subTest(case=i):
+                self.put(CORRECTION_LEDGER, json.dumps(dict(self.correction, changes=entries)))
+                self.commit()
+                with self.assertRaises(ValueError):
+                    check(self.root, 'HEAD')
+
+    def test_correction_does_not_mask_historical_speech_conflict(self):
+        self.prepare_correction()
+        item = next(x for x in self.batches[-1]['imported'] if x['path'] == 'platform/emulator/ci.sh')
+        self.batches[-1]['imported'] = [dict(x, sha='0' * 40) if x == item else x
+                                       for x in self.batches[-1]['imported']]
+        self.put(LEDGERS[-1], json.dumps(self.batches[-1]))
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'Conflicting ledger pin'):
+            check(self.root, 'HEAD')
+
+    def test_correction_refuses_missing_ledger(self):
+        self.prepare_correction()
+        self.git('rm', CORRECTION_LEDGER)
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'without correction ledger'):
+            check(self.root, 'HEAD')
+
+    def test_correction_refuses_executable_ledger(self):
+        self.prepare_correction()
+        self.git('update-index', '--chmod=+x', CORRECTION_LEDGER)
+        self.git('commit', '-qm', 'mode drift')
+        with self.assertRaisesRegex(ValueError, 'non-executable blob'):
+            check(self.root, 'HEAD')
+
 
 if __name__ == '__main__':
     unittest.main()

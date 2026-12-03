@@ -25,7 +25,10 @@ static void app_main(void) {
         if(buttons&(1u<<BTN_SEL))e.flags|=EP_PRESET;
         if(buttons&(1u<<BTN_EDIT))editor^=1u;
         if(editor) {
-            for(unsigned k=0;k<4;++k)if(down&(1u<<k))e.memory=(uint8_t)(k+1u);
+            uint32_t active=keys|down;
+            if(active && !(active&(active-1u))) {
+                for(unsigned k=0;k<4;++k)if(down&(1u<<k))e.memory=(uint8_t)(k+1u);
+            }
         } else for(unsigned k=0;k<27;++k)if(down&(1u<<k)) {
             e.flags|=EP_KEY;e.pressure=(uint8_t)(k*255u/26u);
         }
