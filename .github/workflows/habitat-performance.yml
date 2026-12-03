@@ -1,0 +1,40 @@
+name: Habitat native isolated performance evaluator
+on:
+  pull_request:
+    paths:
+      - 'instruments/habitat-performance/**'
+      - '.github/workflows/habitat-performance.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact candidate
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build and exercise extracted evaluator
+        run: |
+          python instruments/habitat-performance/build_evaluator.py "owner habitat"
+          if [ "$RUNNER_OS" = Linux ]; then
+            python instruments/habitat-performance/build_evaluator.py "ubsan habitat" --sanitize
+          fi
+          git rev-parse HEAD > "owner habitat/SOURCE-REVISION.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: habitat-performance-${{ matrix.os }}
+          path: owner habitat/
+          if-no-files-found: error
