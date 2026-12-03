@@ -367,12 +367,15 @@ enum { POP_CANDIDATE_PROFILE=7 };
 #else
 enum { POP_CANDIDATE_PROFILE=6 };
 #endif
-typedef struct { uint32_t session, token; } PopFrameLease;
+typedef struct { uint32_t session, token; PopSessionHistory used; } PopFrameLease;
 static int population_frame_open(void *context,uint32_t session){
     PopFrameLease *lease=context;
-    if(!session||lease->token)return 0;
+    if(lease->token||!pop_session_claim(&lease->used,session,0))return 0;
     uint32_t token=population_companion_begin();
     if(!token)return 0;
+    /* Single foreground writer: no change to the ledger between preflight
+     * and commit. Active same-ID discovery retries bypass this open hook. */
+    (void)pop_session_claim(&lease->used,session,1);
     lease->session=session;lease->token=token;return 1;
 }
 static void population_frame_close(void *context,uint32_t session){

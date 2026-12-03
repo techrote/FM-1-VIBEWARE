@@ -152,6 +152,7 @@ fn main(){
     else{assert!(history[16..27].iter().all(|v|*v==0));}
     expect_payload(request(&mut m,8,SESSION,seq,&[],9),&[6]);
     seq+=1;expect_payload(request(&mut m,8,SESSION,seq,&[],13),&[3]);
+    let retired_panic_sequence=seq;
     let until=m.soc.periph.ms()+150;run_to(&mut m,until);
     let audio=&m.soc.periph.audio;assert!(audio.len()>4410&&audio[audio.len()-4410..].iter().all(|v|*v==0),"explicit panic silence");
     let panic_status=lcd_capture(&m,out,"panic",herald);
@@ -190,11 +191,22 @@ fn main(){
         panel_press(&mut m,"PLAY");let until=m.soc.periph.ms()+250;run_to(&mut m,until);
     }
     assert!(audible(&m.soc.periph.audio[start..])>256,"standalone after lease expiry");
+    // Actual replay of the original wire discovery and accepted panic.
+    // After expiry it must not reacquire the retired native generation.
+    expect_payload(request(&mut m,1,SESSION,0,&[id],9),&[3]);
+    expect_payload(request(&mut m,8,SESSION,retired_panic_sequence,&[],9),&[3]);
     let new=43;
     expect_payload(request(&mut m,1,new,0,&[id],2),&[id,1,0,if herald{0}else{2},if herald{6}else{3},2]);
     if !herald{expect_payload(request(&mut m,11,new,1,&[0,1,0],9),&[4]);}
     let until=m.soc.periph.ms()+1650;run_to(&mut m,until);
     expect_payload(request(&mut m,16,new,2,&[0],9),&[3]);
+    // Retaining just the most recent retired ID would re-admit SESSION here.
+    expect_payload(request(&mut m,1,SESSION,0,&[id],9),&[3]);
+    expect_payload(request(&mut m,1,new,0,&[id],9),&[3]);
+    expect_payload(request(&mut m,1,44,0,&[id],2),&[id,1,0,if herald{0}else{2},if herald{6}else{3},2]);
+    // Same-live-ID discovery retry remains supported.
+    expect_payload(request(&mut m,1,44,0,&[id],2),&[id,1,0,if herald{0}else{2},if herald{6}else{3},2]);
+    println!("RETIRED_DISCOVERY_REPLAY_REFUSED instrument={}",args[1]);
     if !herald{
         // The previous actual bank 1 LCD touched both edges. Cycle the
         // real panel through every bank; test the extra row and its clearing.

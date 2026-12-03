@@ -12,6 +12,7 @@ on:
       - 'qualification/population_origin.py'
       - 'instruments/tts_population/fm1_app.h'
       - 'qualification/population_endpoint.c'
+      - 'qualification/population_session_history.c'
       - '.github/workflows/population-endpoint.yml'
 permissions:
   contents: read
@@ -38,6 +39,11 @@ jobs:
             python3 qualification/population_origin.py --cc "$cc" | tee "endpoint-evidence/origin-$cc.txt"
           done
           cmp endpoint-evidence/origin-gcc.txt endpoint-evidence/origin-clang.txt
+          for cc in gcc clang; do
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all qualification/population_session_history.c -o "/tmp/session-$cc"
+            "/tmp/session-$cc" | tee "endpoint-evidence/session-$cc.txt"
+          done
+          cmp endpoint-evidence/session-gcc.txt endpoint-evidence/session-clang.txt
           for cc in gcc clang; do
             "$cc" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all platform/companion/cyd_endpoint.c platform/companion/test_lifecycle.c -o "/tmp/lifecycle-$cc"
             "/tmp/lifecycle-$cc" | tee "endpoint-evidence/lifecycle-$cc.txt"
