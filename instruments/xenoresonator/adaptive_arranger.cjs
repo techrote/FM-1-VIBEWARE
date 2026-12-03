@@ -1,4 +1,4 @@
-/* Host-only adaptive arrangement of pedal-delimited MIDI/Take phrases.
+/* Host-only adaptive arrangement of pedal-delimited or pedal-free MIDI/Take phrases.
  * Frozen Habitat Takes engine; no DSP, target or transport modifications. */
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
@@ -9,6 +9,7 @@ const int=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b;
 const fail=s=>{throw Error(s);};
 function phrases(t){
  if(!t||t.schema!==1||t.engine!==TAKE_ENGINE||t.sampleRate!==24000||!int(t.seed,0,4294967295)||!int(t.preset,0,2)||!int(t.frames,1,2880000)||!Array.isArray(t.events)||!int(t.events.length,1,4096))fail('Invalid take identity or bounds');
+ const pedalMode=t.events.some(e=>Array.isArray(e)&&e[1]===2&&e[2]===1);
  const groups=new Map(),held=new Set();let group=null,previous=0;
  for(let i=0;i<t.events.length;i++){
   const e=t.events[i],last=i===t.events.length-1;
@@ -17,15 +18,18 @@ function phrases(t){
   if(op===4&&(!int(a,0,127)||b||c))fail('Invalid source feedback');
   if(op===2){
    if(!int(a,0,1)||b||c)fail('Invalid pedal');
+   if(!pedalMode)continue; // redundant pedal-off messages remain in the journal
    if(a){if(group||held.size)fail('Overlapping pedal phrase');group=[];groups.set(i,group);}
    else{if(!group||!group.length||held.size)fail('Empty phrase or keys held at pedal release');group=null;}
   }else if(op===0||op===1){
-   if(!group||!int(a,36,84)||c||(op===0?!int(b,1,127):b!==0))fail('Note outside valid pedal phrase');
+   if(!pedalMode&&op===0&&!held.size){group=[];groups.set(i,group);}
+   if(!group||!int(a,36,84)||c||(op===0?!int(b,1,127):b!==0))fail('Note outside valid phrase');
    if(op===0){if(group.includes(a)||group.length===4)fail('Phrase requires 1–4 distinct note attacks');group.push(a);held.add(a);}
    else if(!held.delete(a))fail('Unmatched release');
+   else if(!pedalMode&&!held.size)group=null;
   }else if(op===3&&(group||held.size))fail('Unclosed pedal phrase');
  }
- if(!groups.size)fail('No pedal-delimited phrases');
+ if(!groups.size)fail('No playable phrases');
  for(const g of groups.values())g.sort((a,b)=>a-b);
  return groups;
 }
