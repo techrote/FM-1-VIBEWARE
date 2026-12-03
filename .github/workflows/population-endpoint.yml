@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'platform/companion/population_endpoint.h'
+      - 'platform/companion/population_wire.h'
       - 'platform/companion/population_receipt.h'
       - 'platform/companion/population_origin.h'
       - 'platform/companion/cyd_endpoint.h'

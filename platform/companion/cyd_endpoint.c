@@ -37,6 +37,15 @@ int cyd_endpoint_init_lifecycle(CydEndpoint *s,uint8_t instrument,uint8_t source
     s->instrument=instrument;s->source=source;s->context=context;s->apply=apply;s->read=read;s->open=open;s->close=close;
     return 1;
 }
+int cyd_endpoint_init_typed_candidate(CydEndpoint *s,uint8_t instrument,uint8_t source,void *context,
+                                      CydSessionOpen open,CydSessionClose close,CydTypedDispatch typed) {
+    *s=(CydEndpoint){0};
+    if(!open||!close||!typed||source<1u||source>3u||(instrument!=6u&&instrument!=7u))return 0;
+    s->instrument=instrument;s->source=source;s->context=context;
+    s->open=open;s->close=close;s->typed=typed;
+    s->typed_caps=(uint16_t)(instrument==6u?386u:768u);
+    return 1;
+}
 int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,uint8_t out[CYD_ENDPOINT_MAX_FRAME],size_t *out_n) {
     uint32_t session=0;
     uint16_t sequence,delta;
@@ -55,7 +64,7 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
     sequence=(uint16_t)(d[11]|((uint16_t)d[12]<<7));op=d[6];bytes=d[13];
     if(d[4]!=1||d[5]!=0)code=2;
     else if(op==CYD_DISCOVER) {
-        if(!p||bytes!=1||d[14]!=s->instrument)code=4;
+        if((!p&&!s->typed)||bytes!=1||d[14]!=s->instrument)code=4;
         else if(s->session && s->session!=session)code=3;
         else if(s->source<1||s->source>3)code=4;
         else if(!s->session && s->open && !s->open(s->context,session))code=3;
@@ -65,10 +74,11 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
              * handshake must not keep notes alive by renewing the lease. */
             s->accepted++;
             *out_n=frame(out,CYD_IDENTITY,session,sequence,6);
-            out[14]=s->instrument;out[15]=1;out[16]=0;out[17]=(uint8_t)(p->caps&127u);out[18]=(uint8_t)((p->caps>>7)&127u);out[19]=s->source;
+            uint16_t caps=s->typed?s->typed_caps:p->caps;
+            out[14]=s->instrument;out[15]=1;out[16]=0;out[17]=(uint8_t)(caps&127u);out[18]=(uint8_t)((caps>>7)&127u);out[19]=s->source;
             return 1;
         }
-    } else if(!p||!s->session||session!=s->session)code=3;
+    } else if((!p&&!s->typed)||!s->session||session!=s->session)code=3;
     else {
         delta=(uint16_t)((sequence-s->sequence)&0x3fffu);
         if(!delta||delta>=0x2000u)code=6;
@@ -76,6 +86,21 @@ int cyd_endpoint_receive(CydEndpoint *s,const uint8_t *d,size_t n,uint32_t now,u
             /* A refused mutation consumes its sequence too, matching the
              * native endpoint. It cannot later become a valid replay. */
             s->sequence=sequence;s->reply_pending=0;
+            if(s->typed) {
+                uint8_t response=0;
+                size_t count=0;
+                int result=s->typed(s->context,op,d+14,bytes,&response,out+14,&count);
+                if(result)code=(uint8_t)(result>=1&&result<=7?result:4);
+                else {
+                    if(count>48u||(response!=13u&&response!=15u&&response!=17u))code=4;
+                    else for(i=0;i<count;i++)if(out[14+i]>127u){code=4;break;}
+                    if(!code){
+                        *out_n=frame(out,response,session,sequence,(uint8_t)count);
+                        s->last_ms=now;s->accepted++;return 1;
+                    }
+                }
+                s->rejected++;*out_n=error(out,session,sequence,code);return 1;
+            }
             switch(op) {
             case CYD_GET_STATE:case CYD_PANIC:if(bytes)code=1;break;
             case CYD_SET_PARAMETER:if(bytes!=2)code=1;else if(d[14]>=8||!(p->mask&(1u<<d[14])))code=5;break;

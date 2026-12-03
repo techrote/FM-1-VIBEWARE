@@ -128,4 +128,46 @@ static inline PopAdmission pop_herald_submit(ShContext *context, const ShEvent *
     *context=trial;
     return POP_QUEUED;
 }
+
+/* Candidate Herald payloads for joint CYDAUX review; no opcode allocation.
+ * Only seven-bit data bytes, explicit lengths, no native struct wire ABI. */
+enum { POP_EVENT_BYTES=11, POP_DEFAULT_BYTES=16, POP_CANONICAL_BYTES=12 };
+static inline void pop_wire_put16(uint8_t *p,uint16_t v){
+    p[0]=(uint8_t)(v&127u);p[1]=(uint8_t)((v>>7)&127u);p[2]=(uint8_t)(v>>14);
+}
+static inline int pop_wire_get16(const uint8_t *p,uint16_t *out){
+    if(!p||!out||p[0]>127u||p[1]>127u||p[2]>3u)return 0;
+    *out=(uint16_t)((uint32_t)p[0]|((uint32_t)p[1]<<7)|((uint32_t)p[2]<<14));return 1;
+}
+static inline int pop_wire_event_valid(const ShEvent *e){
+    if(!e||e->version!=SH_VERSION||e->source>=SH_SOURCES||e->kind>=SH_KIND_COUNT||
+       e->urgency>3u||e->certainty>3u||!e->revision)return 0;
+    int ref=e->kind==SH_ACK||e->kind==SH_CANCEL||e->kind==SH_CHANGE;
+    return ref?(e->reference&&e->reference<e->revision):!e->reference;
+}
+static inline int pop_wire_event_decode(const uint8_t *p,size_t n,ShEvent *out){
+    if(!p||!out||n!=POP_EVENT_BYTES)return 0;
+    ShEvent e={p[0],p[1],p[2],p[3],p[4],0,0};
+    if(!pop_wire_get16(p+5,&e.revision)||!pop_wire_get16(p+8,&e.reference)||!pop_wire_event_valid(&e))return 0;
+    *out=e;return 1;
+}
+static inline int pop_wire_event_encode(uint8_t *p,size_t n,const ShEvent *e){
+    if(!p||n!=POP_EVENT_BYTES||!pop_wire_event_valid(e))return 0;
+    p[0]=e->version;p[1]=e->source;p[2]=e->kind;p[3]=e->urgency;p[4]=e->certainty;
+    pop_wire_put16(p+5,e->revision);pop_wire_put16(p+8,e->reference);return 1;
+}
+/* Default policy only: event(11), style, pitch, rate(2), owner note.
+ * Rate is exact native percent, not the quantized MIDI7 control. */
+static inline int pop_wire_default_decode(const uint8_t *p,size_t n,ShEvent *event,ShPolicy *policy,uint8_t *note){
+    if(!p||!event||!policy||!note||n!=POP_DEFAULT_BYTES)return 0;
+    ShEvent e;unsigned rate=(unsigned)p[13]|((unsigned)p[14]<<7);
+    if(!pop_wire_event_decode(p,POP_EVENT_BYTES,&e)||p[11]>=SH_STYLE_COUNT||p[12]<36u||p[12]>84u||
+       p[13]>127u||p[14]>1u||rate<50u||rate>200u||p[15]<36u||p[15]>84u)return 0;
+    *event=e;*policy=(ShPolicy){p[11],p[12],(uint8_t)rate,0,0};*note=p[15];return 1;
+}
+/* Canonical observation is not audio-started/current-active evidence. */
+static inline int pop_wire_canonical_encode(uint8_t *p,size_t n,const ShEvent *e,unsigned active){
+    if(!p||n!=POP_CANONICAL_BYTES||active>1u||!pop_wire_event_encode(p,POP_EVENT_BYTES,e))return 0;
+    p[11]=(uint8_t)active;return 1;
+}
 #endif
