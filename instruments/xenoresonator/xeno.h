@@ -21,6 +21,8 @@ void xeno_strike(Xeno *s, unsigned note, unsigned velocity);
 void xeno_release(Xeno *s);
 void xeno_panic(Xeno *s);
 void xeno_render(Xeno *s, int16_t *out, size_t frames);
+/* Optional runtime loss (Q15 units, clamped 0..210) for the fractional long-material release path only. */
+void xeno_render_release(Xeno *s, int16_t *out, size_t frames, unsigned release_loss);
 /* Local state magnitude proxy, not audio RMS or device telemetry. */
 uint32_t xeno_mode_level(const Xeno *s, unsigned mode);
 #endif
