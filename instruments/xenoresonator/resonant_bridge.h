@@ -67,9 +67,11 @@ static inline void xb_couple(XenoBridge *s){
         }
     }
 }
-static inline int xb_render(XenoBridge *s,int16_t *out,size_t n){
+/* Optional explicit per-slot loss array, at least count entries. Validate before advancing state. */
+static inline int xb_render_with_release(XenoBridge *s,int16_t *out,size_t n,const uint8_t *loss){
     if(!s||!xk_valid(&s->keys)||(!out&&n))return 0;
     unsigned count=s->keys.ensemble.count;
+    if(loss)for(unsigned i=0;i<count;i++)if(loss[i]>210u)return 0;
     int32_t sum[XENO_ENSEMBLE_BLOCK];int16_t buf[XENO_ENSEMBLE_BLOCK];
     while(n){
         if(!s->phase)xb_couple(s);
@@ -77,7 +79,7 @@ static inline int xb_render(XenoBridge *s,int16_t *out,size_t n){
         if(s->bridge&&count>1&&k>XB_PERIOD-s->phase)k=XB_PERIOD-s->phase;
         for(size_t j=0;j<k;j++)sum[j]=0;
         for(unsigned i=0;i<count;i++){
-            xeno_contact_render(&s->keys.ensemble.voice[i],buf,k);
+            xeno_contact_render_with_release(&s->keys.ensemble.voice[i],buf,k,loss?loss+i:NULL);
             unsigned left=s->remaining[i];
             for(size_t j=0;j<k;j++){
                 int32_t v=buf[j];
@@ -90,5 +92,25 @@ static inline int xb_render(XenoBridge *s,int16_t *out,size_t n){
         s->phase=(uint8_t)((s->phase+k%XB_PERIOD)%XB_PERIOD);out+=k;n-=k;
     }
     return 1;
+}
+static inline int xb_render(XenoBridge *s,int16_t *out,size_t n){
+    return xb_render_with_release(s,out,n,NULL);
+}
+/* Local preparation, not a wire profile. Slot settings persist across
+ * release, retrigger, stealing and panic; reset restores the legacy loss. */
+typedef struct { XenoBridge bridge; uint8_t loss[4]; } XenoReleaseBridge;
+static inline int xrb_reset(XenoReleaseBridge *s,uint32_t seed,unsigned material,unsigned count){
+    if(!s||!xb_reset(&s->bridge,seed,material,count))return 0;
+    for(unsigned i=0;i<4;i++)s->loss[i]=210;
+    return 1;
+}
+static inline int xrb_loss(XenoReleaseBridge *s,int slot,unsigned loss){
+    if(!s||!xk_valid(&s->bridge.keys)||slot< -1||slot>=(int)s->bridge.keys.ensemble.count||loss>210u)return 0;
+    unsigned first=slot<0?0u:(unsigned)slot,last=slot<0?s->bridge.keys.ensemble.count:first+1;
+    for(unsigned i=first;i<last;i++)s->loss[i]=(uint8_t)loss;
+    return 1;
+}
+static inline int xrb_render(XenoReleaseBridge *s,int16_t *out,size_t n){
+    return s&&xb_render_with_release(&s->bridge,out,n,s->loss);
 }
 #endif
