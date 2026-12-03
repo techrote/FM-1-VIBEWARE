@@ -16,12 +16,17 @@ static unsigned population(const Eco *e){unsigned n=0;for(unsigned i=0;i<ECO_AGE
 static unsigned resources(const Eco *e){unsigned n=0;for(unsigned i=0;i<ECO_PATCHES;++i)n+=e->resource[i];return n;}
 /* Feedback reads the completed prior block, never future state. Strength 0
  * applies the authored scene exactly. No RNG, allocation or engine mutation. */
-static void tend(Tending *t,const Eco *e,Scene q,unsigned strength){
+static void tend(Tending *t,const Eco *e,Scene q,unsigned strength,unsigned contraction){
     int deficit=(int)q.target-(int)population(e);
     int scarcity=clamp((1800-(int)(resources(e)/ECO_PATCHES))/16,-80,100);
-    int f=clamp((int)q.f+(deficit*22+scarcity)*(int)strength/100,0,255);
-    int s=clamp((int)q.s+(deficit*12+scarcity/2)*(int)strength/100,0,255);
-    int p=clamp((int)q.p-(deficit*24+scarcity/2)*(int)strength/100,0,255);
+    /* Scarcity during a contraction can be caused by surplus consumers.
+     * Do not counteract the requested contraction with extra resources.
+     * Scale the corrective bias with strength; the zero path stays exact. */
+    int surplus=contraction && deficit<0;
+    if(surplus)scarcity=0;
+    int f=clamp((int)q.f+(deficit*22+scarcity-(surplus?85:0))*(int)strength/100,0,255);
+    int s=clamp((int)q.s+(deficit*12+scarcity/2-(surplus?30:0))*(int)strength/100,0,255);
+    int p=clamp((int)q.p+(-deficit*24-scarcity/2+(surplus?70:0))*(int)strength/100,0,255);
     t->f=strength?slew(t->f,f):f;
     t->s=strength?slew(t->s,s):s;
     t->p=strength?slew(t->p,p):p;
@@ -40,7 +45,7 @@ static int render(FILE *f,unsigned strength,unsigned chunk,unsigned seed,unsigne
         Scene q=scenes[si];
         if(b==BLOCKS)eco_mute(&e,1);
         else if(direct){t=(Tending){(int)q.f,(int)q.s,(int)q.p};}
-        else tend(&t,&e,q,strength);
+        else tend(&t,&e,q,strength,si==3);
         eco_controls(&e,(unsigned)t.f,(unsigned)t.s,(unsigned)t.p,0);
         int16_t pcm[BLOCK];for(unsigned i=0;i<BLOCK;){unsigned n=BLOCK-i;if(n>chunk)n=chunk;eco_render(&e,pcm+i,n);i+=n;}
         unsigned peak=0;for(unsigned i=0;i<BLOCK;++i){int v=pcm[i];unsigned a=(unsigned)(v<0?-v:v);if(a>peak)peak=a;if(!putle(f,(uint16_t)v,2))return 0;}
