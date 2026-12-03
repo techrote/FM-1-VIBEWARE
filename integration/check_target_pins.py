@@ -161,6 +161,91 @@ def correction_pins(batch, existing):
     return pins
 
 
+
+# Ordered population projection. Historical pair receipt is immutable, not
+# a current runtime pin list. Its original predecessor and retained identities
+# are checked before the newer, complete runtime projection is applied.
+RUNTIME_LEDGER = 'integration/target-correction-population-runtime-001.json'
+PAIR_LEDGER = 'integration/population-pair-001/pins.json'
+RUNTIME_BASE = '0347a7e61ad424672f33a93ca3861db13e8db7fe'
+RUNTIME_DONOR = '2606d0d940827048c85ded729bb8f9c153074db3'
+RUNTIME_REPLACED = frozenset((
+    'instruments/tts_population/fm1_app.h',
+    'platform/companion/cyd_endpoint.c',
+    'platform/companion/cyd_endpoint.h',
+    'qualification/tts_population_target.sh',
+))
+RUNTIME_ADDED = frozenset((
+    '.github/workflows/population-endpoint.yml',
+    'integration/population-pair-001/pins.json',
+    'platform/companion/POPULATION-ENDPOINT-001.md',
+    'platform/companion/population_endpoint.h',
+    'platform/companion/population_origin.h',
+    'platform/companion/population_receipt.h',
+    'platform/companion/population_wire.h',
+    'platform/companion/test_lifecycle.c',
+    'qualification/population_endpoint.c',
+    'qualification/population_origin.py',
+    'qualification/population_session_history.c',
+    'qualification/tts_population_usb.rs',
+))
+
+
+def runtime_identity(item):
+    if (not isinstance(item, dict) or item.get('mode') not in ('100644', '100755')
+            or not isinstance(item.get('sha'), str) or not SHA.fullmatch(item['sha'])):
+        raise ValueError('Invalid runtime mode/blob identity')
+    return item['mode'], item['sha']
+
+
+def runtime_pins(batch, existing, historical):
+    if (batch['schema'] != 1 or batch['disposition'] != 'Draft/HOLD'
+            or batch['correction'] != 'population-runtime-001'
+            or batch['base'] != RUNTIME_BASE or batch['donor'] != RUNTIME_DONOR):
+        raise ValueError('Unexpected runtime ledger identity')
+    pins = dict(existing)
+    seen = set()
+    for item in batch['changes']:
+        path = item['path']
+        if path not in RUNTIME_REPLACED | RUNTIME_ADDED or path in seen:
+            raise ValueError(f'Invalid or duplicate runtime path: {path}')
+        before = item['before']
+        after = runtime_identity(item['after'])
+        if path in RUNTIME_REPLACED:
+            if (runtime_identity(before) != pins.get(path)
+                    or runtime_identity(before) == after):
+                raise ValueError(f'Runtime predecessor mismatch: {path}')
+        elif before is not None or path in pins:
+            raise ValueError(f'Runtime addition conflicts: {path}')
+        if after[0] != '100644':
+            raise ValueError(f'Runtime mode mismatch: {path}')
+        seen.add(path)
+        pins[path] = after
+    if seen != RUNTIME_REPLACED | RUNTIME_ADDED:
+        raise ValueError('Incomplete runtime inventory')
+    # The historical receipt retains the original scope (12 paths, seven
+    # retained baseline identities); its exact blob is pinned above.
+    pair_paths = set()
+    for item in historical['paths']:
+        path = item['path']
+        before = item['before']
+        if (path not in seen or path in pair_paths
+                or (runtime_identity(before) if before is not None else None) != existing.get(path)):
+            raise ValueError(f'Historical pair predecessor mismatch: {path}')
+        runtime_identity(item['after'])
+        pair_paths.add(path)
+    retained = set()
+    for item in historical['preserved_other_relevant']:
+        path = item['path']
+        if (path in retained or path in seen
+                or runtime_identity(item['baseline']) != existing.get(path)):
+            raise ValueError(f'Historical pair retained mismatch: {path}')
+        retained.add(path)
+    if len(pair_paths) != 12 or len(retained) != 7:
+        raise ValueError('Incomplete historical pair inventory')
+    return pins
+
+
 def check(repo, ref):
     commit = git(repo, 'rev-parse', '--verify', ref + '^{commit}').decode().strip()
     batches = [json.loads(git(repo, 'show', f'{commit}:{path}')) for path in LEDGERS]
@@ -182,6 +267,18 @@ def check(repo, ref):
         pins = correction_pins(json.loads(git(repo, 'show', f'{commit}:{CORRECTION_LEDGER}')), pins)
     elif CORRECTION_ADDED.intersection(actual):
         raise ValueError('Correction fixtures present without correction ledger')
+    if RUNTIME_LEDGER in actual:
+        if CORRECTION_LEDGER not in actual:
+            raise ValueError('Runtime requires preceding Ecophon correction')
+        for path in (RUNTIME_LEDGER, PAIR_LEDGER):
+            entry = actual.get(path)
+            if entry is None or entry[0] != '100644':
+                raise ValueError(f'Runtime ledger must be a regular non-executable blob: {path}')
+        pins = runtime_pins(
+            json.loads(git(repo, 'show', f'{commit}:{RUNTIME_LEDGER}')), pins,
+            json.loads(git(repo, 'show', f'{commit}:{PAIR_LEDGER}')))
+    elif RUNTIME_ADDED.intersection(actual):
+        raise ValueError('Runtime sources present without runtime ledger')
     mismatches = [dict(path=path, expected=expected, actual=actual.get(path))
                   for path, expected in sorted(pins.items()) if actual.get(path) != expected]
     # Explicitly scoped: ledger paths only; not an exhaustive tree or execution gate.

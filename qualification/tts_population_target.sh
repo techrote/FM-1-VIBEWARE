@@ -25,26 +25,42 @@ git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP" --transform='s,^,sourc
 SOURCE="$TMP/source"
 # Only standalone paths in this stage; no common endpoint replacement.
 build(){
-  local name="$1"
-  cp "$ROOT/instruments/$name/fm1_app.c" "$SOURCE/firmware/src/dinghy.c"
+  local instrument="$1" variant="${2:-}" name="$1${2:-}"
+  local extra=() endpoint=()
+  if [ "$variant" = -companion ]; then
+    extra+=(-DPOP_TYPED_USB_CANDIDATE)
+    "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$ROOT/platform/companion" -Wall -Wextra -Werror -c "$ROOT/platform/companion/cyd_endpoint.c" -o "$TMP/$name-cyd.o"
+    endpoint+=("$TMP/$name-cyd.o")
+  fi
+  cp "$ROOT/instruments/$instrument/fm1_app.c" "$SOURCE/firmware/src/dinghy.c"
   # Resolve original relative include through instrument-specific include path.
-  "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -I"$SOURCE/firmware/hal" -I"$SOURCE/firmware/src" -I"$SOURCE/firmware/gen" -I"$ROOT/instruments/$name" -I"$ROOT/instruments/tts_population" -I"$PLATFORM" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c "$SOURCE/firmware/src/dinghy.c" -o "$TMP/$name-app.o"
+  "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function -I"$SOURCE/firmware/hal" -I"$SOURCE/firmware/src" -I"$SOURCE/firmware/gen" -I"$ROOT/instruments/$instrument" -I"$ROOT/instruments/tts_population" -I"$ROOT/platform/companion" -I"$PLATFORM" "${extra[@]}" -DAPP_VER='"dev"' -DFELUCCA_ID='"FM-1_990"' -c "$SOURCE/firmware/src/dinghy.c" -o "$TMP/$name-app.o"
   for src in instruments/voxform/voxform.c instruments/tts_population/population.c; do
     "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffreestanding -fno-builtin -ffunction-sections -I"$PLATFORM/include" -Wall -Wextra -Werror -c "$ROOT/$src" -o "$TMP/$name-$(basename "$src" .c).o"
   done
   for src in firmware/crt0.S firmware/hal/fm1_vec.S firmware/hal/fm1_isr.S; do "$TC/clang" -target pi32v2 -mcpu=ac791n -c "$SOURCE/$src" -o "$TMP/$(basename "$src" .S)-$name.o"; done
-  "$TC/ld.lld" --gc-sections -e _start -T "$SOURCE/firmware/app.ld" -Map="$RES/$name.map" "$TMP/crt0-$name.o" "$TMP/fm1_vec-$name.o" "$TMP/fm1_isr-$name.o" "$TMP/$name-app.o" "$TMP/$name-voxform.o" "$TMP/$name-population.o" -o "$TMP/$name.elf"
+  "$TC/ld.lld" --gc-sections -e _start -T "$SOURCE/firmware/app.ld" -Map="$RES/$name.map" "$TMP/crt0-$name.o" "$TMP/fm1_vec-$name.o" "$TMP/fm1_isr-$name.o" "$TMP/$name-app.o" "$TMP/$name-voxform.o" "$TMP/$name-population.o" "${endpoint[@]}" -o "$TMP/$name.elf"
   test -z "$("$TC/llvm-nm" -u "$TMP/$name.elf")"
   "$TC/llvm-size" -A "$TMP/$name.elf" > "$RES/$name-size.txt"
   "$TC/llvm-nm" "$TMP/$name.elf" > "$RES/$name-symbols.txt"
   python3 "$PLATFORM/elf_xip.py" "$TMP/$name.elf" "$TMP/$name.xip.bin" > "$RES/$name-xip.json"
   grep -E " (target_audio_blocks|target_audio_max_ticks|applied_event|applied_serial|applied|owner|overflow)$" "$RES/$name-symbols.txt" > "$RES/$name-applied-symbols.txt"
   test "$(wc -l < "$RES/$name-applied-symbols.txt")" -eq 7
+  # Presence of coherent audio and separate canonical receipts in the actual target.
+  grep -E ' (audio_receipt|audio_generation)$' "$RES/$name-symbols.txt" > "$RES/$name-receipt-symbols.txt"
+  test "$(wc -l < "$RES/$name-receipt-symbols.txt")" -eq 2
+  if [ "$instrument" = semantic_herald ]; then
+    grep -E ' canonical_receipts$' "$RES/$name-symbols.txt" >> "$RES/$name-receipt-symbols.txt"
+  fi
   cp "$TMP/$name.elf" "$RES/$name-target.elf"
   cp "$TMP/$name.xip.bin" "$RES/$name-emulator.xip.bin"
 }
 build chimeravox
 build semantic_herald
+# Only opt-in candidate images use the reviewed private OTA namespace overlay.
+python3 "$ROOT/platform/companion/prepare_platform.py" "$SOURCE"
+build chimeravox -companion
+build semantic_herald -companion
 echo 'Raw XIP is emulator-only, NOT installable FM-1 firmware. No flashing authorized.' > "$RES/TARGET-ARTIFACTS.txt"
 rustup toolchain install 1.95.0 --profile minimal
 rustup run 1.95.0 cargo build --release --locked -p fm1-emu --manifest-path "$TMP/emu/Cargo.toml"
@@ -59,3 +75,23 @@ done
 if cmp -s "$RES/chimeravox.wav" "$RES/semantic_herald.wav"; then echo 'FAIL: instrument audio aliased' >&2; exit 1; fi
 python3 "$HERE/analyze_tts_target.py" "$RES/chimeravox.wav" "$RES/semantic_herald.wav" > "$RES/audio.json"
 echo 'STANDALONE_POPULATION_TARGET_PASS; no CY1, physical or listener claim' > "$RES/result.txt"
+
+# Candidate typed USB is a separate emulated route, never the standalone default.
+mkdir -p "$TMP/population-usb/src"
+cp "$HERE/tts_population_usb.rs" "$TMP/population-usb/src/main.rs"
+cat > "$TMP/population-usb/Cargo.toml" <<EOF
+[package]
+name = "population-usb-qualification"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+fm1-soc = { path = "$TMP/emu/crates/fm1-soc" }
+fm1-core = { path = "$TMP/emu/crates/fm1-core" }
+[profile.release]
+opt-level = 3
+EOF
+rustup run 1.95.0 cargo build --release --offline --manifest-path "$TMP/population-usb/Cargo.toml"
+for name in chimeravox semantic_herald; do
+  timeout 600 "$TMP/population-usb/target/release/population-usb-qualification" "$name" "$TMP/$name-companion.xip.bin" "$RES/$name-companion" | tee "$RES/$name-companion-usb.log"
+done
+echo 'CANDIDATE_TYPED_POPULATION_USB_PASS; emulator-only, pending joint registry and independent qualification' > "$RES/candidate-usb-result.txt"
