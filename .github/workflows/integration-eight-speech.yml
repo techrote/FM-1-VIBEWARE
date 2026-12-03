@@ -1,0 +1,77 @@
+name: Integration private speech audition add-on
+on:
+  pull_request:
+    paths:
+      - 'integration/eight-speech/**'
+      - '.github/workflows/integration-eight-speech.yml'
+permissions:
+  contents: read
+jobs:
+  windows-speech-addon:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONOPTIMIZE: '0'
+      BASE: 19a2e8c57580f2edcfc04ddb0cf2cacd66605df4
+      ORIGINAL_BASE: aecf208e64e03a0a5be4406495e2b2ae149a81c4
+      FROZEN: 7349318f587a0109a2093132905b5ece889d76c7
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard exact baseline and isolated changed paths
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$ORIGINAL_BASE" "$FROZEN"
+          test "$(git diff --name-only "$ORIGINAL_BASE" "$FROZEN" | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c integration/eight-speech/speech_audition_gallery.py "
+          git merge-base --is-ancestor "$BASE" HEAD
+          git merge-base --is-ancestor "$FROZEN" HEAD
+          git diff --quiet "$BASE" "$PR_BASE" --
+          test "$(git diff --name-only "$BASE" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c integration/eight-speech/speech_audition_gallery.py "
+          git merge-base --is-ancestor "a1851fec49af6cab31bd51a23d79226044be7a0a" HEAD
+          test "$(git diff --name-only "a1851fec49af6cab31bd51a23d79226044be7a0a" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c "
+          git diff --exit-code "$FROZEN" "a1851fec49af6cab31bd51a23d79226044be7a0a" -- integration/eight-speech/
+          test "$(git rev-parse HEAD:integration/eight-speech/speech_audition.c)" = "82e480d6e1dcfbc6b63a76f7bc34ca1cd1929273"
+          test "$(git rev-parse HEAD:integration/eight-speech/package.py)" = "34a8de73e870701f3526c2fa621effca413b29ac"
+          test "$(git rev-parse HEAD:integration/eight-speech/START-HERE.md)" = "f6d853dc8ff9f24167397994aef78f9cbdf2a035"
+          git diff --exit-code "$FROZEN" HEAD -- integration/eight-speech/speech_audition_gallery.py
+          mkdir receipts
+          git rev-parse HEAD > receipts/tooling-revision.txt
+          git rev-parse HEAD^{tree} > receipts/tree.txt
+          gcc --version > receipts/compiler.txt
+      - name: Build native actual-core speech add-on
+        run: |
+          set -euo pipefail
+          python integration/eight-speech/package.py build . 'fresh add-on' 2>&1 | tee receipts/build.txt
+      - name: Execute extracted add-on from unrelated cwd
+        run: |
+          set -euo pipefail
+          python -c "import shutil; shutil.make_archive('VIBEWARE-private-speech-addon-Windows','zip','fresh add-on'); shutil.unpack_archive('VIBEWARE-private-speech-addon-Windows.zip','extracted owner path with spaces')"
+          mkdir 'unrelated cwd'
+          cd 'unrelated cwd'
+          python '../extracted owner path with spaces/package.py' probe 2>&1 | tee ../receipts/extracted-probe.txt
+          cd ..
+          sha256sum VIBEWARE-private-speech-addon-Windows.zip > receipts/package-sha256.txt
+          cp 'fresh add-on/manifest.json' receipts/
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: integration-private-speech-addon-windows
+          path: VIBEWARE-private-speech-addon-Windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-private-speech-addon-receipts
+          path: receipts/
+          if-no-files-found: error
