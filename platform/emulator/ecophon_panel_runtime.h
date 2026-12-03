@@ -11,9 +11,20 @@ typedef struct {
     int32_t fertility_delta, pressure_delta, sharing_delta;
     uint8_t flags, pressure, memory; /* memory: 1/2 capture, 3/4 recall */
 } EcoPanelEvent;
+/* Local receipt state, not a wire format. One outstanding ticket per queue.
+ * All producer operations require the same IRQ exclusion as panel submission.
+ * A transport must admit fresh session identities and translate its sequence
+ * into strictly increasing nonzero local tickets (no wrap within a session). */
+typedef enum { ECO_RECEIPT_NONE, ECO_RECEIPT_PENDING, ECO_RECEIPT_APPLIED,
+               ECO_RECEIPT_UNCHANGED, ECO_RECEIPT_REFUSED,
+               ECO_RECEIPT_HOME, ECO_RECEIPT_RETIRED } EcoReceiptState;
+typedef enum { ECO_MAP_SET, ECO_MAP_TAKEOVER } EcoMapIntent;
+typedef struct { uint32_t session, ticket; EcoReceiptState state; } EcoMappedReceipt;
 typedef struct {
     EcoPanelEvent event[ECO_PANEL_CAPACITY];
     uint8_t count, panic;
+    uint8_t receipt_state, receipt_index, receipt_intent;
+    uint32_t session, last_ticket, receipt_session;
 } EcoPanelQueue;
 typedef struct {
     EcoTargetPerformance target;
@@ -27,7 +38,10 @@ static inline int eco_panel_submit(EcoPanelQueue *q,const EcoPanelEvent *e) {
            e->sharing_delta<0||e->sharing_delta>255||
            e->pressure_delta<0||e->pressure_delta>255)return 0;
     } else if(e->flags&~31u||e->memory>4u)return 0;
-    if(e->flags&EP_HOME) {q->count=0;q->panic=1;return 1;}
+    if(e->flags&EP_HOME) {
+        if(q->receipt_state==ECO_RECEIPT_PENDING)q->receipt_state=ECO_RECEIPT_HOME;
+        q->count=0;q->panic=1;return 1;
+    }
     if(q->panic||q->count==ECO_PANEL_CAPACITY)return 0;
     q->event[q->count++]=*e;return 1;
 }
@@ -42,6 +56,47 @@ static inline EcoMapAdmission eco_panel_submit_environment(EcoPanelQueue *q,
     EcoPanelEvent e={.fertility_delta=(int32_t)f,.sharing_delta=(int32_t)s,
                      .pressure_delta=(int32_t)p,.flags=EP_ENV};
     return eco_panel_submit(q,&e)?ECO_MAP_QUEUED:ECO_MAP_BUSY;
+}
+/* No new session may overwrite an undelivered terminal receipt. Retirement
+ * removes only the pending correlated event, preserving local FIFO order.
+ * The caller owns freshness of session IDs, including across reboot. */
+static inline int eco_panel_session_open(EcoPanelQueue *q,uint32_t session) {
+    if(!session||q->session||q->receipt_state!=ECO_RECEIPT_NONE)return 0;
+    q->session=session;q->last_ticket=0;return 1;
+}
+static inline int eco_panel_session_retire(EcoPanelQueue *q,uint32_t session) {
+    if(!session||q->session!=session)return 0;
+    if(q->receipt_state==ECO_RECEIPT_PENDING) {
+        for(unsigned i=q->receipt_index+1u;i<q->count;++i)q->event[i-1u]=q->event[i];
+        --q->count;q->receipt_state=ECO_RECEIPT_RETIRED;
+    }
+    q->session=0;return 1;
+}
+static inline EcoMapAdmission eco_panel_submit_mapped(EcoPanelQueue *q,
+        uint32_t session,uint32_t ticket,unsigned f,unsigned s,unsigned p,EcoMapIntent intent) {
+    if(!session||session!=q->session||!ticket||ticket<=q->last_ticket||
+       f>255u||s>255u||p>255u||(intent!=ECO_MAP_SET&&intent!=ECO_MAP_TAKEOVER))return ECO_MAP_INVALID;
+    if(q->receipt_state!=ECO_RECEIPT_NONE)return ECO_MAP_BUSY;
+    unsigned index=q->count;
+    EcoMapAdmission a=eco_panel_submit_environment(q,f,s,p);
+    if(a==ECO_MAP_QUEUED) {
+        q->last_ticket=ticket;q->receipt_session=session;q->receipt_index=(uint8_t)index;
+        q->receipt_intent=(uint8_t)intent;q->receipt_state=ECO_RECEIPT_PENDING;
+    }
+    return a;
+}
+/* Pending is observable but cannot be consumed. A terminal result describes
+ * the event at its application point, not a prediction of later state. */
+static inline EcoMappedReceipt eco_panel_receipt(const EcoPanelQueue *q) {
+    EcoMappedReceipt r={0};
+    if(q->receipt_state!=ECO_RECEIPT_NONE) {
+        r.session=q->receipt_session;r.ticket=q->last_ticket;r.state=(EcoReceiptState)q->receipt_state;
+    }
+    return r;
+}
+static inline int eco_panel_receipt_consume(EcoPanelQueue *q,uint32_t session,uint32_t ticket) {
+    if(q->receipt_state<=ECO_RECEIPT_PENDING||session!=q->receipt_session||ticket!=q->last_ticket)return 0;
+    q->receipt_state=ECO_RECEIPT_NONE;return 1;
 }
 static inline void eco_panel_reset_target(EcoPanelRuntime *r,unsigned preset) {
     if(eco_target_reset(&r->target,42,preset)) {
@@ -75,7 +130,17 @@ static inline void eco_panel_event_apply(EcoPanelRuntime *r,const EcoPanelEvent 
 static inline void eco_panel_boundary(EcoPanelQueue *q,EcoPanelRuntime *r,int32_t *out,uint32_t n) {
     if(!r->initialized)eco_panel_reset_target(r,0);
     if(q->panic) {eco_target_panic(&r->target);vw_rate_clear(&r->rate);}
-    else for(unsigned i=0;i<q->count;++i)eco_panel_event_apply(r,&q->event[i]);
+    else for(unsigned i=0;i<q->count;++i) {
+        const EcoPanelEvent *e=&q->event[i];
+        if(q->receipt_state==ECO_RECEIPT_PENDING&&i==q->receipt_index) {
+            EcoEdit edit=eco_target_apply(&r->target,(unsigned)e->fertility_delta,
+                                          (unsigned)e->sharing_delta,(unsigned)e->pressure_delta);
+            if(edit==ECO_EDIT_UNCHANGED&&q->receipt_intent==ECO_MAP_TAKEOVER)
+                edit=eco_target_automation(&r->target,ECO_AUTO_HOLD,0);
+            q->receipt_state=edit==ECO_EDIT_CHANGED?ECO_RECEIPT_APPLIED:
+                edit==ECO_EDIT_UNCHANGED?ECO_RECEIPT_UNCHANGED:ECO_RECEIPT_REFUSED;
+        } else eco_panel_event_apply(r,e);
+    }
     q->count=0;q->panic=0;
     if(!r->target.playing)return;
     for(uint32_t i=0;i<n;++i) {
