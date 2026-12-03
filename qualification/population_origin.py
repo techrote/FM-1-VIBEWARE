@@ -143,6 +143,16 @@ static void rejected_ingress(uint32_t token,unsigned revision){
 int main(void){
 #ifdef POP_HERALD
     sh_init(&context);
+#else
+    for(unsigned i=0;i<4u;i++){
+        const char *first=population_panel_bank_line(i,0),*second=population_panel_bank_line(i,1);
+        char joined[64];assert(strlen(first)<=28u&&strlen(second)<=28u);
+        assert(snprintf(joined,sizeof joined,"%s%s%s",first,*second?" ":"",second)>0);
+        assert(!strcmp(joined,banks[i]));assert((*second!=0)==(i==1u));
+    }
+    assert(!strcmp(banks[1],"M AE1 SH IY2 N SIL V OW1 K AH L"));
+    assert(!*population_panel_bank_line(4,0)&&!*population_panel_bank_line(1,2));
+    puts("CHIMERA_BANK_LINES_PASS");
 #endif
     assert(pcm()==0);
     rejected_ingress(0,16384);
