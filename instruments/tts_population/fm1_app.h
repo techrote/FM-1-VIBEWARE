@@ -53,7 +53,14 @@ static char staged_text[VF_TEXT_MAX];
 static size_t staged_length;
 static unsigned staged_mode;
 static void clear_staged_text(void){staged_length=0;}
-static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL V OW1 K AH L","a breath becomes a tone","AA1 IY2 UW1 OW2 SH HH"};
+#define POP_BANK1_FIRST "M AE1 SH IY2 N SIL"
+#define POP_BANK1_SECOND "V OW1 K AH L"
+static const char *const banks[]={"the voice changes shape",POP_BANK1_FIRST " " POP_BANK1_SECOND,"a breath becomes a tone","AA1 IY2 UW1 OW2 SH HH"};
+static const char *population_panel_bank_line(unsigned selected,unsigned line){
+    if(selected>=sizeof banks/sizeof banks[0]||line>1u)return "";
+    if(selected==1u)return line?POP_BANK1_SECOND:POP_BANK1_FIRST;
+    return line?"":banks[selected];
+}
 #endif
 static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
 static int space(void){return wr-rd<CAP;}
@@ -580,7 +587,11 @@ static void app_main(void){
             draw_text_box(0,95,240,&FONT_S,styles[style],C_WHITE,1);
             draw_text_box(0,120,240,&FONT_S,certainty_line,C_WHITE,1);
 #else
-            draw_text_box(0,45,240,&FONT_S,banks[bank],C_WHITE,1);
+            draw_text_box(0,45,240,&FONT_S,population_panel_bank_line(bank,0),C_WHITE,1);
+            /* The phoneme bank needs two complete rows; erase the second
+             * row when leaving it, without changing the spoken phrase. */
+            if(bank==1u||shown_selection==1u)
+                draw_text_box(0,65,240,&FONT_S,population_panel_bank_line(bank,1),C_WHITE,1);
             draw_text_box(0,95,240,&FONT_S,"CARRIER < IDENTITY > HARMONIC",C_WHITE,1);
 #endif
             shown_selection=selection;
