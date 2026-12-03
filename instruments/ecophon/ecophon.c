@@ -33,7 +33,30 @@ static void tick(Eco *e){
     unsigned alive=0;for(unsigned i=0;i<ECO_AGENTS;++i)alive+=e->a[i].alive;
     if(!alive && e->resource[0]>=1000u && !e->a[0].envelope){e->resource[0]-=1000u;unsigned species=rnd(e)%2u;unsigned trait=rnd(e)%16u;spawn(e,0,0,species,trait,1000u);++e->births;}
 }
-void eco_render(Eco *e,int16_t *out,size_t frames){for(size_t n=0;n<frames;++n){if(!e->countdown){tick(e);e->countdown=ECO_TICK;}--e->countdown;int32_t mix=0;for(unsigned i=0;i<ECO_AGENTS;++i){EcoAgent *a=&e->a[i];unsigned target=a->alive?min(3000u,a->energy):0u;unsigned env=a->envelope;if(env<target)env+=min(8u,target-env);else if(env>target)env-=min(8u,env-target);a->envelope=(uint16_t)env;uint32_t inc=a->inc;if(a->alive && !e->ablation)inc+=(inc/4096u)*(e->resource[a->patch]/128u);
-        a->phase+=inc;unsigned q=a->phase>>16;int32_t tri=(q<32768u?(int32_t)q:(int32_t)(65535u-q))*2-32767;int32_t wave=a->species?(tri*3+(q<16384u?32767+ECO_BALANCED_PULSE*16384:-32767+ECO_BALANCED_PULSE*16384))/4:tri;mix+=wave*(int32_t)env/32768;}
+#ifdef ECO_SINGLE_PASS_CHOIR
+static inline void eco_render_impl(Eco *e,int16_t *out,size_t frames,int16_t *pan,const int *targets){
+#else
+void eco_render(Eco *e,int16_t *out,size_t frames){
+#endif
+for(size_t n=0;n<frames;++n){if(!e->countdown){tick(e);e->countdown=ECO_TICK;}--e->countdown;int32_t mix=0;
+#ifdef ECO_SINGLE_PASS_CHOIR
+    int32_t side=0;
+#endif
+    for(unsigned i=0;i<ECO_AGENTS;++i){EcoAgent *a=&e->a[i];unsigned target=a->alive?min(3000u,a->energy):0u;unsigned env=a->envelope;if(env<target)env+=min(8u,target-env);else if(env>target)env-=min(8u,env-target);a->envelope=(uint16_t)env;uint32_t inc=a->inc;if(a->alive && !e->ablation)inc+=(inc/4096u)*(e->resource[a->patch]/128u);
+        a->phase+=inc;unsigned q=a->phase>>16;int32_t tri=(q<32768u?(int32_t)q:(int32_t)(65535u-q))*2-32767;int32_t wave=a->species?(tri*3+(q<16384u?32767+ECO_BALANCED_PULSE*16384:-32767+ECO_BALANCED_PULSE*16384))/4:tri;int32_t voice=wave*(int32_t)env/32768;mix+=voice;
+#ifdef ECO_SINGLE_PASS_CHOIR
+        if(pan){int p=pan[i],target=targets[a->patch];p+=(target>p)-(target<p);pan[i]=(int16_t)p;side+=voice*p/256;}
+#endif
+    }
+#ifdef ECO_SINGLE_PASS_CHOIR
+    if(pan){int32_t left=e->muted?0:mix/2-side;out[2*n]=(int16_t)left;out[2*n+1]=e->muted?0:(int16_t)(mix-left);}
+    else
+#endif
     out[n]=e->muted?0:(int16_t)mix;
 }}
+#ifdef ECO_SINGLE_PASS_CHOIR
+void eco_render(Eco *e,int16_t *out,size_t frames){eco_render_impl(e,out,frames,0,0);}
+void eco_render_stereo(Eco *e,int16_t *out,size_t frames,int16_t pan[ECO_AGENTS],const int targets[ECO_PATCHES]){
+    eco_render_impl(e,out,frames,pan,targets);
+}
+#endif
