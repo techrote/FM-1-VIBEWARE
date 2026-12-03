@@ -1,0 +1,96 @@
+name: Ecophon Score Workshop native package
+on:
+  pull_request:
+    paths:
+      - 'instruments/ecophon/host_score_workshop/**'
+      - '.github/workflows/ecophon-score-workshop-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and execute exact native package
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          mkdir -p score-evidence
+          git rev-parse HEAD > score-evidence/source-revision.txt
+          gcc --version > score-evidence/compiler.txt
+          python --version >> score-evidence/compiler.txt
+          python instruments/ecophon/host_score_workshop/package.py score-evidence/Ecophon-native.zip --native-only | tee score-evidence/build.log
+      - name: Verify extracted package outside compiler runtime path
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee score-evidence/clean-runtime.log
+          import hashlib, importlib.util, os, pathlib, re, subprocess, sys, tempfile, zipfile
+          src = pathlib.Path('instruments/ecophon/host_score_workshop').resolve()
+          archive = pathlib.Path('score-evidence/Ecophon-native.zip').resolve()
+          spec = importlib.util.spec_from_file_location('score_package', src / 'package.py')
+          package = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(package)
+          with tempfile.TemporaryDirectory(prefix='Ecophon owner runtime ') as temp:
+              root = pathlib.Path(temp) / 'extracted native package'
+              with zipfile.ZipFile(archive) as z:
+                  z.extractall(root)
+              for f in (root / 'source').rglob('*'):
+                  if f.is_file():
+                      relative = f.relative_to(root / 'source')
+                      if f.read_bytes() != (src / relative).read_bytes():
+                          raise RuntimeError('Source identity mismatch: ' + str(relative))
+              suffix = '.exe' if os.name == 'nt' else ''
+              for mode in (0, 1):
+                  exe = root / ('choir-pulse-' + str(mode) + suffix)
+                  if os.name == 'nt':
+                      system = pathlib.Path(os.environ['SystemRoot']) / 'System32'
+                      imports = subprocess.check_output(['objdump', '-p', str(exe)], text=True)
+                      dlls = re.findall(r'DLL Name:\s*(\S+)', imports)
+                      if not dlls:
+                          raise RuntimeError('PE import list missing')
+                      for dll in dlls:
+                          if (system / dll).is_file():
+                              continue
+                          # UCRT API-set contracts are virtual loader aliases, not necessarily files.
+                          if re.fullmatch(r'api-ms-win-crt-[a-z0-9-]+-l\d+-\d+-\d+\.dll', dll.lower()):
+                              import ctypes
+                              ctypes.WinDLL(dll, winmode=0x00000800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+                              print('Resolved system API-set contract:', dll)
+                          else:
+                              raise RuntimeError('Non-system runtime dependency: ' + dll)
+                      print(exe.name, 'system imports:', ', '.join(dlls))
+                  else:
+                      exe.chmod(0o755)
+              if os.name == 'nt':
+                  os.environ['PATH'] = os.pathsep.join([str(system), os.environ['SystemRoot']])
+              else:
+                  os.environ['PATH'] = '/usr/bin:/bin'
+              original_cwd = pathlib.Path.cwd()
+              try:
+                  os.chdir(root)
+                  package.verify(root)
+              finally:
+                  os.chdir(original_cwd)
+              print('PASS: extracted package manifest, six exact factory renders, terminal mute, invalid score and overwrite guards with restricted PATH')
+          print('Archive SHA256:', hashlib.sha256(archive.read_bytes()).hexdigest())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ecophon-score-workshop-native-${{ runner.os }}
+          path: score-evidence/
+          if-no-files-found: error
