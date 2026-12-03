@@ -38,7 +38,13 @@ jobs:
           git merge-base --is-ancestor "$FROZEN" HEAD
           git diff --quiet "$BASE" "$PR_BASE" --
           test "$(git diff --name-only "$BASE" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c integration/eight-speech/speech_audition_gallery.py "
-          git diff --exit-code "$FROZEN" HEAD -- integration/eight-speech/
+          git merge-base --is-ancestor "a1851fec49af6cab31bd51a23d79226044be7a0a" HEAD
+          test "$(git diff --name-only "a1851fec49af6cab31bd51a23d79226044be7a0a" HEAD | sort | tr '\n' ' ')" = ".github/workflows/integration-eight-speech.yml integration/eight-speech/START-HERE.md integration/eight-speech/package.py integration/eight-speech/speech_audition.c "
+          git diff --exit-code "$FROZEN" "a1851fec49af6cab31bd51a23d79226044be7a0a" -- integration/eight-speech/
+          test "$(git rev-parse HEAD:integration/eight-speech/speech_audition.c)" = "82e480d6e1dcfbc6b63a76f7bc34ca1cd1929273"
+          test "$(git rev-parse HEAD:integration/eight-speech/package.py)" = "34a8de73e870701f3526c2fa621effca413b29ac"
+          test "$(git rev-parse HEAD:integration/eight-speech/START-HERE.md)" = "f6d853dc8ff9f24167397994aef78f9cbdf2a035"
+          git diff --exit-code "$FROZEN" HEAD -- integration/eight-speech/speech_audition_gallery.py
           mkdir receipts
           git rev-parse HEAD > receipts/tooling-revision.txt
           git rev-parse HEAD^{tree} > receipts/tree.txt

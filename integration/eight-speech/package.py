@@ -8,17 +8,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import wave
 
 HERE = Path(__file__).resolve().parent
 BASE = 'aecf208e64e03a0a5be4406495e2b2ae149a81c4'
-AUDITION = 'a260674e381be2588b5e3121763efc1957e9aa9e'
+AUDITION = '5d66ecd35e28abbe76ec8379e24a161e1a741fd0'
 CORE = {
     'instruments/tts_population/population.c': '648d23fd5ecfc6a2441a9db54129ced05bd4df55',
     'instruments/tts_population/population.h': '233dffb5bb70c203133a389ddfb23a9c358801df',
     'instruments/voxform/voxform.c': '5733f00a82d889d63d409c43763485bfacb32fd1',
     'instruments/voxform/voxform.h': 'f63cbd1df532a452e71e741f7ce8b20ba75a1d69',
 }
-ADD = {'speech_audition.c': 'd6c0b38fc8fae19a95450e07d8b60059262afd03',
+ADD = {'speech_audition.c': '82e480d6e1dcfbc6b63a76f7bc34ca1cd1929273',
        'speech_audition_gallery.py': '4d9a3ba5df0e98fb65998f721ac3693addcbb4e6'}
 EXE = 'speech_audition.exe' if os.name == 'nt' else 'speech_audition'
 
@@ -91,6 +92,28 @@ def probe(root):
             r = subprocess.run([str(a) for a in bad], cwd=temp, capture_output=True, timeout=60)
             if r.returncode != 2 or sha(out) != saved or (temp / 'bad.wav').exists():
                 raise ValueError('Expected refusal or output preservation failed')
+        # Valid phonetic rests must retain actual planner timing at nonzero effort.
+        for payload in ('SIL', 'PAU', 'SIL SIL', 'pau SIL', 'SIL0'):
+            for rate in (50, 100, 200):
+                rest = temp / 'timed rest.wav'
+                run([root / EXE, 'phonemes', rest, payload, 57, rate,
+                     128, 128, 35, 180, 50], temp)
+                with wave.open(str(rest), 'rb') as wav:
+                    frames = len(payload.split()) * (70 * 24000 * 100 // (1000 * rate))
+                    if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
+                            wav.getnframes()) != (1, 2, 24000, frames + 12000):
+                        raise ValueError('Timed-rest format or duration mismatch')
+                    if wav.readframes(frames + 12000) != bytes(2 * (frames + 12000)):
+                        raise ValueError('Timed-rest PCM not silent')
+                rest.unlink()
+        for payload in ('', 'INVALID', 'SIL INVALID'):
+            bad = temp / 'bad rest.wav'
+            result = subprocess.run([str(root / EXE), 'phonemes', str(bad), payload,
+                                     '57', '100', '128', '128', '35', '180', '50'],
+                                    cwd=temp, capture_output=True, timeout=60)
+            if result.returncode != 2 or bad.exists():
+                raise ValueError('Invalid rest refusal failed')
+        print('TIMED_REST_PROBE_PASS 15 exact silent durations, 3 invalid refusals')
     verify(root)
     print('ADDON_PROBE_PASS 21 exact WAVs, custom text, exclusive output, invalid style')
 
