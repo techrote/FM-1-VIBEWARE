@@ -1,4 +1,4 @@
-/* Host-only rolling voicing, pedal-free legato scores. No held-note retuning,
+/* Host-only rolling voicing, sustain-aware legato scores. No held-note retuning,
  * voice stealing, device protocol or changes to the frozen synthesis core. */
 'use strict';
 const {renderTake,takeWav,TAKE_ENGINE}=require('./takes_replay.js');
@@ -8,16 +8,16 @@ const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const int=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
 function check(t){
  if(!t||t.schema!==1||t.engine!==TAKE_ENGINE||t.sampleRate!==24000||!int(t.seed,0,4294967295)||!int(t.preset,0,2)||!int(t.frames,1,2880000)||!Array.isArray(t.events)||!int(t.events.length,1,4096))throw Error('Invalid take');
- const held=new Set();let prev=0,attacks=0;
+ const held=new Set(),latched=new Set();let prev=0,attacks=0,pedal=false;
  for(const [i,e] of t.events.entries()){
   const last=i===t.events.length-1;
   if(!Array.isArray(e)||e.length!==5||!int(e[0],prev,t.frames)||!int(e[1],0,13)||!e.slice(2).every(x=>int(x,0,4096))||(e[1]===3)!==last||(last&&(e[0]!==t.frames||e.slice(2).some(Boolean))))throw Error('Invalid event '+i);
   const [at,op,a,b,c]=e;prev=at;
-  if(op===2&&(a||b||c))throw Error('Rolling mode is pedal-free');
+  if(op===2){if(a>1||b||c)throw Error('Invalid pedal');pedal=!!a;if(!pedal)latched.clear();}
   if(op===0||op===1){
    if(!int(a,36,84)||c||(op===0?!int(b,1,127):b!==0))throw Error('Invalid note');
-   if(op===0){if(held.has(a)||held.size===4)throw Error('Duplicate or fifth held note');held.add(a);attacks++;}
-   else if(!held.delete(a))throw Error('Unmatched release');
+   if(op===0){if(held.has(a)||(!latched.has(a)&&held.size+latched.size===4))throw Error('Duplicate or fifth sounding note');latched.delete(a);held.add(a);attacks++;}
+   else {if(!held.delete(a))throw Error('Unmatched release');if(pedal)latched.add(a);}
   }
   if(last&&held.size)throw Error('Held note at terminal panic');
  }
@@ -28,18 +28,18 @@ function rolling(t,wasm,strength=75,chunk=173){
  check(t);if(!int(strength,0,100)||!int(chunk,1,256)||hash(wasm)!==TAKE_ENGINE)throw Error('Invalid options or engine');
  const e=new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
  if(!e.ht_init(t.seed,t.preset))throw Error('Init refused');
- const pcm=new Int16Array(t.frames*5),active=new Map(),events=[],decisions=[];let pos=0;
+ const pcm=new Int16Array(t.frames*5),active=new Map(),latched=new Set(),events=[],decisions=[];let pos=0,pedal=false;
  for(const original of t.events){
   const v=original.slice(),[at,op,a]=v;
   while(pos<at){const n=Math.min(chunk,at-pos),p=e.ht_render(n);if(!p)throw Error('Render refused');pcm.set(new Int16Array(e.memory.buffer,p,n*5),pos*5);pos+=n;}
   if(op===0){
-   const held=[...active.values()],resources=Array.from({length:4},(_,j)=>e.ht_state(j));
+   const retrigger=latched.has(a),held=[...active].filter(([key])=>key!==a).map(([,note])=>note),resources=Array.from({length:4},(_,j)=>e.ht_state(j));
    if(!resources.every(x=>int(x,0,4096)))throw Error('Invalid resources');
    const originalSpan=span([...active.keys(),a]);
    const desired=Math.round(held.length*(4+resources.reduce((x,y)=>x+y,0)*28/(3*16384)));
    const target=Math.round((originalSpan*(100-strength)+desired*strength)/100);
-   let note=null,best=Infinity;
-   for(const d of strength?[0,-12,12]:[0]){
+   let note=retrigger?active.get(a):null,best=Infinity;
+   for(const d of retrigger?[]:strength?[0,-12,12]:[0]){
     const n=a+d;if(!int(n,36,84)||held.includes(n))continue;
     const cost=1000*Math.abs(span([...held,n])-target)+(200-strength)*Math.abs(d);
     if(cost<best){best=cost;note=n;}
@@ -52,8 +52,9 @@ function rolling(t,wasm,strength=75,chunk=173){
     if(cost<best){best=cost;note=n;}
    }
    if(note===null)throw Error('No unoccupied octave for note '+a+' at '+at);
-   active.set(a,note);v[2]=note;decisions.push({frame:at,source:a,note,held,resources,target});
-  }else if(op===1){v[2]=active.get(a);active.delete(a);}
+   latched.delete(a);active.set(a,note);v[2]=note;decisions.push({frame:at,source:a,note,held,resources,target});
+  }else if(op===1){v[2]=active.get(a);if(pedal)latched.add(a);else active.delete(a);}
+  else if(op===2){pedal=!!a;if(!pedal){for(const key of latched)active.delete(key);latched.clear();}}
   if(!e.ht_command(...v.slice(1))&&!(op===3&&pos===2880000&&e.ht_info(2)===1))throw Error('Command refused at '+at);
   events.push(v);
  }
