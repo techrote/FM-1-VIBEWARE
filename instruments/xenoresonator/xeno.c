@@ -81,7 +81,8 @@ static int32_t taper(int32_t v,unsigned d,int32_t div){
     int32_t low=(v+div-1)/div;
     return low+(v-low)*(int32_t)d/24;
 }
-void xeno_render(Xeno *s,int16_t *out,size_t frames){
+void xeno_render_release(Xeno *s,int16_t *out,size_t frames,unsigned release_loss){
+    if(release_loss>210u)release_loss=210u;
     if(!frames)return;
     int longer=(s->material==0u||s->material==2u)&&s->damping<24u;
     if(!longer){memset(s->re_frac,0,sizeof s->re_frac);memset(s->im_frac,0,sizeof s->im_frac);}
@@ -102,7 +103,7 @@ void xeno_render(Xeno *s,int16_t *out,size_t frames){
             int32_t rr[XENO_MODES],ii[XENO_MODES];
             for(unsigned m=0;m<XENO_MODES;m++){
                 int32_t a=q8(s->re[m],s->re_frac[m]),b=q8(s->im[m],s->im_frac[m]);
-                int32_t damp=32767-taper(loss[s->material][m],s->damping,XENO_DECAY_LOSS_DIV)-4*(int32_t)s->damping-(s->held?0:XENO_LONG_RELEASE_LOSS);
+                int32_t damp=32767-taper(loss[s->material][m],s->damping,XENO_DECAY_LOSS_DIV)-4*(int32_t)s->damping-(s->held?0:(int32_t)release_loss);
                 int64_t r=(int64_t)a*s->cs[m]-(int64_t)b*s->sn[m];
                 int64_t j=(int64_t)a*s->sn[m]+(int64_t)b*s->cs[m];
                 split(&s->re[m],&s->re_frac[m],r*damp/1073741824+(m<3u?ex*256/(int32_t)(m+1u):0));
@@ -134,4 +135,8 @@ void xeno_render(Xeno *s,int16_t *out,size_t frames){
         sum/=3; /* soft saturation with hard bound; signed operations stay in range */
         out[i]=(int16_t)((int64_t)sum*24000/(24000+(sum<0?-sum:sum)));
     }
+}
+
+void xeno_render(Xeno *s,int16_t *out,size_t frames){
+    xeno_render_release(s,out,frames,XENO_LONG_RELEASE_LOSS);
 }
