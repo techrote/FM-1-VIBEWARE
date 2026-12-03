@@ -1,0 +1,75 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Habitat Workshop — Expression Studio</title><style>
+ body{font:16px system-ui;background:#111c23;color:#e8f3f1;max-width:900px;margin:32px auto;padding:0 20px}h1{font-size:34px}p{color:#c0d1d2;line-height:1.5}fieldset,article{border:1px solid #41616a;border-radius:10px;padding:16px;margin:14px 0;background:#182830}label{display:block;margin:12px 0}button,select,input{font:inherit}button,select{padding:8px;color:inherit;background:#263e49;border:1px solid #5a818b;border-radius:6px}a{color:#a1e1cb}audio{width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}#status{min-height:2em}button:disabled{opacity:.5}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:5px;text-align:center}td input{width:60px;background:#263e49;color:inherit;border:1px solid #5a818b;padding:5px}</style>
+ <h1>Habitat Workshop — Expression Studio</h1><p>Four-voice Xenoresonator and Ecophon. Arrange your own score using the frozen synthesis engine, compare the original and adaptive voicings, and export actual PCM stems. No connection or device required. Local synthesis state only.</p>
+ <fieldset><legend>Score and preparation</legend><label>Demo <select id="demo"><option>Sustain.json</option><option>Legato.json</option><option>Estuary.mid</option><option>Pelagic.json</option><option>Undertow.mid</option></select></label><label>Or use your MIDI / take <input id="file" type="file" accept=".mid,.midi,.json"></label><label>Orchestration <select id="mode"><option value="rolling">Rolling legato (sustain-aware)</option><option value="phrase">Original phrase arranger</option></select></label><label>Adaptation <input id="strength" type="range" min="0" max="100" value="75"> <output id="amount">75%</output></label><label>MIDI channel (1–16) <input id="channel" type="number" min="1" max="16" value="1"></label><label>Musical preparation <select id="preparation"><option value="source">Source automation (unchanged)</option><option value="glass">Glass Tide</option><option value="abyss">Abyssal Chamber</option><option value="reef">Reef Chorus</option><option value="custom">Custom preparation</option></select></label><fieldset id="custom" hidden><legend>Custom preparation — four score-relative stages</legend><label>Transitions <select id="steps"><option value="1">Stepped</option><option value="4">Four increments per stage</option><option value="8" selected>Eight increments per stage</option></select></label><div style="overflow-x:auto"><table id="stageTable"><thead><tr><th>Position</th><th>Feedback<br>0–127</th><th>Eco response<br>0–1</th><th>Bridge<br>0–128</th><th>Contact<br>0–256</th><th>Width<br>0–256</th><th>Eco mix<br>0–768</th></tr></thead><tbody></tbody></table></div><p>Continuous parameters are interpolated and scheduled on 100 ms boundaries. Ecological response remains a binary switch. The final quarter holds the last stage.</p><button id="saveProfile" type="button">Save custom profile</button><label>Load profile <input id="profileFile" type="file" accept=".json"></label><p id="profileStatus" role="status"></p></fieldset><p>Preparations replace feedback, ecological response, bridge, contact, width and mix automation at four score-relative stages; notes, pedal and environmental events remain. Feedback selection overrides the preparation when not set to preserve.</p><label>Attack expression <select id="expression"><option value="source">Source velocities (unchanged)</option><option value="swell">Tidal Swell — long dynamic arc</option><option value="strata">Strata — emphasize upper registers</option><option value="ember">Ember — emphasize repeated notes and lower registers</option></select></label><label>Expression strength <input id="expressionStrength" type="range" min="0" max="100" value="100"> <output id="expressionAmount">100%</output></label><p>Optional velocity shaping occurs before voicing; note timing, pitch, pedal and environmental automation remain unchanged. Both comparisons use the selected expression. Choose Source velocities for an unchanged score.</p><label>Feedback <select id="feedback"><option value="source">Preserve source</option><option value="0">Disabled</option><option value="100">Enabled</option></select></label><button id="render">Render comparison</button> <button id="cancel" disabled>Cancel</button><p id="status" role="status">Ready</p></fieldset><div id="results"></div><p>SMF 0/1 PPQN, one channel; pitch 36–84, 120 seconds and 4096 events. Rolling mode accepts up to four simultaneously held or pedal-latched distinct notes (no stealing); phrase mode retains the previous four-attacks-per-phrase limit. Use phrase mode for scores exceeding rolling capacity. Rendering is offline in a dedicated worker, not live MIDI. Cancel stops the render without changing the source score.</p>
+ <script>const DATA=__DATA__;(function browser(data,engine){
+ const $=id=>document.getElementById(id),decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),urls=[];
+
+ const maxima=[127,1,128,256,256,768], initial=[[12,1,16,72,64,128],[110,1,112,256,240,640],[75,0,72,160,176,384],[24,1,20,88,96,192]],cells=[];
+ for(let i=0;i<4;i++){const tr=document.createElement('tr'),th=document.createElement('th');th.textContent=(25*i)+'%';tr.append(th);cells[i]=[];for(let j=0;j<6;j++){const td=document.createElement('td'),n=document.createElement('input');n.type='number';n.min='0';n.max=String(maxima[j]);n.step='1';n.value=String(initial[i][j]);n.setAttribute('aria-label',`${25*i}% ${['feedback','ecological response','bridge','contact','width','ecological mix'][j]}`);td.append(n);tr.append(td);cells[i].push(n);}$('stageTable').tBodies[0].append(tr);}
+ function readProfile(){const p={version:1,steps:Number($('steps').value),stages:cells.map(row=>row.map(n=>n.value.trim()===''?NaN:Number(n.value)))};validate(p);return p;}
+ function validate(p){if(!p||p.version!==1||![1,4,8].includes(p.steps)||!Array.isArray(p.stages)||p.stages.length!==4||Object.keys(p).some(k=>!['version','steps','stages'].includes(k))||p.stages.some(row=>!Array.isArray(row)||row.length!==6||maxima.some((m,j)=>!Number.isInteger(row[j])||row[j]<0||row[j]>m)))throw Error('Invalid custom profile');}
+ $('preparation').onchange=()=>{$('custom').hidden=$('preparation').value!=='custom';};
+ $('saveProfile').onclick=()=>{try{const p=readProfile(),u=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='habitat-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);$('profileStatus').textContent='Profile exported.';}catch(e){$('profileStatus').textContent=e.message;}};
+ $('profileFile').onchange=async()=>{const f=$('profileFile').files[0];if(!f)return;try{if(f.size>4096)throw Error('Profile too large');const p=JSON.parse(await f.text());validate(p);$('steps').value=String(p.steps);p.stages.forEach((row,i)=>row.forEach((v,j)=>{cells[i][j].value=String(v);}));$('profileStatus').textContent='Profile loaded.';}catch(e){$('profileStatus').textContent=e.message;}finally{$('profileFile').value='';}};
+
+ let active=null;
+ const compare=engine(data);
+ globalThis.habitatWorkshopCompare=compare;
+ function finish(job){if(active!==job)return false;active=null;if(job.worker)job.worker.terminate();$('render').disabled=false;$('cancel').disabled=true;return true;}
+ function fail(job,e){if(finish(job)){clear();$('status').textContent='Cannot render: '+e.message;}}
+ function startWorker(job,args){
+  if(typeof Worker!=='function')throw Error('Dedicated workers unavailable; use the supplied Node renderer.');
+  const source=`const compare=(${engine.toString()})(${JSON.stringify(data)});self.onmessage=async e=>{try{const result=await compare(...e.data);const transfer=result.flatMap(r=>Object.values(r.wav));self.postMessage({result},transfer);}catch(err){self.postMessage({error:String(err.message||err)});}};`;
+  const u=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+  try{job.worker=new Worker(u);}finally{URL.revokeObjectURL(u);}
+  job.worker.onmessage=e=>{if(active!==job)return;if(e.data.error){fail(job,Error(e.data.error));return;}try{present(e.data.result);finish(job);$('status').textContent='Complete. Play or save either preparation.';}catch(err){fail(job,err);}};
+  job.worker.onerror=e=>{e.preventDefault();fail(job,Error(e.message||'Worker execution failed'));};
+  job.worker.onmessageerror=()=>fail(job,Error('Worker result could not be decoded'));
+  job.worker.postMessage(args,[args[0].buffer]);
+ }
+ $('cancel').onclick=()=>{if(active&&finish(active)){$('status').textContent='Cancelled. Ready for another score.';}};
+ function link(parent,label,bytes,type,name){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([bytes],{type}));urls.push(u);a.href=u;a.download=name;a.textContent=label;parent.append(a,document.createTextNode(' · '));return u;}
+ function clear(){for(const u of urls)URL.revokeObjectURL(u);urls.length=0;$('results').replaceChildren();}
+ $('expressionStrength').oninput=()=>{$('expressionAmount').textContent=$('expressionStrength').value+'%';};
+ $('strength').oninput=()=>{$('amount').textContent=$('strength').value+'%';};
+ $('render').onclick=async()=>{if(active)return;const job={worker:null};active=job;$('render').disabled=true;$('cancel').disabled=false;clear();$('status').textContent='Rendering actual synthesis…';try{
+  const f=$('file').files[0],name=f?f.name:$('demo').value,limit=/\.midi?$/i.test(name)?1048576:262144;if(f&&f.size>limit)throw Error('Input too large');
+  const channel=Number($('channel').value)-1;if(!Number.isInteger(channel)||channel<0||channel>15)throw Error('Channel must be 1–16');
+  const strength=Number($('strength').value),gain=$('feedback').value,mode=$('mode').value,preparation=$('preparation').value==='custom'?readProfile():$('preparation').value,expression=$('expression').value,expressionStrength=Number($('expressionStrength').value);
+  const bytes=f?new Uint8Array(await f.arrayBuffer()):decode(data.demos[name]);
+  if(active!==job)return;startWorker(job,[bytes,name,strength,channel,gain,mode,preparation,expression,expressionStrength]);
+ }catch(e){fail(job,e);}};
+ function present(results){
+  for(const [i,r] of results.entries()){
+   const article=document.createElement('article'),h=document.createElement('h2');h.textContent=i?'Adaptive '+r.strength+'%':'Original voicing';article.append(h);
+   const p=document.createElement('p');article.append(p);const u=link(p,'Stereo mix',r.wav.mix,'audio/wav',`take-${i}-mix.wav`);link(p,'Resonator',r.wav.resonator,'audio/wav',`take-${i}-resonator.wav`);link(p,'Ecology',r.wav.ecology,'audio/wav',`take-${i}-ecology.wav`);link(p,'Editable take',JSON.stringify(r.take),'application/json',`take-${i}.json`);link(p,'Decisions',JSON.stringify(r.decisions,null,2),'application/json',`take-${i}-decisions.json`);
+   const audio=document.createElement('audio');audio.controls=true;audio.src=u;article.append(audio);const d=document.createElement('details'),s=document.createElement('summary'),pre=document.createElement('pre');s.textContent=r.decisions.length+' orchestration decisions';pre.textContent=r.decisions.map(x=>`${(x.frame/24000).toFixed(2)}s: ${x.base?x.base.join(' '):x.source} → ${x.notes?x.notes.join(' '):x.note} | resources ${x.resources.join(' ')}`).join('\n');d.append(s,pre);article.append(d);$('results').append(article);
+  }
+ }
+})(DATA,function engine(data){
+ const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)), str=s=>new TextDecoder().decode(decode(s));
+ const wasm=decode(data.wasm), cache={};
+ let verifiedHash=null;
+ function load(name){
+  name=name.replace(/^\.\//,'');if(cache[name])return cache[name];
+  if(!data.modules[name])throw Error('Unavailable module '+name);
+  const m={exports:{}};
+  const require=n=>n==='node:fs'||n==='node:path'?{}:n==='node:crypto'?{createHash:algorithm=>({update:bytes=>({digest:format=>{if(algorithm!=='sha256'||format!=='hex'||bytes!==wasm||!verifiedHash)throw Error('Unverified digest request');return verifiedHash;}})})}:load(n);
+  new Function('require','module','exports',str(data.modules[name]))(require,m,m.exports);return cache[name]=m.exports;
+ }
+ async function compare(bytes,name,strength,channel,gain,mode="phrase",preparation="source",expression="source",expressionStrength=100){
+  if(!["rolling","phrase"].includes(mode))throw Error("Invalid orchestration mode");
+  if(!globalThis.crypto?.subtle)throw Error('Web Crypto unavailable; use a current browser or supplied Node renderer.');
+  verifiedHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',wasm)),x=>x.toString(16).padStart(2,'0')).join('');
+  const {TAKE_ENGINE,takeWav}=load('takes_replay.js'),{importMidi}=load('habitat_midi.js'),{arrange,feedback}=load('adaptive_arranger.cjs');
+  if(verifiedHash!==TAKE_ENGINE)throw Error('Frozen engine identity mismatch');
+  const midi=/\.midi?$/i.test(name);if(bytes.length>(midi?1048576:262144))throw Error('Input too large');
+  let t=midi?importMidi(bytes,{channel,macros:true}).take:JSON.parse(new TextDecoder().decode(bytes));
+  t=load('habitat_preparation_editor.cjs').prepareEditable(t,preparation);
+  t=load('habitat_expression.cjs').express(t,expression,expressionStrength);
+  if(gain!=='source')t=feedback(t,Number(gain));
+  return [0,strength].map(s=>{const r=(mode==="rolling"?load("rolling_arranger.cjs").rolling:arrange)(t,wasm,s),wav={};for(const [name,ch] of [['mix',[3,4]],['resonator',[0,1]],['ecology',[2]]])wav[name]=takeWav(r.pcm,ch);return {strength:s,take:r.take,decisions:r.decisions,wav};});
+ }
+ return compare;
+});</script></html>
