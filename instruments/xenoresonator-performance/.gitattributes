@@ -1,0 +1,2 @@
+# Preserve donor blob bytes on every platform, including Windows checkout.
+* -text
