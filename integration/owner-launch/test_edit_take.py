@@ -19,9 +19,9 @@ class EditTakeTests(unittest.TestCase):
             m.install_speech(archives/m.SPEECH_ARCHIVE, root)
             take = root/'compositions'/'speech-fixture'
             take.mkdir()
-            score = '[{"mode":"text","payload":"echo"}]'
+            score = '[\r\n{"mode":"text","payload":"echo"}\r]'
             source = take/'score.json'
-            source.write_text(score, encoding='utf-8')
+            source.write_bytes(score.encode('utf-8'))
             wav = take/'performance.wav'
             with wave.open(str(wav), 'wb') as f:
                 f.setnchannels(1); f.setsampwidth(2); f.setframerate(24000)
@@ -45,6 +45,18 @@ class EditTakeTests(unittest.TestCase):
                     edit = buttons['Edit selected score']
                     with patch.object(messagebox, 'showinfo') as info:
                         edit.invoke(); info.assert_called_once()
+                    literal = 'unfinished\r\nsecond\rthird\nlast — 音'
+                    editor.delete('1.0', 'end'); editor.insert('1.0', literal)
+                    self.assertEqual(editor.get('1.0', 'end-1c'), literal)
+                    with patch.object(messagebox, 'showerror') as err:
+                        buttons['Save draft'].invoke(); err.assert_not_called()
+                    drafts = list((root/'compositions').glob('speech-draft-*.json'))
+                    self.assertEqual(len(drafts), 1)
+                    self.assertEqual(drafts[0].read_bytes(), literal.encode('utf-8'))
+                    with patch.object(filedialog, 'askopenfilename', return_value=str(drafts[0])), patch.object(messagebox, 'showerror') as err:
+                        buttons['Open score'].invoke(); err.assert_not_called()
+                    self.assertEqual(editor.get('1.0', 'end-1c'), literal)
+                    self.assertFalse(editor.edit_modified())
                     editor.insert('end', 'unfinished')
                     before = editor.get('1.0', 'end-1c')
                     with patch.object(filedialog, 'askopenfilename', return_value=str(receipt)), patch.object(messagebox, 'showerror') as err:

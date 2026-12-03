@@ -31,11 +31,11 @@ jobs:
           def api(path): return subprocess.check_output(['gh','api',path])
           assert os.name == 'nt' and git('rev-parse','HEAD') == os.environ['EXPECTED']
           source = pathlib.Path('integration/owner-launch').resolve()
-          pins = {'owner_launcher.py':'79489791ca5a0e9dc3ec270116420f17c996559c',
+          pins = {'owner_launcher.py':'21170765b774d15653bf2bd3b28a323b0253c986',
                   'test_owner_launcher.py':'554b92564efc6d1af3a5a605926dfb9c51faf6a5',
                   'test_speech_launcher.py':'081d3da8e54435bd80dba146a568ca5414ac772c',
                   'test_speech_draft.py':'4459c9ba27649444c7f79a419c61c95c6f9e86b3',
-                  'test_edit_take.py':'7b88f3a70600a14bf30ffb38f0ce0244f43213f7'}
+                  'test_edit_take.py':'fe5dd460941864a2206051ef7e0b20a613f36dec'}
           for filename, blob in pins.items():
               assert git('hash-object',str(source/filename)) == blob
           work = pathlib.Path(os.environ['RUNNER_TEMP'])/'VIBEWARE original owner inputs'

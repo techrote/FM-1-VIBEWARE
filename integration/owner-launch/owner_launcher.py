@@ -222,7 +222,7 @@ def speech_gui(root):
         try:
             p = Path(name)
             if p.stat().st_size > 32768: raise ValueError('Score exceeds 32 KiB')
-            replace(p.read_text(encoding='utf-8'))
+            replace(p.read_bytes().decode('utf-8'))
         except Exception as e: messagebox.showerror('Open failed', str(e))
     def save_draft():
         try:
@@ -257,7 +257,7 @@ def speech_gui(root):
             return
         try:
             take, _ = reopen_speech_take(root, latest[0]/'receipt.json')
-            replace((take/'score.json').read_text(encoding='utf-8'))
+            replace((take/'score.json').read_bytes().decode('utf-8'))
         except Exception as e:
             messagebox.showerror('Edit take failed', str(e))
     def play():
