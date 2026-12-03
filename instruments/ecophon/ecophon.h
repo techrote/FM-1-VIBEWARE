@@ -13,4 +13,9 @@ void eco_reset(Eco *e, uint32_t seed, unsigned preset);
 void eco_controls(Eco *e, unsigned fertility, unsigned sharing, unsigned pressure, unsigned ablation);
 void eco_mute(Eco *e, unsigned mute);
 void eco_render(Eco *e, int16_t *out, size_t frames);
+#ifdef ECO_SINGLE_PASS_CHOIR
+/* Internal optional stereo seam. Serialized owner; valid pan/targets -128..128.
+ * out holds 2*frames samples; pan contains ECO_AGENTS persistent values. */
+void eco_render_stereo(Eco *e,int16_t *out,size_t frames,int16_t pan[ECO_AGENTS],const int targets[ECO_PATCHES]);
+#endif
 #endif
