@@ -28,6 +28,15 @@ static inline int32_t choir_voice(const EcoAgent *a){
 }
 static inline void choir_render(EcoChoir *c,int16_t *out,size_t frames){
     static const int patch_pan[ECO_PATCHES]={-128,-43,43,128};
+#ifdef ECO_SINGLE_PASS_CHOIR
+    int targets[ECO_PATCHES];for(unsigned i=0;i<ECO_PATCHES;++i)targets[i]=patch_pan[i]*(int)c->width/256;
+    while(frames){
+        if(!c->tending.remaining){et_update(&c->tending);c->tending.remaining=ECO_TENDING_PERIOD;}
+        size_t n=frames<c->tending.remaining?frames:c->tending.remaining;
+        eco_render_stereo(&c->tending.core,out,n,c->pan,targets);
+        out+=2*n;frames-=n;c->tending.remaining-=(unsigned)n;
+    }
+#else
     for(size_t n=0;n<frames;++n){
         int16_t mono;et_render(&c->tending,&mono,1);
         int32_t side=0;
@@ -41,5 +50,6 @@ static inline void choir_render(EcoChoir *c,int16_t *out,size_t frames){
         if(c->tending.core.muted)left=0;
         out[2*n]=(int16_t)left;out[2*n+1]=(int16_t)((int32_t)mono-left);
     }
+#endif
 }
 #endif
