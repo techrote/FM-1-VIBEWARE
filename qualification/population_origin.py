@@ -9,13 +9,30 @@ DRIVER = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 #include "population_endpoint.h"
 #include "population_receipt.h"
+#include "population_wire.h"
 #include "population_origin.h"
+#include "cyd_endpoint.h"
 #include "rate.h"
 #define RING_PUBLISH() ((void)0)
 static uint32_t fm1_ticks(void){return 0;}
 #include "adapter.inc"
+static size_t frame_request(CydEndpoint *ep,uint32_t session,uint16_t seq,uint8_t op,
+        const uint8_t *payload,size_t n,uint32_t now,uint8_t expected,uint8_t *out){
+    uint8_t msg[CYD_ENDPOINT_MAX_FRAME]={0xf0,0x7d,'C','Y',1,0,op};
+    assert(n<=48);
+    for(unsigned i=0;i<4;i++)msg[7+i]=(uint8_t)((session>>(7u*i))&127u);
+    msg[11]=(uint8_t)(seq&127u);msg[12]=(uint8_t)(seq>>7);msg[13]=(uint8_t)n;
+    for(size_t i=0;i<n;i++)msg[14+i]=payload[i];
+    msg[14+n]=0xf7;size_t got=0;
+    assert(cyd_endpoint_receive(ep,msg,15+n,now,out,&got));
+    assert(got>=15&&got==15u+out[13]&&out[6]==expected&&out[got-1]==0xf7);
+    for(unsigned i=7;i<13;i++)assert(out[i]==msg[i]);
+    assert(!ep->reply_pending&&cyd_endpoint_reply(ep,msg)==0);
+    return out[13];
+}
 static unsigned pcm(void){
     unsigned nonzero=0;
     for(unsigned b=0;b<8;b++){
@@ -27,6 +44,26 @@ static unsigned pcm(void){
 }
 static PopAppliedReceipt readback(void){
     PopAppliedReceipt r;assert(read_audio_receipt(&r));return r;
+}
+/* The actual target panel consumes this same audio-owned receipt. */
+static void panel_check(PopAppliedReceipt r,unsigned mode,const char *expected){
+    char status[16],metrics[16];
+    PopPanelAudio v=population_panel_view(&r,overflow);
+    population_panel_lines(v,status,metrics);
+    assert(v.mode==mode&&v.pitch==r.controls.pitch&&v.rate==r.controls.rate&&v.pending==r.pending);
+    assert(v.owner==(mode>=2u?r.owner:0u)&&v.full_seen==(overflow!=0));
+    assert(strcmp(status,expected)==0);
+    assert(metrics[0]=='P'&&metrics[5]=='R'&&metrics[9]=='%'&&metrics[11]=='Q'&&(unsigned)(metrics[12]-'0')==r.pending&&metrics[13]=='/'&&metrics[14]=='4'&&!metrics[15]);
+    assert((unsigned)(metrics[1]-'0')*100u+(unsigned)(metrics[2]-'0')*10u+(unsigned)(metrics[3]-'0')==r.controls.pitch);
+    assert((unsigned)(metrics[6]-'0')*100u+(unsigned)(metrics[7]-'0')*10u+(unsigned)(metrics[8]-'0')==r.controls.rate);
+    /* History and command revisions alone are not visible state. */
+    PopAppliedReceipt changed=r;changed.event_id^=1u;changed.command_version^=256u;
+    assert(population_panel_equal(v,population_panel_view(&changed,overflow)));
+    changed=r;changed.pending=r.pending==CAP?0u:r.pending+1u;
+    assert(!population_panel_equal(v,population_panel_view(&changed,overflow)));
+    changed=r;changed.controls.rate=r.controls.rate==200u?50u:200u;
+    assert(!population_panel_equal(v,population_panel_view(&changed,overflow)));
+    assert(!population_panel_equal(v,population_panel_view(&r,overflow?0u:1u)));
 }
 static PopAdmission submit_note(uint32_t origin,unsigned revision,unsigned note,int missing){
 #ifdef POP_HERALD
@@ -106,6 +143,16 @@ static void rejected_ingress(uint32_t token,unsigned revision){
 int main(void){
 #ifdef POP_HERALD
     sh_init(&context);
+#else
+    for(unsigned i=0;i<4u;i++){
+        const char *first=population_panel_bank_line(i,0),*second=population_panel_bank_line(i,1);
+        char joined[64];assert(strlen(first)<=28u&&strlen(second)<=28u);
+        assert(snprintf(joined,sizeof joined,"%s%s%s",first,*second?" ":"",second)>0);
+        assert(!strcmp(joined,banks[i]));assert((*second!=0)==(i==1u));
+    }
+    assert(!strcmp(banks[1],"M AE1 SH IY2 N SIL V OW1 K AH L"));
+    assert(!*population_panel_bank_line(4,0)&&!*population_panel_bank_line(1,2));
+    puts("CHIMERA_BANK_LINES_PASS");
 #endif
     assert(pcm()==0);
     rejected_ingress(0,16384);
@@ -113,8 +160,10 @@ int main(void){
     assert(pcm()==0);
     PopAppliedReceipt r=readback();
     assert(r.controls.identity==200&&r.muted&&r.command_version==wanted.version);
+    panel_check(r,0,"AUDIO MUTED");
     trigger(57);assert(pcm()>0);r=readback();
     assert(r.event_id==1&&r.event_origin==0&&r.active_origin==0&&r.active);
+    panel_check(r,2,"FM1 NOTE 057");
     uint32_t a=population_companion_begin();assert(a&& !population_companion_begin());
     rejected_ingress(a,16384);
     assert(submit(a,16384)==POP_QUEUED);
@@ -131,6 +180,7 @@ int main(void){
     assert(submit(b,16385)==POP_QUEUED);
     assert(pcm()>0);r=readback();
     assert(r.event_id==3&&r.event_origin==b&&r.active_origin==b);
+    panel_check(r,3,"EXT NOTE 060");
     assert(submit(b,16386)==POP_QUEUED);
     assert(population_companion_end(b));
     uint32_t c=population_companion_begin();assert(c!=b&&c);
@@ -143,6 +193,7 @@ int main(void){
     assert(population_companion_end(c));
     assert(pcm()==0);r=readback();
     assert(!r.active&&!r.owner&&!r.active_origin&&r.event_id==5&&r.event_origin==c);
+    panel_check(r,1,"AUDIO IDLE");
     uint32_t d=population_companion_begin();
     for(unsigned i=0;i<CAP;i++)assert(submit(d,16388+i)==POP_QUEUED);
     rejected_ingress(d,16400);
@@ -189,6 +240,7 @@ int main(void){
     assert(readback().command_version==old_version);
     assert(pcm()==0);r=readback();
     assert(r.controls.rate==150&&r.command_version==wanted.version&&r.muted);
+    panel_check(r,0,"AUDIO MUTED");
     for(unsigned i=0;i<CAP;i++)assert(submit(f,16500+i)==POP_QUEUED);
     uint32_t first_version=fifo[rd%CAP].version;
     unsigned first_rate=fifo[rd%CAP].controls.rate;
@@ -197,6 +249,7 @@ int main(void){
     assert(wr==old_wr&&wr-rd==CAP);
     int32_t first_pcm[512]={0};app_audio(first_pcm,256);
     r=readback();assert(r.event_version==first_version&&r.controls.rate==first_rate&&r.pending==CAP-1);
+    panel_check(r,3,"EXT NOTE 060");
     assert(pcm()>0);r=readback();
     assert(r.controls.rate==175&&r.command_version==wanted.version&&!r.pending);
     assert(population_companion_end(f));assert(pcm()==0);
@@ -465,7 +518,132 @@ int main(void){
     assert(population_companion_end(policy_token));assert(pcm()==0);
     puts("HERALD_LENGTH_POLICY_PASS");
 #endif
+    /* Candidate payload dispatcher exercises actual app/core, not a second
+     * model. Test both selector readiness and immutable historical identity. */
+    uint32_t wire_token=population_companion_begin();assert(wire_token);
+    uint8_t response[POP_WIRE_MAX]={0},op=0,query=0;
+    size_t response_n=0;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(op==POP_WIRE_APPLIED_REPLY&&response_n==1&&response[0]==0);
+    assert(population_wire_dispatch(0,POP_WIRE_PANIC,0,0,&op,response,&response_n)==3);
+#ifdef POP_HERALD
+    uint8_t payload[POP_DEFAULT_BYTES]={0};
+    ShEvent next_event={SH_VERSION,1,SH_CONFLICT,2,1,16713,0};
+    assert(pop_wire_event_encode(payload,POP_EVENT_BYTES,&next_event));
+    payload[11]=SH_ABSTRACT;payload[12]=84;payload[13]=72;payload[14]=1;payload[15]=36;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_HERALD,payload,sizeof payload,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response_n==1&&response[0]==1);
+    query=1;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_CANONICAL_QUERY,&query,1,&op,response,&response_n));
+    assert(op==POP_WIRE_CANONICAL_REPLY&&response_n==POP_CANONICAL_BYTES&&response[11]==1);
+    ShEvent canonical_event;assert(pop_wire_event_decode(response,POP_EVENT_BYTES,&canonical_event)&&canonical_event.revision==16713);
+#else
+    const uint8_t pitch[]={POP_PITCH,127};
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_PARAMETER,pitch,sizeof pitch,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response_n==1&&response[0]==3);
+    const uint8_t chunk[]={POP_TEXT_PHONEMES,0,0,3,'A','A','1'};
+    const uint8_t commit[]={POP_TEXT_PHONEMES,3,0};
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_CHUNK,chunk,sizeof chunk,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response[0]==3);
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_COMMIT,commit,sizeof commit,&op,response,&response_n));
+    assert(op==POP_WIRE_ADMISSION&&response[0]==1);
+    assert(population_wire_dispatch(wire_token,POP_WIRE_COMMIT,commit,sizeof commit,&op,response,&response_n)==4);
+#endif
+    assert(pcm()>0);r=readback();query=0;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(op==POP_WIRE_APPLIED_REPLY&&response_n==POP_WIRE_CURRENT_BYTES&&response[13]==84);
+    assert(response[14]==1&&response[15]==r.owner&&response[28]==2);
+    assert(response[1]+128u*response[2]==r.controls.identity);
+    assert(response[5]+128u*response[6]==r.controls.rate);
+    query=1;
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(response_n==POP_WIRE_HISTORY_BYTES&&response[1]==1&&response[23]==2);
+#ifdef POP_HERALD
+    assert(pop_wire_event_decode(response+2,POP_EVENT_BYTES,&canonical_event)&&canonical_event.revision==16713);
+#else
+    for(unsigned j=2;j<13;j++)assert(response[j]==0);
+#endif
+    assert(!population_wire_dispatch(wire_token,POP_WIRE_PANIC,0,0,&op,response,&response_n)&&response[0]==3);
+    assert(pcm()==0);
+    assert(population_companion_end(wire_token));
+    uint32_t fresh_wire=population_companion_begin();assert(fresh_wire);
+    assert(population_wire_dispatch(wire_token,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n)==3);
+    assert(!population_wire_dispatch(fresh_wire,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n)&&response_n==1);
+    assert(pcm()==0);
+    assert(!population_wire_dispatch(fresh_wire,POP_WIRE_APPLIED_QUERY,&query,1,&op,response,&response_n));
+    assert(response_n==POP_WIRE_HISTORY_BYTES&&response[23]==3);
+    r=readback();r.event_id=UINT32_MAX;r.event_version=0x80000000u;
+    assert(pop_wire_applied_encode(response,1,fresh_wire,&r)==POP_WIRE_HISTORY_BYTES);
+    for(unsigned j=13;j<17;j++)assert(response[j]==127);
+    assert(response[17]==15&&response[22]==8);
+    assert(population_companion_end(fresh_wire)&&pcm()==0);
+    puts("POPULATION_TYPED_DISPATCH_PASS");
+    CydEndpoint ep;
+    PopFrameLease lease={0};
+    uint8_t framed[CYD_ENDPOINT_MAX_FRAME],profile_id=POP_CANDIDATE_PROFILE;
+    assert(!cyd_endpoint_init_profile(&ep,profile_id,1,0,0,0));
+    assert(population_frame_init(&ep,&lease,1));
+    assert(frame_request(&ep,42,16382,CYD_DISCOVER,&profile_id,1,10,CYD_IDENTITY,framed)==6);
+    uint32_t framed_token=lease.token;assert(framed_token&&lease.session==42);
+    assert(framed[14]==profile_id&&framed[15]==1&&framed[16]==0&&framed[19]==1);
+    assert((framed[17]+128u*framed[18])==(profile_id==6?386u:768u));
+    query=0;
+    assert(frame_request(&ep,42,16383,POP_WIRE_APPLIED_QUERY,&query,1,11,POP_WIRE_APPLIED_REPLY,framed)==1);
+    assert(frame_request(&ep,43,0,POP_WIRE_PANIC,0,0,12,CYD_ERROR,framed)==1&&framed[14]==3);
+#ifdef POP_HERALD
+    ShEvent framed_event={SH_VERSION,1,SH_CONFLICT,3,3,65535,0};
+    assert(pop_wire_event_encode(payload,POP_EVENT_BYTES,&framed_event));
+    assert(frame_request(&ep,42,0,POP_WIRE_HERALD,payload,sizeof payload,13,POP_WIRE_ADMISSION,framed)==1&&framed[14]==1);
+#else
+    assert(frame_request(&ep,42,0,POP_WIRE_CHUNK,chunk,sizeof chunk,13,POP_WIRE_ADMISSION,framed)==1&&framed[14]==3);
+    assert(frame_request(&ep,42,1,POP_WIRE_COMMIT,commit,sizeof commit,14,POP_WIRE_ADMISSION,framed)==1&&framed[14]==1);
+#endif
+    assert(pcm()>0);
+    assert(frame_request(&ep,42,2,POP_WIRE_APPLIED_QUERY,&query,1,16,POP_WIRE_APPLIED_REPLY,framed)==POP_WIRE_CURRENT_BYTES);
+    assert(framed[14+28]==2);
+    assert(frame_request(&ep,42,2,POP_WIRE_PANIC,0,0,17,CYD_ERROR,framed)==1&&framed[14]==6);
+    assert(frame_request(&ep,42,3,CYD_DISCOVER,&profile_id,1,100,CYD_IDENTITY,framed)==6);
+    assert(lease.token==framed_token&&ep.last_ms==16&&ep.sequence==2);
+    assert(frame_request(&ep,42,3,POP_WIRE_PANIC,0,0,1516,CYD_ERROR,framed)==1&&framed[14]==3);
+    assert(!lease.token&&!ep.session&&ep.expired==1&&pcm()==0);
+    assert(frame_request(&ep,44,0,CYD_DISCOVER,&profile_id,1,1517,CYD_IDENTITY,framed)==6);
+    assert(lease.token!=framed_token&&lease.token);
+    query=1;
+    assert(frame_request(&ep,44,1,POP_WIRE_APPLIED_QUERY,&query,1,1518,POP_WIRE_APPLIED_REPLY,framed)==1);
+    assert(pcm()==0);
+    assert(frame_request(&ep,44,2,POP_WIRE_APPLIED_QUERY,&query,1,1519,POP_WIRE_APPLIED_REPLY,framed)==POP_WIRE_HISTORY_BYTES);
+    assert(framed[14+23]==3);
+    cyd_endpoint_disconnect(&ep);
+    assert(!lease.token&&!companion_origin.live&&pcm()==0);
+    puts("POPULATION_FRAMED_CANDIDATE_PASS");
     PopOrigin exhausted={UINT32_MAX,0};assert(!pop_origin_begin(&exhausted));
+#ifdef POP_HERALD
+    /* Actual local PLAY result: suppressing an unchanged SIGNAL after panic
+     * advances canonical context, never queues audio or changes history. */
+    source=0;kind=SH_SIGNAL;urgency=(context.last[source].urgency+1u)%4u;
+    assert(trigger(57)==POP_QUEUED);
+    assert(pcm()>0);panic_now();assert(pcm()==0);
+    r=readback();
+    unsigned revision=context.last[source].revision;
+    uint32_t prior_id=r.event_id, prior_version=wanted.version, prior_wr=wr;
+    PopAdmission local_result=trigger(57);
+    assert(local_result==POP_SUPPRESSED);
+    assert(!strcmp(population_panel_play_line(local_result),"PLAY: SUPPRESSED"));
+    assert(canonical_receipts[source].event.revision==revision+1u);
+    assert(wr==prior_wr&&wanted.version==prior_version&&pcm()==0);
+    r=readback();assert(r.event_id==prior_id&&r.muted&&!r.active&&!r.pending);
+    panel_check(r,0,"AUDIO MUTED");
+    urgency=(urgency+1u)%4u;
+    assert(trigger(57)==POP_QUEUED&&pcm()>0);
+    assert(readback().event_id==prior_id+1u);
+    assert(!strcmp(population_panel_play_line(POP_QUEUED),"PLAY: QUEUED"));
+    assert(!strcmp(population_panel_play_line(POP_BUSY),"PLAY: BUSY"));
+    assert(!strcmp(population_panel_play_line(POP_REFUSED),"PLAY: REFUSED"));
+    assert(!*population_panel_play_line(POP_PLAY_NONE));
+    panic_now();assert(pcm()==0);
+    puts("HERALD_LOCAL_PLAY_FEEDBACK_PASS");
+#endif
+    puts("POPULATION_APPLIED_PANEL_PASS");
 #ifdef POP_HERALD
     puts("HERALD_ORIGIN_PASS");
 #else
@@ -489,11 +667,12 @@ def main():
             subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                             "-Wno-unused-function", "-Wno-unused-variable",
                             "-fsanitize=undefined", "-fno-sanitize-recover=all",
-                            *(["-DPOP_HERALD"] if herald else []),
+                            "-DPOP_TYPED_FRAME_CANDIDATE", *(["-DPOP_HERALD"] if herald else []),
                             "-I"+str(ROOT/"platform/companion"),
                             "-I"+str(ROOT/"platform/emulator"),
                             str(d/"driver.c"), str(ROOT/"instruments/voxform/voxform.c"),
-                            str(ROOT/"instruments/tts_population/population.c"), "-o", str(exe)],check=True)
+                            str(ROOT/"instruments/tts_population/population.c"),
+                            str(ROOT/"platform/companion/cyd_endpoint.c"), "-o", str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
 if __name__ == "__main__":
     main()

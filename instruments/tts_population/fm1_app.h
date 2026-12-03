@@ -4,10 +4,18 @@
 #else
 #define APP_NAME "CHIMERAVOX"
 #endif
+#ifdef POP_TYPED_USB_CANDIDATE
+#define CYD_ENDPOINT_SERVICE 1
+#define POP_TYPED_FRAME_CANDIDATE 1
+#endif
 #include "platform.c"
+#ifdef POP_TYPED_FRAME_CANDIDATE
+#include "cyd_endpoint.h"
+#endif
 #include "population.h"
 #include "../../platform/companion/population_endpoint.h"
 #include "../../platform/companion/population_receipt.h"
+#include "../../platform/companion/population_wire.h"
 #include "../../platform/companion/population_origin.h"
 #include "rate.h"
 #if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
@@ -45,7 +53,14 @@ static char staged_text[VF_TEXT_MAX];
 static size_t staged_length;
 static unsigned staged_mode;
 static void clear_staged_text(void){staged_length=0;}
-static const char *const banks[]={"the voice changes shape","M AE1 SH IY2 N SIL V OW1 K AH L","a breath becomes a tone","AA1 IY2 UW1 OW2 SH HH"};
+#define POP_BANK1_FIRST "M AE1 SH IY2 N SIL"
+#define POP_BANK1_SECOND "V OW1 K AH L"
+static const char *const banks[]={"the voice changes shape",POP_BANK1_FIRST " " POP_BANK1_SECOND,"a breath becomes a tone","AA1 IY2 UW1 OW2 SH HH"};
+static const char *population_panel_bank_line(unsigned selected,unsigned line){
+    if(selected>=sizeof banks/sizeof banks[0]||line>1u)return "";
+    if(selected==1u)return line?POP_BANK1_SECOND:POP_BANK1_FIRST;
+    return line?"":banks[selected];
+}
 #endif
 static void publish(void){unsigned x=slot^1u;slots[x]=wanted;RING_PUBLISH();slot=x;}
 static int space(void){return wr-rd<CAP;}
@@ -183,22 +198,22 @@ static PopAdmission population_companion_text_commit_current(uint32_t token,unsi
     return population_companion_text_commit(token,mode,total,wanted.controls.pitch);
 }
 #endif
-static void trigger(unsigned note){
+static PopAdmission trigger(unsigned note){
     CvControls c=wanted.controls;
     c.pitch=(uint8_t)(note<36?36:note>84?84:note);
-    if(!space()){overflow++;return;}
+    if(!space()){overflow++;return POP_BUSY;}
 #ifdef POP_HERALD
     ShEvent old=context.last[source];
-    if(old.revision==65535u)return;
+    if(old.revision==65535u)return POP_REFUSED;
     ShEvent e={SH_VERSION,(uint8_t)source,(uint8_t)kind,(uint8_t)urgency,(uint8_t)certainty,(uint16_t)(old.revision+1u),0};
     if(kind==SH_CHANGE||kind==SH_ACK||kind==SH_CANCEL)e.reference=old.revision;
     ShPolicy p={(uint8_t)style,c.pitch,c.rate,0,0};
-    (void)population_submit_herald(0,&e,&p,(uint8_t)note);
+    return population_submit_herald(0,&e,&p,(uint8_t)note);
 #else
     vf_plan plan;
     int result=(bank&1u)?vf_plan_phonemes(&plan,banks[bank]):vf_plan_text(&plan,banks[bank]);
-    if(result!=0)return;
-    (void)population_submit_chimera(0,&plan,c,(uint8_t)note);
+    if(result!=0)return POP_REFUSED;
+    return population_submit_chimera(0,&plan,c,(uint8_t)note);
 #endif
 }
 static int16_t next(void *p){return cv_next((Chimera *)p);}
@@ -275,15 +290,210 @@ static int population_companion_read_canonical(uint32_t token,unsigned source_id
     *out=canonical_receipts[source_id];return 1;
 }
 #endif
+/* Candidate payload dispatch after a validated frame/session/sequence.
+ * Caller supplies the actual live native lease and space for 48 reply bytes.
+ * Immediate correlated response; no coalesced mutation acknowledgement.
+ * Return existing CY1 error code (0 = success). Never activate IDs here. */
+static int population_wire_dispatch(uint32_t token,unsigned op,const uint8_t *p,size_t n,
+        uint8_t *reply_op,uint8_t out[POP_WIRE_MAX],size_t *out_n){
+    if(!reply_op||!out||!out_n)return 1;
+    *out_n=0;
+    if(!token||token!=companion_origin.live)return 3;
+    if(n>POP_WIRE_MAX||(!p&&n))return 1;
+    for(size_t i=0;i<n;i++)if(p[i]>127u)return 1;
+    unsigned admission=3;
+    PopAdmission result;
+    switch(op){
+    case POP_WIRE_PANIC:
+        if(n)return 1;
+        if(!population_companion_panic(token))return 4;
+        break;
+#ifndef POP_HERALD
+    case POP_WIRE_PARAMETER:
+        if(n!=2u)return 1;
+        if(p[0]>POP_PITCH)return 5;
+        if(!population_companion_parameter7(token,p[0],p[1]))return 4;
+        break;
+    case POP_WIRE_CHUNK:
+        if(n<5u||p[0]>POP_TEXT_PHONEMES||!p[3]||p[3]>43u||n!=4u+p[3])return 1;
+        if(!population_companion_text_chunk(token,p[0],(unsigned)p[1]|((unsigned)p[2]<<7),
+                                             (const char *)(p+4),p[3]))return 4;
+        break;
+    case POP_WIRE_COMMIT:
+        if(n!=3u||p[0]>POP_TEXT_PHONEMES)return 1;
+        result=population_companion_text_commit_current(token,p[0],(unsigned)p[1]|((unsigned)p[2]<<7));
+        if(result==POP_BUSY)return 7;
+        if(result!=POP_QUEUED)return 4;
+        admission=1;
+        break;
+#else
+    case POP_WIRE_HERALD:{
+        ShEvent e;ShPolicy policy;uint8_t note;
+        if(n!=POP_DEFAULT_BYTES)return 1;
+        if(!pop_wire_default_decode(p,n,&e,&policy,&note))return 4;
+        result=population_companion_submit_herald(token,&e,&policy,note);
+        if(result==POP_BUSY)return 7;
+        if(result==POP_REFUSED)return 4;
+        admission=result==POP_SUPPRESSED?2u:1u;
+        break;
+    }
+    case POP_WIRE_CANONICAL_QUERY:{
+        PopCanonicalReceipt r;
+        if(n!=1u)return 1;
+        if(p[0]>=SH_SOURCES)return 5;
+        if(population_companion_read_canonical(token,p[0],&r)){
+            if(!pop_wire_canonical_encode(out,POP_CANONICAL_BYTES,&r.event,r.active))return 4;
+            *out_n=POP_CANONICAL_BYTES;
+        }
+        *reply_op=POP_WIRE_CANONICAL_REPLY;return 0;
+    }
+#endif
+    case POP_WIRE_APPLIED_QUERY:{
+        PopAppliedReceipt r;
+        if(n!=1u)return 1;
+        if(p[0]>1u)return 5;
+        int ready=population_companion_read_audio(token,&r);
+        *out_n=pop_wire_applied_encode(out,p[0],token,ready?&r:0);
+        if(!*out_n)return 4;
+        *reply_op=POP_WIRE_APPLIED_REPLY;return 0;
+    }
+    default:return 4;
+    }
+    out[0]=(uint8_t)admission;*out_n=1;*reply_op=POP_WIRE_ADMISSION;return 0;
+}
+#ifdef POP_TYPED_FRAME_CANDIDATE
+#ifdef POP_HERALD
+enum { POP_CANDIDATE_PROFILE=7 };
+#else
+enum { POP_CANDIDATE_PROFILE=6 };
+#endif
+typedef struct { uint32_t session, token; } PopFrameLease;
+static int population_frame_open(void *context,uint32_t session){
+    PopFrameLease *lease=context;
+    if(!session||lease->token)return 0;
+    uint32_t token=population_companion_begin();
+    if(!token)return 0;
+    lease->session=session;lease->token=token;return 1;
+}
+static void population_frame_close(void *context,uint32_t session){
+    PopFrameLease *lease=context;
+    if(!lease->token||session!=lease->session)return;
+    (void)population_companion_end(lease->token);
+    lease->token=0;lease->session=0;
+}
+static int population_frame_dispatch(void *context,uint8_t op,const uint8_t *p,size_t n,
+        uint8_t *reply_op,uint8_t *out,size_t *out_n){
+    PopFrameLease *lease=context;
+    return population_wire_dispatch(lease->token,op,p,n,reply_op,out,out_n);
+}
+static int population_frame_init(CydEndpoint *endpoint,PopFrameLease *lease,uint8_t source){
+    return cyd_endpoint_init_typed_candidate(endpoint,POP_CANDIDATE_PROFILE,source,lease,
+        population_frame_open,population_frame_close,population_frame_dispatch);
+}
+#endif
+/* The FM-1 panel presents audio-owned facts, not desired controls or historical
+ * event identity. Only changes to visible fields can trigger an LCD redraw. */
+typedef struct {
+    uint32_t pending;
+    uint8_t mode,owner,pitch,rate,full_seen;
+} PopPanelAudio;
+static PopPanelAudio population_panel_view(const PopAppliedReceipt *r,uint32_t lost){
+    uint8_t mode=r->muted?0u:!r->active?1u:r->active_origin?3u:2u;
+    return (PopPanelAudio){r->pending,mode,mode>=2u?r->owner:0u,
+        r->controls.pitch,r->controls.rate,lost!=0u};
+}
+static int population_panel_equal(PopPanelAudio a,PopPanelAudio b){
+    return a.pending==b.pending&&a.mode==b.mode&&a.owner==b.owner&&
+        a.pitch==b.pitch&&a.rate==b.rate&&a.full_seen==b.full_seen;
+}
+static void population_panel_copy(char dst[16],const char *src){
+    for(unsigned i=0;i<15u;i++){dst[i]=src[i];if(!dst[i])return;}
+    dst[15]=0;
+}
+static void population_panel_digits(char *out,unsigned n){
+    out[0]=(char)('0'+n/100u);out[1]=(char)('0'+n/10u%10u);out[2]=(char)('0'+n%10u);
+}
+static void population_panel_lines(PopPanelAudio v,char status[16],char metrics[16]){
+    population_panel_copy(status,v.mode==0u?"AUDIO MUTED":v.mode==1u?"AUDIO IDLE":
+        v.mode==2u?"FM1 NOTE 000":"EXT NOTE 000");
+    if(v.mode>=2u)population_panel_digits(status+9,v.owner);
+    population_panel_copy(metrics,"P000 R000% Q0/4");
+    population_panel_digits(metrics+1,v.pitch);population_panel_digits(metrics+6,v.rate);
+    metrics[12]=v.pending<=CAP?(char)('0'+v.pending):'?';
+}
+#ifdef POP_HERALD
+/* Foreground panel PLAY admission is not an audio-start receipt. */
+enum { POP_PLAY_NONE=4 };
+static const char *population_panel_play_line(unsigned result){
+    switch(result){
+    case POP_QUEUED:return "PLAY: QUEUED";
+    case POP_SUPPRESSED:return "PLAY: SUPPRESSED";
+    case POP_BUSY:return "PLAY: BUSY";
+    case POP_REFUSED:return "PLAY: REFUSED";
+    default:return "";
+    }
+}
+#endif
 static unsigned adjust(unsigned x,int32_t d,unsigned hi){
     int32_t n=(int32_t)x+d;return n<0?0u:n>(int32_t)hi?hi:(unsigned)n;
 }
+#ifdef POP_TYPED_USB_CANDIDATE
+/* Reuse the reviewed first-pair foreground USB packet route. This opt-in
+ * evaluator has no physical source tag or production registry activation. */
+static CydEndpoint population_usb_endpoint;
+static PopFrameLease population_usb_lease;
+static uint8_t population_usb_reply[CYD_ENDPOINT_MAX_FRAME];
+static size_t population_usb_reply_size;
+static int population_usb_send(const uint8_t *data,size_t length){
+    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
+    if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;
+    sx_busy=1;
+    while(at<length){
+        uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
+        uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
+        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|
+            (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
+        RING_PUBLISH();so_w++;at+=k;
+    }
+    sx_busy=0;return 1;
+}
+static void population_usb_service(void){
+    const uint8_t *body;uint32_t length,session=population_usb_endpoint.session;
+    if(!usb.config){cyd_endpoint_disconnect(&population_usb_endpoint);population_usb_reply_size=0;return;}
+    cyd_endpoint_tick(&population_usb_endpoint,fm1_ms);
+    if(session&&!population_usb_endpoint.session)population_usb_reply_size=0;
+    if(population_usb_reply_size){
+        if(!population_usb_send(population_usb_reply,population_usb_reply_size))return;
+        population_usb_reply_size=0;
+    }
+    if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'){
+        if(length<=CYD_ENDPOINT_MAX_FRAME-2u){
+            uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;
+            for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
+            message[length+1]=0xf7;
+            cyd_endpoint_receive(&population_usb_endpoint,message,length+2u,fm1_ms,
+                population_usb_reply,&population_usb_reply_size);
+        }else population_usb_endpoint.rejected++;
+        ota_frame_done();
+    }
+    if(population_usb_reply_size&&population_usb_send(population_usb_reply,population_usb_reply_size))
+        population_usb_reply_size=0;
+}
+#endif
 static void app_main(void){
-    uint32_t prior=0,shown=~0u;slots[0]=wanted;slots[1]=wanted;
+    uint32_t prior=0,shown_selection=~0u;slots[0]=wanted;slots[1]=wanted;
+    PopPanelAudio shown_audio={0};int have_audio=0;
 #ifdef POP_HERALD
     sh_init(&context);
+    unsigned play_result=POP_PLAY_NONE,shown_play=POP_PLAY_NONE;
+#endif
+#ifdef POP_TYPED_USB_CANDIDATE
+    (void)population_frame_init(&population_usb_endpoint,&population_usb_lease,2);
 #endif
     for(;;){
+#ifdef POP_TYPED_USB_CANDIDATE
+        population_usb_service();
+#endif
         platform_poll();uint32_t released,buttons=fm1_input_edges(&released),keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();prior=keys;
         for(unsigned k=0;k<27;k++)if(down&(1u<<k)){
 #ifdef POP_HERALD
@@ -335,36 +545,73 @@ static void app_main(void){
         if(buttons&(1u<<BTN_SEL))bank=(bank+1u)%4u;
         if(buttons&(1u<<BTN_GLO)){wanted.controls.breath=(uint8_t)(wanted.controls.breath>100?0:220);wanted.controls.roughness=(uint8_t)(wanted.controls.breath?90:0);wanted.version++;publish();}
 #endif
-        if(buttons&(1u<<BTN_PLAY))trigger(wanted.controls.pitch);
-        if(buttons&(1u<<BTN_HOME))panic_now();
+        if(buttons&(1u<<BTN_PLAY)){
+#ifdef POP_HERALD
+            play_result=trigger(wanted.controls.pitch);
+#else
+            (void)trigger(wanted.controls.pitch);
+#endif
+        }
+        if(buttons&(1u<<BTN_HOME)){
+            panic_now();
+#ifdef POP_HERALD
+            play_result=POP_PLAY_NONE;
+#endif
+        }
         PopAppliedReceipt observation;
         if(!read_audio_receipt(&observation))continue;
-        uint32_t display=observation.command_version^(observation.event_id<<8)^((uint32_t)observation.active<<31)^(overflow<<16);
+        PopPanelAudio view=population_panel_view(&observation,overflow);
 #ifdef POP_HERALD
-        display^=(source<<4)^(kind<<12)^(urgency<<20)^(certainty<<22)^(style<<24);
+        uint32_t selection=source|(kind<<2)|(urgency<<5)|(certainty<<7)|(style<<9);
 #else
-        display^=bank<<24;
+        uint32_t selection=bank;
 #endif
-        if(display!=shown){
+        if(!have_audio){
             draw_text_box(0,8,240,&FONT_L,APP_NAME,C_WHITE,1);
+#ifdef POP_HERALD
+            draw_text_box(0,165,240,&FONT_S,"K1 URG K2 CERT K3 RATE",C_WHITE,1);
+#else
+            draw_text_box(0,165,240,&FONT_S,"K1 MORPH K2 FORMANT K3 RATE",C_WHITE,1);
+#endif
+        }
+        if(selection!=shown_selection){
 #ifdef POP_HERALD
             static const char *const sources[]={"ATLAS","EMBER","ECHO","IRIS"};
             static const char *const kinds[]={"SIGNAL","CHANGE","CONFLICT","ACK","CANCEL"};
             static const char *const styles[]={"SPEAK","SING","RHYTHM","WHISPER","ABSTRACT"};
             static const char *const cert[]={"UNKNOWN","UNCERTAIN","PROBABLE","CONFIRMED"};
+            char certainty_line[16]={'U',(char)('0'+urgency),' '};
+            for(unsigned i=0;i<12u&&cert[certainty][i];i++)certainty_line[i+3u]=cert[certainty][i];
             draw_text_box(0,45,240,&FONT_S,sources[source],C_WHITE,1);
             draw_text_box(0,70,240,&FONT_S,kinds[kind],C_WHITE,1);
             draw_text_box(0,95,240,&FONT_S,styles[style],C_WHITE,1);
-            draw_text_box(0,120,240,&FONT_S,cert[certainty],C_WHITE,1);
-            draw_text_box(0,165,240,&FONT_S,"K1 URGENCY K2 CERTAINTY K3 RATE",C_WHITE,1);
+            draw_text_box(0,120,240,&FONT_S,certainty_line,C_WHITE,1);
 #else
-            draw_text_box(0,45,240,&FONT_S,banks[bank],C_WHITE,1);
+            draw_text_box(0,45,240,&FONT_S,population_panel_bank_line(bank,0),C_WHITE,1);
+            /* The phoneme bank needs two complete rows; erase the second
+             * row when leaving it, without changing the spoken phrase. */
+            if(bank==1u||shown_selection==1u)
+                draw_text_box(0,65,240,&FONT_S,population_panel_bank_line(bank,1),C_WHITE,1);
             draw_text_box(0,95,240,&FONT_S,"CARRIER < IDENTITY > HARMONIC",C_WHITE,1);
-            draw_text_box(0,165,240,&FONT_S,"K1 MORPH K2 FORMANT K3 RATE",C_WHITE,1);
 #endif
-            draw_text_box(0,140,240,&FONT_S,observation.active?"AUDIO ACTIVE":"AUDIO IDLE",C_WHITE,1);
-            draw_text_box(0,205,240,&FONT_S,overflow?"QUEUE FULL SEEN":"PLAY / HOME PANIC",C_WHITE,1);
-            shown=display;
+            shown_selection=selection;
         }
+        if(!have_audio||!population_panel_equal(view,shown_audio)){
+            char status[16],metrics[16];
+            population_panel_lines(view,status,metrics);
+            if(!have_audio||view.mode!=shown_audio.mode||view.owner!=shown_audio.owner)
+                draw_text_box(0,140,240,&FONT_S,status,C_WHITE,1);
+            if(!have_audio||view.pitch!=shown_audio.pitch||view.rate!=shown_audio.rate||view.pending!=shown_audio.pending)
+                draw_text_box(0,185,240,&FONT_S,metrics,C_WHITE,1);
+            if(!have_audio||view.full_seen!=shown_audio.full_seen)
+                draw_text_box(0,205,240,&FONT_S,view.full_seen?"FULL SEEN / HOME":"PLAY / HOME PANIC",C_WHITE,1);
+            shown_audio=view;have_audio=1;
+        }
+#ifdef POP_HERALD
+        if(play_result!=shown_play){
+            draw_text_box(0,222,240,&FONT_S,population_panel_play_line(play_result),C_WHITE,1);
+            shown_play=play_result;
+        }
+#endif
     }
 }
