@@ -122,6 +122,45 @@ def effective_pins(batches):
     return pins
 
 
+# This one correction supersedes three previously committed pins only after
+# the complete historical speech/retained inventory has been validated.
+CORRECTION_LEDGER = 'integration/target-correction-ecophon-memory-001.json'
+CORRECTION_REPLACED = frozenset((
+    'platform/emulator/ci.sh', 'platform/emulator/ci_windows.py',
+    'platform/emulator/ecophon_app.c',
+))
+CORRECTION_ADDED = frozenset(
+    f'platform/emulator/tests/{fixture}/{name}'
+    for fixture in ('eco_full_producer', 'eco_held_producer')
+    for name in ('platform.c', 'test_producer.c')
+)
+
+
+def correction_pins(batch, existing):
+    if (batch['schema'] != 1 or batch['disposition'] != 'Draft/HOLD'
+            or batch['correction'] != 'ecophon-memory-001'):
+        raise ValueError('Unexpected correction ledger schema or disposition')
+    pins = dict(existing)
+    seen = set()
+    for item in batch['changes']:
+        path, mode, sha, previous = (item[k] for k in ('path', 'mode', 'sha', 'previous'))
+        if (not isinstance(path, str) or path not in CORRECTION_REPLACED | CORRECTION_ADDED
+                or path in seen or mode not in ('100644', '100755')
+                or not isinstance(sha, str) or not SHA.fullmatch(sha)):
+            raise ValueError(f'Invalid or duplicate correction pin: {path!r}')
+        if path in CORRECTION_REPLACED:
+            if (not isinstance(previous, str) or not SHA.fullmatch(previous)
+                    or pins.get(path) != (mode, previous) or previous == sha):
+                raise ValueError(f'Correction predecessor mismatch: {path}')
+        elif previous is not None or path in pins or mode != '100644':
+            raise ValueError(f'Correction addition conflicts: {path}')
+        seen.add(path)
+        pins[path] = (mode, sha)
+    if seen != CORRECTION_REPLACED | CORRECTION_ADDED:
+        raise ValueError('Incomplete correction inventory')
+    return pins
+
+
 def check(repo, ref):
     commit = git(repo, 'rev-parse', '--verify', ref + '^{commit}').decode().strip()
     batches = [json.loads(git(repo, 'show', f'{commit}:{path}')) for path in LEDGERS]
@@ -136,6 +175,13 @@ def check(repo, ref):
         metadata, path = entry.split(b'\t', 1)
         mode, kind, sha = metadata.decode('ascii').split()
         actual[path.decode('utf-8')] = (mode, sha) if kind == 'blob' else None
+    if CORRECTION_LEDGER in actual:
+        entry = actual[CORRECTION_LEDGER]
+        if entry is None or entry[0] != '100644':
+            raise ValueError('Correction ledger must be a regular non-executable blob')
+        pins = correction_pins(json.loads(git(repo, 'show', f'{commit}:{CORRECTION_LEDGER}')), pins)
+    elif CORRECTION_ADDED.intersection(actual):
+        raise ValueError('Correction fixtures present without correction ledger')
     mismatches = [dict(path=path, expected=expected, actual=actual.get(path))
                   for path, expected in sorted(pins.items()) if actual.get(path) != expected]
     # Explicitly scoped: ledger paths only; not an exhaustive tree or execution gate.
