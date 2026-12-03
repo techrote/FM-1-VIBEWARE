@@ -55,13 +55,21 @@ void xeno_panic(Xeno *s){memset(s->re,0,sizeof s->re);memset(s->im,0,sizeof s->i
 uint32_t xeno_mode_level(const Xeno *s,unsigned m){if(m>=XENO_MODES)return 0;int32_t a=s->re[m],b=s->im[m];return (uint32_t)(a<0?-a:a)+(uint32_t)(b<0?-b:b);}
 /* Experimental successor: retain the old integer path for short materials.
  * Long materials carry eight fractional bits and taper modal/coupling loss
- * back to the old law at damping 24. Note-off retains the old release loss.
+ * back to the old law at damping 24. Default note-off retains the old loss.
  * Whole state and public magnitude units remain unchanged. */
 #ifndef XENO_DECAY_LOSS_DIV
 #define XENO_DECAY_LOSS_DIV 8
 #endif
 #ifndef XENO_DECAY_COUPLING_DIV
 #define XENO_DECAY_COUPLING_DIV 32
+#endif
+/* Optional host experiment: Q15 additional note-off loss for long materials.
+ * Keep the accepted default and short-material path exactly unchanged. */
+#ifndef XENO_LONG_RELEASE_LOSS
+#define XENO_LONG_RELEASE_LOSS 210
+#endif
+#if XENO_LONG_RELEASE_LOSS < 0 || XENO_LONG_RELEASE_LOSS > 210
+#error XENO_LONG_RELEASE_LOSS must be in [0,210]
 #endif
 static int32_t q8(int32_t whole,int16_t frac){return whole*256+frac;}
 static void split(int32_t *whole,int16_t *frac,int64_t value){
@@ -94,7 +102,7 @@ void xeno_render(Xeno *s,int16_t *out,size_t frames){
             int32_t rr[XENO_MODES],ii[XENO_MODES];
             for(unsigned m=0;m<XENO_MODES;m++){
                 int32_t a=q8(s->re[m],s->re_frac[m]),b=q8(s->im[m],s->im_frac[m]);
-                int32_t damp=32767-taper(loss[s->material][m],s->damping,XENO_DECAY_LOSS_DIV)-4*(int32_t)s->damping-(s->held?0:210);
+                int32_t damp=32767-taper(loss[s->material][m],s->damping,XENO_DECAY_LOSS_DIV)-4*(int32_t)s->damping-(s->held?0:XENO_LONG_RELEASE_LOSS);
                 int64_t r=(int64_t)a*s->cs[m]-(int64_t)b*s->sn[m];
                 int64_t j=(int64_t)a*s->sn[m]+(int64_t)b*s->cs[m];
                 split(&s->re[m],&s->re_frac[m],r*damp/1073741824+(m<3u?ex*256/(int32_t)(m+1u):0));
