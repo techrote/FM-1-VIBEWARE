@@ -228,5 +228,77 @@ class TargetPins(unittest.TestCase):
             check(self.root, 'HEAD')
 
 
+    def prepare_runtime(self):
+        from check_target_pins import RUNTIME_REPLACED, RUNTIME_ADDED, RUNTIME_BASE, RUNTIME_DONOR
+        self.prepare_correction()
+        historical = dict(paths=[], preserved_other_relevant=[])
+        entries = []
+        for path in sorted(RUNTIME_REPLACED | RUNTIME_ADDED):
+            before = None
+            if path in RUNTIME_REPLACED:
+                before = self.pin(path, '100644')
+                before.pop('path')
+            self.put(path, path + ' runtime bytes')
+            after = self.pin(path, '100644')
+            after.pop('path')
+            entries.append(dict(path=path, before=before, after=after))
+        from check_target_pins import PAIR_LEDGER, RUNTIME_LEDGER
+        for item in [x for x in entries if x['path'] in RUNTIME_REPLACED] + [
+                x for x in entries if x['path'] in RUNTIME_ADDED and x['path'] != PAIR_LEDGER][:8]:
+            historical['paths'].append(dict(item))
+        for path in sorted(RETAINED_PATHS)[:7]:
+            pin = self.pin(path, '100644')
+            historical['preserved_other_relevant'].append(dict(path=path, baseline=pin))
+        self.put(PAIR_LEDGER, json.dumps(historical))
+        for item in entries:
+            if item['path'] == PAIR_LEDGER:
+                item['after'] = self.pin(PAIR_LEDGER, '100644')
+                item['after'].pop('path')
+        self.runtime = dict(schema=1, disposition='Draft/HOLD', correction='population-runtime-001',
+                            base=RUNTIME_BASE, donor=RUNTIME_DONOR, changes=entries)
+        self.put(RUNTIME_LEDGER, json.dumps(self.runtime))
+        self.commit()
+
+    def test_runtime_projection_and_drift(self):
+        from check_target_pins import RUNTIME_ADDED, RUNTIME_REPLACED
+        self.prepare_runtime()
+        self.assertEqual(check(self.root, 'HEAD')['mismatches'], [])
+        for path in RUNTIME_ADDED | RUNTIME_REPLACED:
+            self.put(path, 'drift')
+        self.commit()
+        # The historical pair receipt must remain parseable as well as pinned.
+        with self.assertRaises(ValueError):
+            check(self.root, 'HEAD')
+
+    def test_runtime_missing_ledger_refused(self):
+        from check_target_pins import RUNTIME_LEDGER
+        self.prepare_runtime()
+        self.git('rm', RUNTIME_LEDGER)
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'without runtime ledger'):
+            check(self.root, 'HEAD')
+
+    def test_runtime_bad_inventory_refused(self):
+        from check_target_pins import RUNTIME_LEDGER
+        self.prepare_runtime()
+        entries = self.runtime['changes']
+        for invalid in (entries[:-1], entries + [entries[0]],
+                        entries + [dict(entries[0], path='docs/QUALIFICATION.md')]):
+            self.put(RUNTIME_LEDGER, json.dumps(dict(self.runtime, changes=invalid)))
+            self.commit()
+            with self.assertRaises(ValueError):
+                check(self.root, 'HEAD')
+
+    def test_runtime_predecessor_refused(self):
+        from check_target_pins import RUNTIME_LEDGER
+        self.prepare_runtime()
+        entries = [dict(x, before=dict(x['before'], sha='0' * 40)) if x['before'] else x
+                   for x in self.runtime['changes']]
+        self.put(RUNTIME_LEDGER, json.dumps(dict(self.runtime, changes=entries)))
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'Runtime predecessor mismatch'):
+            check(self.root, 'HEAD')
+
+
 if __name__ == '__main__':
     unittest.main()
