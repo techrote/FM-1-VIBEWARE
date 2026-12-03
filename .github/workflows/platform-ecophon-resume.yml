@@ -1,0 +1,152 @@
+name: PLATFORM Ecophon exact-head resume
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/platform-ecophon-resume.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  CANDIDATE: 90d74a197228a7ba79654e80cb48316a91c12490
+  PRIOR_SHA: 0240865b9d20ac6681206c2c52679a900ee367f9658d723df5241b8fc7374017
+  PRIOR_CASES: chrono-density-repeat chrono-density chrono-low-repeat chrono-low chrono-pattern chrono-preset-repeat chrono-preset chrono-rotate-repeat chrono-rotate chrono-score chrono-tempo chrono-warp eco-high eco-low-repeat eco-low eco-memory-chord-control eco-memory-chord-refused eco-memory-solitary-recall eco-scarcity-repeat eco-scarcity eco-tide-repeat eco-tide orbit-n3-repeat orbit-n3-uc25 orbit-n3 orbit-n9 orbit-ribbon-repeat orbit-ribbon scope-reference
+jobs:
+  resume-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ env.CANDIDATE }}'
+      - name: Authenticate exact cancelled-run archive and original source
+        env:
+          GH_TOKEN: '${{ github.token }}'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git hash-object platform/emulator/ci.sh)" = b79b9f917b6b59e4583594130d751be2f655406a
+          curl --fail --silent --show-error --location --retry 2 --max-time 180 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/techrote/FM-1-VIBEWARE/actions/artifacts/15678066283/zip" \
+            -o "$RUNNER_TEMP/prior.zip"
+          printf '%s  %s\n' "$PRIOR_SHA" "$RUNNER_TEMP/prior.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, wave, zipfile
+          prior = pathlib.Path(os.environ['RUNNER_TEMP']) / 'prior.zip'
+          cases = os.environ['PRIOR_CASES'].split()
+          assert len(cases) == len(set(cases)) == 29
+          with zipfile.ZipFile(prior) as z:
+              names = z.namelist()
+              assert len(names) == len(set(names)) == 223
+              assert all(pathlib.PurePosixPath(n).name == n and n not in ('.','..') for n in names)
+              assert z.testzip() is None
+              pins = dict(line.split('=', 1) for line in z.read('pins.txt').decode().splitlines())
+              assert pins['platform'] == os.environ['CANDIDATE']
+              assert {n.removesuffix('-watchdog.json') for n in names if n.endswith('-watchdog.json')} == set(cases)
+              for case in cases:
+                  wdog = json.loads(z.read(case+'-watchdog.json'))
+                  wav = z.read(case+'.wav')
+                  assert wdog['exit_code'] == 0 and wdog['emulated_ms'] == 4500 and wdog['elapsed_s'] <= wdog['timeout_s']
+                  assert hashlib.sha256(wav).hexdigest() == json.loads(z.read(case+'.json'))['sha256']
+                  with wave.open(io.BytesIO(wav)) as w:
+                      assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (2, 2, 44100)
+                      assert w.getnframes() >= 176400
+                      pcm = w.readframes(w.getnframes())
+                      assert any(pcm[:-88200]) and not any(pcm[-88200:])
+                  if case.startswith(('eco-', 'chrono-')):
+                      for ms in (1200,2400):
+                          assert z.read(f'{case}-lcd-{ms}.bmp')[:2] == b'BM'
+              out = pathlib.Path('platform-results')
+              out.mkdir()
+              z.extractall(out)
+          print('Authenticated 29 completed captures from exact candidate; unfinished cases will execute normally.')
+          PY
+      - name: Resume only missing captures, rerun original build and all original assertions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib
+          src = pathlib.Path('platform/emulator/ci.sh')
+          script = src.read_text()
+          before = '  mkdir -p "$dir/work"'
+          reuse = r'''  case "$name" in
+              CASES)
+                # Reuse only the authenticated capture from the identical image.
+                python3 - "$image" "$name" "$ms" <<'PY_REUSE'
+          import hashlib, json, os, pathlib, sys, zipfile
+          image, name, ms = pathlib.Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+          receipts = {'reference.xip.bin':'reference-converter.json', 'grimoire.xip.bin':'grimoire-xip.json',
+                      'ecophon.xip.bin':'ecophon-xip.json', 'chronomorph.xip.bin':'chronomorph-xip.json'}
+          with zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP'])/'prior.zip') as z:
+              old = json.loads(z.read(receipts[image.name]))
+              wdog = json.loads(z.read(name+'-watchdog.json'))
+              assert wdog['emulated_ms'] == ms and wdog['exit_code'] == 0
+              data = image.read_bytes()
+              assert len(data) == old['bytes'] and hashlib.sha256(data).hexdigest() == old['xip_sha256'], 'fresh target differs from prior capture'
+          PY_REUSE
+                python3 "$TMP/mhac/emulator-qualification-001/analyze_wav.py" "$RES/$name.wav" --require-audio --silent-tail-ms 500 | tee "$RES/$name.json"
+                python3 -c 'import sys,wave; w=wave.open(sys.argv[1]); assert w.getnframes() >= 44100*(int(sys.argv[2])-500)//1000' "$RES/$name.wav" "$ms"
+                if (( ${#snapshots[@]} )); then
+                  for snapshot_ms in 1200 2400; do
+                    test -s "$RES/$name-lcd-$snapshot_ms.bmp"
+                  done
+                fi
+                printf 'REUSED exact-image capture %s from run 47008872907\n' "$name"
+                return 0 ;;
+            esac
+          '''
+          reuse = reuse.replace('CASES)', '|'.join(os.environ['PRIOR_CASES'].split())+')')
+          assert script.count(before) == 1 and script.count('mkdir "$RES"') == 1
+          script = script.replace('mkdir "$RES"', 'test -d "$RES"')
+          script = script.replace(before, reuse + before)
+          src.with_name('ci-resume.sh').write_text(script)
+          PY
+          bash -n platform/emulator/ci-resume.sh
+          bash platform/emulator/ci-resume.sh | tee "$RUNNER_TEMP/resume-run.log"
+          test "$(grep -c '^REUSED exact-image capture ' "$RUNNER_TEMP/resume-run.log")" = 29
+          git diff --exit-code -- platform/emulator/ci.sh platform/emulator/ci_windows.py
+          cp "$RUNNER_TEMP/resume-run.log" platform-results/resume-run.log
+          printf 'candidate=%s\nprior_run=47008872907\nprior_artifact=15678066283\nprior_archive_sha256=%s\nreused_cases=%s\n' \
+            "$CANDIDATE" "$PRIOR_SHA" "$PRIOR_CASES" > platform-results/resume-provenance.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-resumed-linux-evidence
+          path: platform-results/
+          if-no-files-found: error
+          retention-days: 14
+  windows-native-virtual:
+    needs: resume-linux
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '${{ env.CANDIDATE }}'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: platform-resumed-linux-evidence
+          path: linux-evidence
+      - name: Unchanged exact-head Windows qualification
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne "$env:CANDIDATE") { throw 'Wrong candidate' }
+          python platform/emulator/case_budget.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py --test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python platform/emulator/ci_windows.py linux-evidence windows-results
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-resumed-windows-evidence
+          path: windows-results/
+          if-no-files-found: warn
+          retention-days: 14
