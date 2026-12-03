@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Actual pinned target USB pressure witness; no firmware or emulator modifications.
-// Ordinary MIDI notes and one complete CY1 request share a single bounded OUT.
-// Pinned emulator usb.rs::midi_frame sends up to 16 event packets per OUT.
+// One independent UART1/TRS MIDI stream competes with a typed USB request.
+// Use the pinned emulator's natural 31250-baud Action::Midi path, not a shared OUT.
 // Read-only, exact-image queue observation; never write target RAM or alter its scheduler.
 use fm1_soc::machine::{Machine, Options};
 use fm1_soc::periph::{Action,key_id};
@@ -156,7 +156,7 @@ fn wav(path:&Path,pcm:&[i16]){
 }
 fn main(){
     let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),4);
-    let herald=args[1]=="semantic_herald";assert!(herald||args[1]=="chimeravox");
+    let herald=args[1]=="semantic_herald";assert!(herald,"Herald-only UART successor; Chimera evidence retained from #102");
     let out=Path::new(&args[3]);fs::create_dir_all(out).unwrap();
     let image=fs::read(&args[2]).unwrap();
     let opts=Options{strict:false,jit:true,lcd_timed:true,..Options::default()};
@@ -174,52 +174,57 @@ fn main(){
         expect(&mut m,&mut seq,12,&accepted,13,&[1]);
         expect(&mut m,&mut seq,14,&[3],15,&canonical(&accepted));
     }
-    // Previous occupancy-triggered sends reached CAP4 but arrived too late.
-    // Enqueue 4 or 5 notes and the complete typed request before running CPU.
-    // Both fit within one 16-event USB-MIDI OUT on the pinned emulator.
-    // The ordinary MIDI sources never touch Herald source3.
+    // Independent ingress: UART notes arrive at the pinned physical byte rate
+    // while the USB controller processes its own typed request. No target RAM
+    // writes, clock changes, IRQ manipulation or paused audio.
     let mut summaries=String::new();
     let mut global_peak=0;
-    // Preserve the already successful Chimera route exactly; Herald gets
-    // three bounded mixed panel/USB cases rather than another timing sweep.
-    for trial in 0..(if herald{3usize}else{6usize}) {
+    for trial in 0..1usize {
         expect(&mut m,&mut seq,8,&[],13,&[3]);advance(&mut m,100);
-        if !herald {
-            expect(&mut m,&mut seq,5,&[6,0],13,&[3]);
-            expect(&mut m,&mut seq,10,&chunk,13,&[3]);
-        }
-        if !herald {
-            // Compare text bank with shorter direct phoneme bank.
-            m.soc.usb.midi_send(&[0xc0,if trial<3{0}else{3}]);
-            advance(&mut m,60);
-        }
         assert_eq!(m.soc.usb.midi_pending(),0);
-        let n=4+trial%2;
-        // Vary the natural audio phase without suspending or changing it.
-        advance(&mut m,[0,1,2,3,4,5][trial]);
-        assert_eq!(m.soc.usb.midi_pending(),0);
-        let mut probe=Probe::new(herald);
-        assert_eq!(probe.sample(&m),0,"idle before pressure");
-        for i in 0..n {
-            // All three Herald notes are CONFLICT, sources 0..2. Unlike
-            // duplicate SIGNAL, each is a planned event. Ordinary MIDI is
-            // independently owned standalone input, not companion traffic.
-            m.soc.usb.midi_send(&[0x90,48+(i%3) as u8,100]);
+        assert_eq!(m.soc.periph.midi_queued(),0);
+        let dropped_before=m.soc.periph.midi_dropped();
+        let mut probe=Probe::new(true);
+        assert_eq!(probe.sample(&m),0,"idle before independent pressure");
+        // 120 complete note messages, 360 bytes, ~115 ms at 31.25 kbaud.
+        // Sources 0..2, CONFLICT; never touch companion source 3.
+        for i in 0..120 {
+            for b in [0x90u8,48+(i%3) as u8,100] {
+                m.soc.periph.apply(&Action::Midi{b});
+            }
+        }
+        assert_eq!(m.soc.periph.midi_queued(),360);
+        let deadline=m.soc.periph.ms()+100;
+        let mut observed_full=false;
+        while m.soc.periph.ms()<deadline && m.soc.periph.midi_queued()>0 {
+            m.run(512).expect("natural UART/target execution");
+            let depth=probe.sample(&m);
+            if depth==4 && m.soc.periph.midi_queued()>0 {
+                observed_full=true;
+                println!("UART_FULL ms={} queued={} dropped={}",m.soc.periph.ms(),m.soc.periph.midi_queued(),m.soc.periph.midi_dropped());
+                break;
+            }
+        }
+        if !observed_full {
+            let summary=probe.summary(trial);
+            fs::write(out.join("queue-observations.txt"),&summary).unwrap();
+            fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: UART did not fill target FIFO while stream active; {summary}")).unwrap();
+            panic!("UART_PRESSURE_NOT_REACHED");
         }
         let proposed=event(revision+1,revision);
         let (op,payload):(u8,&[u8])=if herald{(12,&proposed)}else{(11,&commit)};
         seq+=1;
-        // midi_send appends complete messages without advancing execution.
-        // Pinned usb_midi_packets uses one event per three SysEx bytes.
-        let pending=m.soc.usb.midi_pending();
-        let packets=(frame(op,seq,payload).len()+2)/3;
-        assert_eq!(pending,n);
-        assert_eq!(packets,if herald{11}else{6});
-        assert!(pending+packets<=16,"single OUT capacity");
-        assert_eq!(probe.sample(&m),0,"no target execution during enqueue");
-        println!("COALESCED_OUT trial={trial} notes={n} typed_packets={packets} total={}",pending+packets);
-        let result=request_probed(&mut m,op,seq,payload,Some(&mut probe),herald);
-        assert_eq!(m.soc.usb.midi_pending(),0,"complete OUT delivered");
+        assert_eq!(m.soc.usb.midi_pending(),0);
+        assert_eq!((frame(op,seq,payload).len()+2)/3,11);
+        let result=request_probed(&mut m,op,seq,payload,Some(&mut probe),false);
+        assert_eq!(m.soc.usb.midi_pending(),0,"complete typed OUT delivered");
+        // UART pressure is independent of the USB reply. Drain the bounded
+        // stream and let audio run normally before making canonical queries.
+        advance(&mut m,200);
+        probe.sample(&m);
+        assert_eq!(m.soc.periph.midi_queued(),0,"complete UART stream delivered");
+        assert_eq!(m.soc.periph.midi_dropped(),dropped_before,"no emulator UART byte loss");
+        println!("UART_DRAIN ms={} dropped_delta=0",m.soc.periph.ms());
         let summary=probe.summary(trial);
         println!("{summary}");
         summaries.push_str(&summary);summaries.push('\n');
@@ -271,6 +276,6 @@ fn main(){
         fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_PASS instrument={} trial={trial} busy_seq={busy_seq} prior_id={prior_id} retried_id={}\n",args[1],event_id(&hist))).unwrap();
         println!("VIRTUAL_FIFO_RETRY_PASS {}",args[1]);return;
     }
-    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in bounded coalesced USB/panel pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
+    fs::write(out.join("result.txt"),format!("VIRTUAL_FIFO_RETRY_NOT_REACHED: no correlated BUSY in bounded independent UART/USB pressure; observed_peak={global_peak}; not PASS\n")).unwrap();
     panic!("VIRTUAL_FIFO_RETRY_NOT_REACHED");
 }
