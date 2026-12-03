@@ -1,0 +1,74 @@
+#ifndef VW_ECOPHON_USB_SERVICE_H
+#define VW_ECOPHON_USB_SERVICE_H
+/* Private emulator candidate only. Include after the pinned Dinghy platform.
+ * Foreground owns framing and USB; only callback work holds panel IRQ exclusion.
+ * No live telemetry, remote panic or default legacy registry change. */
+#include "ecophon_cyd_candidate.h"
+enum { ECO_USB_INSTRUMENT=8, ECO_USB_CAPS=1024 };
+typedef struct {
+    EcoCydCandidate candidate;
+    CydEndpoint endpoint;
+    uint8_t reply[CYD_ENDPOINT_MAX_FRAME];
+    size_t reply_size;
+    uint32_t deferrals;
+} EcoUsbService;
+static int eco_usb_open(void *ctx,uint32_t peer) {
+    uint32_t lock=irq_save();
+    int ok=eco_cyd_open(ctx,peer);
+    irq_restore(lock);return ok;
+}
+static void eco_usb_close(void *ctx,uint32_t peer) {
+    uint32_t lock=irq_save();
+    eco_cyd_close(ctx,peer);
+    irq_restore(lock);
+}
+static int eco_usb_dispatch(void *ctx,uint8_t op,const uint8_t *p,size_t n,
+                            uint8_t *reply_op,uint8_t *out,size_t *out_n) {
+    uint32_t lock=irq_save();
+    int result=eco_cyd_dispatch(ctx,op,p,n,reply_op,out,out_n);
+    irq_restore(lock);return result;
+}
+/* Once per app lifetime; do not reset boot-lifetime history on disconnect. */
+static void eco_usb_init(EcoUsbService *s,EcoPanelQueue *panel) {
+    s->candidate.panel=panel;
+    s->endpoint=(CydEndpoint){.instrument=ECO_USB_INSTRUMENT,.source=2,
+        .typed_caps=ECO_USB_CAPS,.context=&s->candidate,.open=eco_usb_open,
+        .close=eco_usb_close,.typed=eco_usb_dispatch};
+}
+/* Existing Dinghy USB-MIDI ring: enqueue the complete short SysEx or defer.
+ * Never partially enqueue a response, busy-wait, or call USB in app_audio. */
+static int eco_usb_try_reply(const uint8_t *data,size_t length) {
+    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
+    if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;
+    sx_busy=1;
+    while(at<length) {
+        uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
+        uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
+        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|
+            (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
+        RING_PUBLISH();so_w++;at+=k;
+    }
+    sx_busy=0;return 1;
+}
+static void eco_usb_service(EcoUsbService *s,uint32_t now) {
+    const uint8_t *body;uint32_t length,session=s->endpoint.session;
+    if(!usb.config){cyd_endpoint_disconnect(&s->endpoint);s->reply_size=0;return;}
+    cyd_endpoint_tick(&s->endpoint,now);
+    if(session&&!s->endpoint.session)s->reply_size=0;
+    if(s->reply_size) {
+        if(!eco_usb_try_reply(s->reply,s->reply_size)){s->deferrals++;return;}
+        s->reply_size=0;
+    }
+    if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y') {
+        if(length<=CYD_ENDPOINT_MAX_FRAME-2u) {
+            uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;
+            for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
+            message[length+1]=0xf7;
+            (void)cyd_endpoint_receive(&s->endpoint,message,length+2u,now,s->reply,&s->reply_size);
+        } else s->endpoint.rejected++;
+        ota_frame_done();
+    }
+    if(s->reply_size&&eco_usb_try_reply(s->reply,s->reply_size))s->reply_size=0;
+    else if(s->reply_size)s->deferrals++;
+}
+#endif

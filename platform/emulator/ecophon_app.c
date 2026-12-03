@@ -1,5 +1,10 @@
 /* Original VIBEWARE standalone adapter; emulator experiment only. */
+#ifdef VIBEWARE_ECOPHON_CYD_CANDIDATE
+#define APP_NAME "ECOPHON CYD"
+#define CYD_ENDPOINT_SERVICE 1
+#else
 #define APP_NAME "ECOPHON"
+#endif
 #include "platform.c"
 #include "ecophon_panel_runtime.h"
 #if BOARD_SMK37 || FS != 44100u || ECO_RATE != 24000u
@@ -7,6 +12,10 @@
 #endif
 static EcoPanelRuntime runtime;
 static EcoPanelQueue panel;
+#ifdef VIBEWARE_ECOPHON_CYD_CANDIDATE
+#include "ecophon_usb_service.h"
+static EcoUsbService companion;
+#endif
 static void app_audio(int32_t *out,uint32_t n) {
     eco_panel_boundary(&panel,&runtime,out,n);
 }
@@ -16,7 +25,13 @@ static void app_main(void) {
     static const char *const names[]={"MUTUALISM","SCARCITY","SEASONAL BLOOM","FROZEN"};
     static const char *const modes[]={"HABITAT HOLD","POPULATION TIDE","POPULATION SCORE","HABITAT ARC","MEMORY RECALL"};
     static const char *const memories[]={"SLOTS EMPTY","SLOT 1 SET","SLOT 2 SET","BOTH SLOTS SET"};
+#ifdef VIBEWARE_ECOPHON_CYD_CANDIDATE
+    eco_usb_init(&companion,&panel);
+#endif
     for(;;) {
+#ifdef VIBEWARE_ECOPHON_CYD_CANDIDATE
+        eco_usb_service(&companion,fm1_ms);
+#endif
         platform_poll();
         uint32_t released,buttons=fm1_input_edges(&released);
         uint32_t keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();
