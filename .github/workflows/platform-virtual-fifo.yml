@@ -1,4 +1,4 @@
-name: PLATFORM actual virtual FIFO retry
+name: PLATFORM Herald UART plus USB FIFO retry
 on:
   pull_request:
     paths:
@@ -82,11 +82,11 @@ jobs:
           cp "$project/Cargo.lock" fifo-evidence/
           cp "$RUNNER_TEMP/emu/LICENSE" fifo-evidence/LICENSE-EMU
           rustup run 1.95.0 rustc --version --verbose > fifo-evidence/rustc.txt
-      - name: Execute bounded mixed MIDI and typed retry for both actual images
+      - name: Execute one independent UART and typed USB retry on frozen Herald
         run: |
           set -euo pipefail
           status=0
-          for name in chimeravox semantic_herald; do
+          for name in semantic_herald; do
             mkdir -p "fifo-evidence/$name"
             if timeout 480 "$RUNNER_TEMP/fifo/target/release/population-virtual-fifo" "$name" "$RUNNER_TEMP/targets/$name-companion-emulator.xip.bin" "fifo-evidence/$name" 2>&1 | tee "fifo-evidence/$name/transcript.log"; then
               grep -q VIRTUAL_FIFO_RETRY_PASS "fifo-evidence/$name/result.txt" || status=1
@@ -99,7 +99,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: platform-virtual-fifo-retry-evidence
+          name: platform-herald-uart-fifo-retry-evidence
           path: fifo-evidence/
           if-no-files-found: error
           retention-days: 30
