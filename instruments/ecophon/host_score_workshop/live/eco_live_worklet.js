@@ -7,9 +7,11 @@ class EcoLive extends AudioWorkletProcessor {
     if(sampleRate!==24000||!valid([seed,preset],[4294967295,2])||!valid(controls,limits))throw Error('Invalid live session');
     this.e=new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
     if(!this.e.width(controls[6])||!this.e.reset(seed,preset,...controls.slice(0,6)))throw Error('Reset rejected');
-    this.e.mute(controls[7]);this.seq=0;this.frames=0;this.nextMetric=4800;this.failed=false;this.pcm=null;
+    this.e.mute(controls[7]);this.seq=0;this.frames=0;this.nextMetric=4800;this.metricPending=0;this.failed=false;this.pcm=null;
     this.port.onmessage=({data:m})=>{
-      if(this.failed||!m||m.kind!=='controls'||!Number.isSafeInteger(m.seq)||m.seq<=this.seq||!valid(m.values,limits))return;
+      if(this.failed||!m)return;
+      if(m.kind==='metrics-ack'){if(m.frames===this.metricPending)this.metricPending=0;return;}
+      if(m.kind!=='controls'||!Number.isSafeInteger(m.seq)||m.seq<=this.seq||!valid(m.values,limits))return;
       const v=m.values;
       if(!this.e.offer(...v.slice(0,6))||!this.e.width(v[6])){this.fail();return;}
       this.e.mute(v[7]);this.seq=m.seq;this.port.postMessage({kind:'ack',seq:this.seq});
@@ -26,7 +28,7 @@ class EcoLive extends AudioWorkletProcessor {
       for(let j=0;j<k;j++){out[0][i+j]=this.pcm[2*j]/32768;out[1][i+j]=this.pcm[2*j+1]/32768;}i+=k;
     }
     this.frames+=n;
-    if(this.frames>=this.nextMetric){this.nextMetric=this.frames+4800;const metrics=[];for(let i=0;i<12;i++)metrics.push(this.e.metric(i));this.port.postMessage({kind:'metrics',frames:this.frames,metrics});}
+    if(!this.metricPending&&this.frames>=this.nextMetric){this.nextMetric=this.frames+4800;this.metricPending=this.frames;const metrics=[];for(let i=0;i<12;i++)metrics.push(this.e.metric(i));this.port.postMessage({kind:'metrics',frames:this.frames,metrics});}
     return true;
   }
 }
