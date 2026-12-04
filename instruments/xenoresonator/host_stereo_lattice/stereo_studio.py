@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory() as d:
     queue=swap((r/'studio_gestures.js').read_text(),"kind!=='xy'&&kind!=='bridge'","kind!=='xy'&&kind!=='bridge'&&kind!=='width'")
     html=(r/'studio_live.html').read_text().replace('Live Lattice','Stereo Lattice')
     html=swap(html,'outputChannelCount:[1]','outputChannelCount:[2]')
+    # Retain the original donor template; use the admitted file-origin worklet loader.
+    # Embedded worklet is ASCII; btoa preserves its exact bytes.
+    work.encode('ascii')
+    html=swap(html,"const url=URL.createObjectURL(new Blob([$ ('worklet').textContent],{type:'text/javascript'}));try{await ac.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}","const source=$('worklet').textContent,local=location.protocol==='file:',url=local?'data:text/javascript;base64,'+btoa(source):URL.createObjectURL(new Blob([source],{type:'text/javascript'}));try{await ac.audioWorklet.addModule(url);}finally{if(!local)URL.revokeObjectURL(url);}")
     html=swap(html,'<label>Monitor gain','<label>Stereo width <input id="width" type="range" min="0" max="256" value="192"></label><label>Monitor gain')
     html=swap(html,"function bridge(){","function width(){if(active)q.offer('width',[10,-1,n('width'),0,0]);}\nfunction bridge(){")
     html=swap(html,"cmd(7,-1,n('bridge'),Number($('smooth').checked));}","cmd(7,-1,n('bridge'),Number($('smooth').checked));cmd(10,-1,n('width'));}")

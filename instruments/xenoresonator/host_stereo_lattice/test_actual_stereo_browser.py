@@ -115,8 +115,9 @@ def qualify(root):
             page.evaluate("()=>{window.panStart=ctx.currentTime}")
             page.wait_for_function("()=>ctx.currentTime-window.panStart>0.05")
             page.evaluate("""async source=>{
-                const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-                try{await ctx.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+                const local=location.protocol==='file:';
+                const url=local?'data:text/javascript;base64,'+btoa(source):URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+                try{await ctx.audioWorklet.addModule(url);}finally{if(!local)URL.revokeObjectURL(url);}
                 window.stereoReceipt=null;
                 window.probe=new AudioWorkletNode(ctx,'stereo-qualification-probe',
                   {numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[2],

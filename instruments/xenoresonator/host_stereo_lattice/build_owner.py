@@ -10,7 +10,8 @@ import zipfile
 HERE = pathlib.Path(__file__).resolve().parent
 INSTRUMENTS = HERE.parent.parent
 PINS = {
-    "stereo_studio.py": (HERE / "stereo_studio.py", "1d0658097eb1fdf2e14b848b44b905d6ad8ce122"),
+    # Derived builder: donor 1d0658097eb1fdf2e14b848b44b905d6ad8ce122 plus file-origin loader correction.
+    "stereo_studio.py": (HERE / "stereo_studio.py", "6863d40ddb4f072acc3b960816d9b381d82ad6de"),
     "stereo_studio_test.mjs": (HERE / "stereo_studio_test.mjs", "863bf8451e4a07b2c974cf251fca91fea6dce543"),
     "studio_live.html": (HERE / "studio_live.html", "725b71bde1ea369db02593cfdf37731605e31144"),
     "poly_worklet.js": (HERE / "poly_worklet.js", "06d29184954b2be5dd2c56d266e5d1a139fe529f"),
