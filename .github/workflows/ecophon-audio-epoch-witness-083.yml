@@ -1,0 +1,24 @@
+name: PLATFORM083 pending configuration audio witness
+on:
+  push:
+    branches: [platform/ecophon-audio-epoch-083]
+permissions:
+  contents: read
+jobs:
+  audio-epoch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Actual pending audio and EP0 witness
+        run: bash qualification/audio-epoch-witness-083/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecophon-audio-epoch-083
+          path: ecophon-audio-epoch-results/
+          if-no-files-found: warn
+          retention-days: 30

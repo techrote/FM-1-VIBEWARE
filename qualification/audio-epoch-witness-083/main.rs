@@ -1,0 +1,208 @@
+use fm1_soc::machine::{Machine, Options};
+use std::fs;
+fn advance(m: &mut Machine, ms: u64) {
+    let deadline = m.soc.periph.ms() + ms;
+    for _ in 0..2_000_000 {
+        if m.soc.periph.ms() >= deadline { return; }
+        m.run(8192).expect("actual CPU/SoC execution");
+    }
+    panic!("clock stopped");
+}
+fn configuration(m: &mut Machine, value: Option<u8>) -> Vec<u8> {
+    assert!(m.soc.usb.config_probe_start(value), "EP0 probe refused");
+    let deadline = m.soc.periph.ms() + 200;
+    for _ in 0..2_000_000 {
+        if m.soc.periph.ms() >= deadline { break; }
+        m.run(8192).expect("actual CPU during EP0");
+        if let Some(r) = m.soc.usb.config_probe_take() {
+            let r = r.expect("EP0 status stage failed");
+            println!("EP0 ms={} value={value:?} result={r:?}", m.soc.periph.ms());
+            return r;
+        }
+    }
+    panic!("EP0 did not complete");
+}
+fn discover(m: &mut Machine, session: u8) -> (u8, Vec<u8>) {
+    assert!(m.soc.usb.midi_take().is_empty(), "unexpected old response");
+    let b = [0xf0,0x7d,b'C',b'Y',1,0,1,session,0,0,0,0,0,1,8,0xf7];
+    for attempt in 0..2 {
+        assert_eq!(m.soc.usb.midi_pending(),0);
+        m.soc.usb.midi_send(&b);
+        let deadline=m.soc.periph.ms()+100;
+        for _ in 0..2_000_000 {
+            if m.soc.periph.ms()>=deadline {break;}
+            m.run(8192).expect("actual CPU during discovery");
+            let mut replies=m.soc.usb.midi_take();
+            if replies.is_empty(){continue;}
+            assert_eq!(replies.len(),1);
+            let r=replies.remove(0);
+            assert!(r.len()>=15 && r.len()==15+r[13] as usize && r.last()==Some(&0xf7));
+            assert_eq!(&r[..6],&b[..6]); assert_eq!(&r[7..13],&b[7..13]);
+            println!("CY1 ms={} session={session} attempt={attempt} response={r:02x?}",m.soc.periph.ms());
+            return(r[6],r[14..r.len()-1].to_vec());
+        }
+        println!("CY1 no response session={session} attempt={attempt}");
+    }
+    panic!("no correlated response");
+}
+
+
+use fm1_soc::periph::{Action,key_id};
+use fm1_soc::RAM_BASE;
+fn press(m:&mut Machine,name:&str) {
+    let id=key_id(name).expect("reviewed panel key");
+    m.soc.periph.apply(&Action::Key{id,down:true}); advance(m,80);
+    m.soc.periph.apply(&Action::Key{id,down:false}); advance(m,80);
+}
+fn boot(image:&[u8])->Machine {
+    let opts=Options{strict:false,jit:true,lcd_timed:true,..Options::default()};
+    let mut m=Machine::from_image(image.to_vec(),0x02000120,&opts);
+    m.soc.usb_plug(); m.soc.usb.audio_record(44100); advance(&mut m,1200);
+    assert!(m.soc.usb.product().is_some());
+    assert_eq!(configuration(&mut m,None),[1]);
+    press(&mut m,"PLAY");
+    assert_eq!(discover(&mut m,91),(2,vec![8,1,0,0,8,2]));
+    m
+}
+fn submit(m:&mut Machine) {
+    assert!(m.soc.usb.midi_take().is_empty());
+    // Same actual mapped dry gesture as the paired USB smoke.
+    let b=[0xf0,0x7d,b'C',b'Y',1,0,5,91,0,0,0,1,0,12,
+           1,0,0,0,0,1,0,0,0,0,127,1,0xf7];
+    m.soc.usb.midi_send(&b);
+}
+fn receipt(m:&Machine,panel:u32)->u8 { m.soc.ram.read8(panel-RAM_BASE+130) }
+fn generation(m:&Machine,epoch:u32)->u32 { m.soc.ram.read32(epoch-RAM_BASE) }
+const SAMPLES:usize=8192;
+fn capture(m:&mut Machine,start:usize)->Vec<i16> {
+    advance(m,160);
+    let p=&m.soc.periph.audio[start..];
+    assert!(p.len()>=SAMPLES,"insufficient actual PCM");
+    p[..SAMPLES].to_vec()
+}
+fn compare(a:&[i16],b:&[i16])->usize {
+    assert_eq!(a.len(),b.len());
+    a.iter().zip(b).filter(|(x,y)|x!=y).count()
+}
+fn run_to(m:&mut Machine,cycles:u64) {
+    for _ in 0..4_000_000 {
+        if m.soc.periph.cycles>=cycles{return;}
+        m.run(64).expect("actual CPU to matched configuration time");
+    }
+    panic!("matched time not reached");
+}
+fn reference(image:&[u8],kind:u8,cycles:u64,start:usize)->Vec<i16>{
+    let mut m=boot(image);
+    run_to(&mut m,cycles);
+    if kind==2 {assert!(configuration(&mut m,Some(0)).is_empty());}
+    if kind!=0 {assert!(configuration(&mut m,Some(1)).is_empty());}
+    capture(&mut m,start)
+}
+fn positive(image:&[u8],panel:u32)->bool{
+    let mut m=boot(image);advance(&mut m,10);
+    let start=m.soc.periph.audio.len();let cycles=m.soc.periph.cycles;
+    submit(&mut m);
+    let mut applied=false;
+    let deadline=m.soc.periph.ms()+100;
+    while m.soc.periph.ms()<deadline {
+        m.run(128).expect("actual CPU for positive control");
+        let s=receipt(&m,panel);
+        if s==2 {applied=true;break;}
+        if [3,4,5,6].contains(&s){break;}
+        let _=m.soc.usb.midi_take();
+    }
+    let actual=capture(&mut m,start);
+    let control=reference(image,0,cycles,start);
+    let diff=compare(&actual,&control);
+    println!("POSITIVE applied={applied} pcm_diff={diff} values={SAMPLES}");
+    applied && diff>0
+}
+// Only natural timing is varied. Guest RAM is observed, never modified.
+// A pending-at-start request is NOT proof that the EP0 transition won.
+// Require the epoch to change while the receipt is still pending or retired,
+// reject any observed post-epoch application, and compare actual PCM.
+fn attempt(image:&[u8],panel:u32,epoch:u32,kind:u8,phase:u64)->Option<bool>{
+    let mut m=boot(image);advance(&mut m,10+phase);
+    let start=m.soc.periph.audio.len();
+    let prior=generation(&m,epoch);
+    submit(&mut m);
+    let deadline=m.soc.periph.ms()+100;
+    let mut trigger=None;
+    while m.soc.periph.ms()<deadline {
+        m.run(64).expect("actual CPU waiting for pending receipt");
+        let _=m.soc.usb.midi_take();
+        let s=receipt(&m,panel);
+        if s==1 && m.soc.usb.midi_pending()==0 {
+            if m.soc.usb.config_probe_start(Some(if kind==2{0}else{1})) {
+                trigger=Some(m.soc.periph.cycles);break;
+            }
+        }
+        if [2,3,4,5,6].contains(&s){break;}
+    }
+    let Some(cycles)=trigger else {
+        println!("NOT_REACHED kind={kind} phase={phase} pending_ep0_start=false");
+        return None;
+    };
+    let mut reached=false;let mut applied_before=false;let mut applied_after=false;
+    let mut retired=false;let mut last_state=1u8;let mut last_epoch=prior;
+    let deadline=m.soc.periph.ms()+200;
+    let mut finished=false;
+    while m.soc.periph.ms()<deadline {
+        m.run(32).expect("actual CPU during pending EP0");
+        let s=receipt(&m,panel);let e=generation(&m,epoch);
+        if e!=last_epoch || s!=last_state {
+            println!("OBS kind={kind} phase={phase} ms={} epoch={e} receipt={s} previous_receipt={last_state}",m.soc.periph.ms());
+        }
+        if e!=prior && last_epoch==prior && last_state==1 && [1,6].contains(&s) {reached=true;}
+        if [2,3,4].contains(&s) {
+            if e==prior {applied_before=true;} else if reached {applied_after=true;}
+        }
+        if e!=prior && s==6 {retired=true;}
+        last_state=s;last_epoch=e;
+        if let Some(result)=m.soc.usb.config_probe_take() {
+            assert!(result.expect("EP0 status stage failed").is_empty());
+            finished=true;break;
+        }
+    }
+    assert!(finished,"EP0 incomplete");
+    if kind==2 {assert!(configuration(&mut m,Some(1)).is_empty());}
+    assert_eq!(configuration(&mut m,None),[1]);
+    let actual=capture(&mut m,start);
+    if !reached || applied_before {
+        println!("NOT_REACHED kind={kind} phase={phase} epoch_before_apply=false");
+        return None;
+    }
+    let control=reference(image,kind,cycles,start);
+    let diff=compare(&actual,&control);
+    let old=discover(&mut m,91); let fresh=discover(&mut m,92);
+    let session_ok=old==(9,vec![3]) && fresh==(2,vec![8,1,0,0,8,2]);
+    println!("AUDIO_VERDICT kind={kind} phase={phase} reached={reached} retired_observed={retired} applied_after={applied_after} pcm_diff={diff} values={SAMPLES} session_ok={session_ok}");
+    // A differing waveform without observed application is ambiguous; classify
+    // separately, never equate a missed boundary with successful cancellation.
+    if applied_after || !session_ok {return Some(false);}
+    if diff!=0 {println!("INCONCLUSIVE kind={kind} actual PCM differs without observed application");return None;}
+    Some(true)
+}
+fn main(){
+    let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),4);
+    let image=fs::read(&args[1]).expect("emulator-only XIP");
+    let panel=u32::from_str_radix(&args[2],16).expect("exact ELF panel symbol");
+    let epoch=u32::from_str_radix(&args[3],16).expect("exact ELF epoch symbol");
+    assert!((RAM_BASE..RAM_BASE+0x100000).contains(&panel));
+    assert!((RAM_BASE..RAM_BASE+0x100000).contains(&epoch));
+    assert!(positive(&image,panel),"positive mapped audio control");
+    let mut all=true;
+    for kind in [1,2] {
+        let mut pass=false;
+        for phase in 0..16 {
+            match attempt(&image,panel,epoch,kind,phase) {
+                Some(true)=>{pass=true;break;}
+                Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
+                None=>{}
+            }
+        }
+        if !pass {all=false;println!("UNQUALIFIED kind={kind}");}
+    }
+    if all {println!("PASS actual pending configuration audio cancellation");}
+    else {println!("NOT_REACHED_OR_INCONCLUSIVE actual pending configuration audio cancellation");std::process::exit(2);}
+}
