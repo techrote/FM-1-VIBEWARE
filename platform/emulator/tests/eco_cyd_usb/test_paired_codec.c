@@ -51,4 +51,24 @@ static void platform_poll(void) {
     printf("PASS full framed link + native target service: %u exchanges, actual FIFO BUSY, immutable retry, terminal/ACK distinction, 8820 exact PCM (%u nonzero), stale ACK, reconnect, HOME silence\n",exchanges,nonzero);
     longjmp(done,1);
 }
-int main(void){fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
+static void test_ring_reset(void) {
+    const uint8_t frame[]={0xf0,0x7d,'C','Y',1,2,3,4,0xf7};
+    usb.config=1;so_w=so_r=UINT32_MAX-1u;
+    reset_on_publish=1;
+    assert(eco_usb_try_reply(frame,sizeof frame));
+    assert(reset_count==1&&!usb.config&&!irq_depth&&!sx_busy);
+    printf("reset interleave: unread packets=%u\n",(unsigned)(so_w-so_r));fflush(stdout);
+    assert(so_w==so_r); /* no retired transport bytes may remain after reset */
+    usb.config=1;
+    assert(eco_usb_try_reply(frame,sizeof frame));
+    assert(so_w-so_r==3u);
+    assert(sx_out_q[so_r%SXQ]==(4u|0xf0u<<8|0x7du<<16|'C'<<24));
+    assert(sx_out_q[(so_r+2u)%SXQ]==(7u|3u<<8|4u<<16|0xf7u<<24));
+    so_r=so_w;
+    so_w=so_r+SXQ-2u;
+    uint32_t prior=so_w;
+    assert(!eco_usb_try_reply(frame,sizeof frame)&&so_w==prior);
+    so_r=so_w=0;usb.config=0;
+    puts("PASS reset-safe whole-frame publication, wrap and insufficient space");
+}
+int main(void){test_ring_reset();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
