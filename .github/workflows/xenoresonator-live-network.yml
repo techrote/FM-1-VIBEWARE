@@ -1,0 +1,64 @@
+name: Xenoresonator live network focused browser
+on:
+  pull_request:
+    paths:
+      - 'instruments/xenoresonator/host_live_body_lab/**'
+      - '.github/workflows/xenoresonator-live-network.yml'
+permissions:
+  contents: read
+jobs:
+  standalone-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Provision matching Ubuntu LLVM 18 linker and compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          test -x /usr/lib/llvm-18/bin/clang
+          test -x /usr/lib/llvm-18/bin/wasm-ld
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - name: Exact source and available toolchain
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          test "$(command -v clang)" = /usr/lib/llvm-18/bin/clang
+          test "$(command -v wasm-ld)" = /usr/lib/llvm-18/bin/wasm-ld
+          clang --version
+          wasm-ld --version
+          dpkg-query -W clang-18 lld-18
+          node --version
+      - name: Install existing pinned browser test dependency
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Package and exercise standalone file from a path with spaces
+        run: |
+          mkdir -p 'Body Lab owner package'
+          git rev-parse HEAD > 'Body Lab owner package/SOURCE-REVISION.txt'
+          git archive --format=zip -o 'Body Lab owner package/source.zip' HEAD instruments/xenoresonator/host_live_body_lab instruments/xenoresonator-performance instruments/xenoresonator/host_resonance_graph
+          python -m zipfile -e 'Body Lab owner package/source.zip' 'Body Lab clean source'
+          (
+            cd 'Body Lab clean source/instruments/xenoresonator/host_live_body_lab'
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -I../../xenoresonator-performance -I../host_resonance_graph ../../xenoresonator-performance/xeno.c live.c verify.c -o verify
+            ./verify
+            python build.py
+            node test_pedal.mjs
+            node test_network.mjs
+          )
+          cp 'Body Lab clean source/instruments/xenoresonator/host_live_body_lab/Body Lab.html' 'Body Lab owner package/'
+          printf '%s\n' 'Open Body Lab.html in an AudioWorklet-capable browser, then click Start audio. This host-only candidate is not firmware. Windows and physical audio are not qualified by the Linux Chromium test.' > 'Body Lab owner package/START.txt'
+          python 'Body Lab clean source/instruments/xenoresonator/host_live_body_lab/test_actual_browser.py' 'Body Lab owner package/Body Lab.html'
+          (cd 'Body Lab owner package' && sha256sum 'Body Lab.html' source.zip SOURCE-REVISION.txt START.txt > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xenoresonator-live-network-owner
+          path: 'Body Lab owner package/'
+          if-no-files-found: error
