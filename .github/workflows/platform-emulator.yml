@@ -28,7 +28,7 @@ jobs:
   windows-native-virtual:
     needs: linux-virtual-target
     runs-on: windows-2025
-    timeout-minutes: 95
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@v4
         with:
