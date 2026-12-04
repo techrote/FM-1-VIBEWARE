@@ -59,6 +59,40 @@ def qualify(raw, intermediate, corrected):
                              ENGINE / 'ecophon.c'], work / 'recovery', 1-fixed)
 
 
+def qualify_irq_binding():
+    # Exercise the actual injected source in its target include order. The
+    # native mock checks lock balance and that polling recovery never enables IRQs.
+    sample = '#include <stdint.h>\n#include <assert.h>\n#include "usb.c"\nstatic uint8_t recovery_active;\n'
+    sender = '''static void send_one(void) {
+    uint32_t lock=irq_save(); irq_restore(lock);
+}
+'''
+    tail = '''
+#ifdef irq_save
+#error IRQ alias escaped USB include
+#endif
+#ifdef irq_restore
+#error IRQ alias escaped USB include
+#endif
+static unsigned depth, entries;
+static inline uint32_t irq_save(void) { assert(!depth); ++depth; ++entries; return 0u; }
+static inline void irq_restore(uint32_t v) { assert(!v && depth==1); --depth; }
+int main(void) {
+    send_one(); assert(!depth && entries==1);
+    recovery_active=1; send_one(); assert(!depth && entries==1);
+    recovery_active=0; send_one(); assert(!depth && entries==2);
+    return 0;
+}
+'''
+    source = ota.platform_overlay(sample).replace(ota.USB_INCLUDE, sender)+tail
+    with tempfile.TemporaryDirectory(prefix='ecophon irq binding ') as directory:
+        work = Path(directory)
+        (work/'binding.c').write_text(source)
+        for cc in ('gcc', 'clang'):
+            execute(cc, ['-DCYD_ENDPOINT_SERVICE=1', work/'binding.c'], work/'binding', 0)
+            print(f'{cc}: PASS early IRQ binding, foreground balance and polling recovery', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
@@ -73,6 +107,7 @@ def main():
     corrected = ota.overlay(intermediate)
     if ota.blob_id(corrected.encode()) != EXPECTED:
         raise SystemExit('unexpected final USB blob')
+    qualify_irq_binding()
     qualify(original, intermediate, corrected)
 
 
