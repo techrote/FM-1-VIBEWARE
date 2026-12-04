@@ -26,5 +26,32 @@ get('ecoStart').onclick=async()=>{
     n.connect(c.destination);started=true;send();
   }catch(e){if(g===generation)stop('Live unavailable: '+e.message);}finally{if(url)URL.revokeObjectURL(url);}
 };
+// Compose from the live control surface without changing the running engine.
+const sketch=document.createElement('section'), heading=document.createElement('h3');heading.textContent='Compose from live scenes';
+const help=document.createElement('p');help.textContent='Capture requested controls at explicit 100 ms score positions, not live audio or measured engine state. Mute is not part of the score. Sending replaces the offline editor only.';
+const input=(name,min,max,val)=>{const row=document.createElement('label'),s=document.createElement('input');s.type='number';s.min=String(min);s.max=String(max);s.step='1';s.value=String(val);row.append(name+' ',s);sketch.append(row);return s;};
+const buttons=document.createElement('div'), preview=document.createElement('pre'), result=document.createElement('p');result.setAttribute('role','status');
+let draft=null;
+const integer=(s,min,max)=>s.value.trim()!==''&&Number.isInteger(Number(s.value))&&Number(s.value)>=min&&Number(s.value)<=max;
+const capture=()=>values().slice(0,7);
+const show=()=>{preview.textContent=draft?draft.events.map(e=>e.join(' ')).join('\n'):'No sketch yet.';};
+const action=(name,fn)=>{const b=document.createElement('button');b.textContent=name;b.onclick=fn;buttons.append(b);};
+sketch.append(heading,help);
+const duration=input('Duration (100 ms blocks)',1,6000,320), position=input('Scene position (100 ms blocks)',0,5999,40);
+action('Start new sketch',()=>{
+  if(!integer(get('ecoSeed'),0,4294967295)||!integer(get('ecoRegime'),0,2)){result.textContent='Invalid seed or regime.';return;}
+  draft={seed:Number(get('ecoSeed').value),preset:Number(get('ecoRegime').value),events:[[0,...capture()]]};show();result.textContent='New sketch; initial scene captured.';
+});
+action('Capture scene at position',()=>{
+  if(!draft||!integer(position,0,5999)){result.textContent='Start a sketch and enter a valid position.';return;}
+  const b=Number(position.value),i=draft.events.findIndex(e=>e[0]===b);
+  if(i<0&&draft.events.length>=256){result.textContent='256-event limit reached.';return;}
+  const e=[b,...capture()];if(i>=0)draft.events[i]=e;else draft.events.push(e);draft.events.sort((a,b)=>a[0]-b[0]);show();result.textContent='Scene captured at block '+b+'.';
+});
+action('Send sketch to offline editor',()=>{
+  if(!draft||!integer(duration,1,6000)||Number(duration.value)<=draft.events.at(-1)[0]){result.textContent='Duration must exceed the last scene position.';return;}
+  setScore([ [draft.seed,draft.preset,Number(duration.value)],...draft.events].map(e=>e.join(' ')).join('\n')+'\n');result.textContent='Score transferred. Render or save it in the offline editor.';
+});
+sketch.append(buttons,preview,result);panel.append(sketch);show();
 window.addEventListener('pagehide',()=>stop());
 })();
