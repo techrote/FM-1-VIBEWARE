@@ -1,0 +1,24 @@
+name: PLATFORM082 staged MIDI IN witness
+on:
+  push:
+    branches: [platform/ecophon-production-080-ci]
+permissions:
+  contents: read
+jobs:
+  staged-tx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Actual staged TX and EP0 witness
+        run: bash qualification/staged-tx-witness-082/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecophon-staged-tx-082
+          path: ecophon-staged-tx-results/
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,8 +1,0 @@
-[
-  {"mode":"text","payload":"the voice changes shape","controls":[45,85,50,40,20,190,20],"gap_ms":180},
-  {"mode":"phonemes","payload":"AA2 EH1 IY2 OW1 UW2","controls":[57,80,180,220,40,190,35],"gap_ms":100},
-  {"mode":"text","payload":"a signal in the field","controls":[64,140,220,95,125,160,70],"gap_ms":240},
-  {"mode":"herald","style":4,"gap_ms":350},
-  {"mode":"phonemes","payload":"SH AA1 SIL SH AA2 SIL HH UW1","controls":[48,120,110,230,175,180,90],"gap_ms":180},
-  {"mode":"text","payload":"the field remembers","controls":[52,70,100,60,30,190,10],"gap_ms":0}
-]
