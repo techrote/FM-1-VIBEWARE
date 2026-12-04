@@ -1,0 +1,75 @@
+name: Stereo Lattice host package
+on:
+  pull_request:
+    paths:
+      - 'instruments/xenoresonator/host_stereo_lattice/**'
+      - '.github/workflows/stereo-lattice-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-linux-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Toolchain and exact source
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Build and qualify owner ZIP
+        run: |
+          set -euo pipefail
+          mkdir stereo-evidence
+          python instruments/xenoresonator/host_stereo_lattice/build_owner.py stereo-evidence/Stereo-Lattice-owner.zip | tee stereo-evidence/build.log
+          python instruments/xenoresonator/host_stereo_lattice/test_actual_stereo_browser.py stereo-evidence/Stereo-Lattice-owner.zip | tee stereo-evidence/browser-linux.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stereo-lattice-owner
+          path: stereo-evidence/
+          if-no-files-found: error
+  windows-browser:
+    needs: build-linux-browser
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: stereo-lattice-owner
+          path: stereo-evidence
+      - name: Qualify exact extracted portable package on Windows
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          python -m pip install playwright==1.57.0
+          python -m playwright install chromium
+          python instruments/xenoresonator/host_stereo_lattice/test_actual_stereo_browser.py stereo-evidence/Stereo-Lattice-owner.zip | tee stereo-evidence/browser-windows.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stereo-lattice-windows-receipt
+          path: stereo-evidence/browser-windows.log
+          if-no-files-found: error
