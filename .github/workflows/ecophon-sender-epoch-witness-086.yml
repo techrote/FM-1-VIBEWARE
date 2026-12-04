@@ -1,0 +1,24 @@
+name: PLATFORM086 in-flight sender witness
+on:
+  push:
+    branches: [platform/ecophon-sender-epoch-086]
+permissions:
+  contents: read
+jobs:
+  sender-epoch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Actual in-flight sender and EP0 witness
+        run: bash qualification/sender-epoch-witness-086/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecophon-sender-epoch-086
+          path: ecophon-sender-epoch-results/
+          if-no-files-found: warn
+          retention-days: 30
