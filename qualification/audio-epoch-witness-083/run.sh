@@ -22,7 +22,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = 512a16c231e99798d1561e0c05fbbae5d3345e38
+test "$(git -C "$ROOT" rev-parse HEAD^)" = 3d729c524fc6e43855d8e96e3d7576bd6dfb1bc6
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -41,6 +41,7 @@ cp "$PLATFORM/ecophon_app.c" "$TMP/source/firmware/src/dinghy.c"
 cat >> "$TMP/source/firmware/src/dinghy.c" <<'LAYOUT'
 _Static_assert(sizeof(EcoPanelQueue)==148, "queue layout");
 _Static_assert(__builtin_offsetof(EcoPanelQueue,receipt_state)==130, "receipt offset");
+_Static_assert(__builtin_offsetof(EcoPanelQueue,session)==132, "session offset");
 _Static_assert(ECO_RECEIPT_PENDING==1 && ECO_RECEIPT_APPLIED==2 && ECO_RECEIPT_RETIRED==6,"receipt values");
 LAYOUT
 cd "$TMP/source"
@@ -64,6 +65,9 @@ read -r PANEL PANEL_SIZE < <(awk '$NF=="panel" {print $1, $2}' "$RES/symbols.txt
 read -r EPOCH EPOCH_SIZE < <(awk '$NF=="cyd_config_epoch" {print $1, $2}' "$RES/symbols.txt")
 test "$((16#$PANEL_SIZE))" = 148
 test "$((16#$EPOCH_SIZE))" = 4
+read -r AUDIO AUDIO_SIZE < <(awk '$NF=="app_audio" {print $1, $2}' "$RES/symbols.txt")
+test "$((16#$AUDIO_SIZE))" -gt 0
+printf 'audio=%s size=%s\n' "$AUDIO" "$AUDIO_SIZE" | tee "$RES/callback.txt"
 printf 'panel=%s size=%s epoch=%s size=%s\n' "$PANEL" "$PANEL_SIZE" "$EPOCH" "$EPOCH_SIZE" | tee "$RES/layout.txt"
 python3 "$PLATFORM/elf_xip.py" "$TMP/ecophon.elf" "$TMP/ecophon.xip.bin" | tee "$RES/xip.json"
 
@@ -85,11 +89,11 @@ cargo build --release --offline --manifest-path "$TMP/harness/Cargo.toml" 2>&1 |
 # The target build must exactly match the already qualified PLATFORM081 XIP.
 printf '%s  %s\n' 72073996b72a42218c4a169a45b1abfb0f14c8b20648e114af003108f7c5b981 "$TMP/ecophon.xip.bin" | sha256sum -c -
 status=0
-timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" > "$RES/probe.txt" 2>&1 || status=$?
+timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" "$AUDIO" "$AUDIO_SIZE" > "$RES/probe.txt" 2>&1 || status=$?
 cat "$RES/probe.txt"
 echo "$status" > "$RES/exit-status.txt"
-if [ "$status" = 0 ] && grep -q '^PASS actual pending configuration audio cancellation' "$RES/probe.txt"; then
-  echo 'PASS: actual pending configuration audio cancellation' | tee "$RES/verdict.txt"
+if [ "$status" = 0 ] && grep -q '^PASS actual audio-first receipt retirement and configuration cancellation' "$RES/probe.txt"; then
+  echo 'PASS: actual audio-first receipt retirement and configuration cancellation' | tee "$RES/verdict.txt"
 elif [ "$status" = 1 ] && grep -q '^FAIL actual post-epoch' "$RES/probe.txt"; then
   echo 'FAIL: actual post-epoch application or stale session' | tee "$RES/verdict.txt"
   exit 1

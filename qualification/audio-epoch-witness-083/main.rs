@@ -126,7 +126,7 @@ fn positive(image:&[u8],panel:u32)->bool{
 // A pending-at-start request is NOT proof that the EP0 transition won.
 // Require the epoch to change while the receipt is still pending or retired,
 // reject any observed post-epoch application, and compare actual PCM.
-fn attempt(image:&[u8],panel:u32,epoch:u32,kind:u8,phase:u64)->Option<bool>{
+fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,kind:u8,phase:u64)->Option<bool>{
     let mut m=boot(image);advance(&mut m,10+phase);
     let start=m.soc.periph.audio.len();
     let prior=generation(&m,epoch);
@@ -149,11 +149,13 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,kind:u8,phase:u64)->Option<bool>{
         return None;
     };
     let mut reached=false;let mut applied_before=false;let mut applied_after=false;
-    let mut retired=false;let mut last_state=1u8;let mut last_epoch=prior;
+    let mut retired=false;let mut audio_first=false;let mut last_state=1u8;let mut last_epoch=prior;
     let deadline=m.soc.periph.ms()+200;
     let mut finished=false;
     while m.soc.periph.ms()<deadline {
-        m.run(32).expect("actual CPU during pending EP0");
+        // Single-instruction observation until retirement; no guest writes or
+        // synthetic interrupts. After consumption coarse execution is sufficient.
+        m.run(if last_state==0 {32} else {1}).expect("actual CPU during pending EP0");
         let s=receipt(&m,panel);let e=generation(&m,epoch);
         if e!=last_epoch || s!=last_state {
             println!("OBS kind={kind} phase={phase} ms={} epoch={e} receipt={s} previous_receipt={last_state}",m.soc.periph.ms());
@@ -162,7 +164,17 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,kind:u8,phase:u64)->Option<bool>{
         if [2,3,4].contains(&s) {
             if e==prior {applied_before=true;} else if reached {applied_after=true;}
         }
-        if e!=prior && s==6 {retired=true;}
+        if e!=prior && s==6 {
+            retired=true;
+            // Foreground close consumes under IRQ exclusion. Require the
+            // actual audio callback PC while the panel session is still live.
+            let pc=m.cpu.pc;
+            let session=m.soc.ram.read32(panel-RAM_BASE+132);
+            if !audio_first && session!=0 && (audio_lo..audio_hi).contains(&pc) {
+                audio_first=true;
+                println!("AUDIO_FIRST kind={kind} phase={phase} epoch={e} pc={pc:08x} session={session} receipt={s}");
+            }
+        }
         last_state=s;last_epoch=e;
         if let Some(result)=m.soc.usb.config_probe_take() {
             assert!(result.expect("EP0 status stage failed").is_empty());
@@ -177,22 +189,34 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,kind:u8,phase:u64)->Option<bool>{
         println!("NOT_REACHED kind={kind} phase={phase} epoch_before_apply=false");
         return None;
     }
+    let drained=receipt(&m,panel)==0;
+    if !drained {println!("FAIL actual post-epoch receipt not consumed kind={kind} phase={phase}");return Some(false);}
+    // PLATFORM084 already qualified functional cancellation. Only repeat the
+    // expensive matched PCM reference when the additional causal gate reaches.
+    if !audio_first && !applied_after {
+        println!("NOT_REACHED_AUDIO_FIRST kind={kind} phase={phase} retired_observed={retired} drained={drained}");
+        return None;
+    }
     let control=reference(image,kind,cycles,start);
     let diff=compare(&actual,&control);
     let old=discover(&mut m,91); let fresh=discover(&mut m,92);
     let session_ok=old==(9,vec![3]) && fresh==(2,vec![8,1,0,0,8,2]);
-    println!("AUDIO_VERDICT kind={kind} phase={phase} reached={reached} retired_observed={retired} applied_after={applied_after} pcm_diff={diff} values={SAMPLES} session_ok={session_ok}");
+    println!("AUDIO_VERDICT kind={kind} phase={phase} reached={reached} retired_observed={retired} audio_first={audio_first} drained={drained} applied_after={applied_after} pcm_diff={diff} values={SAMPLES} session_ok={session_ok}");
     // A differing waveform without observed application is ambiguous; classify
     // separately, never equate a missed boundary with successful cancellation.
     if applied_after || !session_ok {return Some(false);}
     if diff!=0 {println!("INCONCLUSIVE kind={kind} actual PCM differs without observed application");return None;}
-    Some(true)
+    if audio_first {Some(true)} else {None}
 }
 fn main(){
-    let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),4);
+    let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),6);
     let image=fs::read(&args[1]).expect("emulator-only XIP");
     let panel=u32::from_str_radix(&args[2],16).expect("exact ELF panel symbol");
     let epoch=u32::from_str_radix(&args[3],16).expect("exact ELF epoch symbol");
+    let audio_lo=u32::from_str_radix(&args[4],16).expect("exact ELF callback symbol");
+    let audio_size=u32::from_str_radix(&args[5],16).expect("exact ELF callback size");
+    assert!(audio_size>0);let audio_hi=audio_lo.checked_add(audio_size).expect("callback range");
+    println!("CALLBACK range={audio_lo:08x}..{audio_hi:08x}");
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&panel));
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&epoch));
     assert!(positive(&image,panel),"positive mapped audio control");
@@ -200,7 +224,7 @@ fn main(){
     for kind in [1,2] {
         let mut pass=false;
         for phase in 0..16 {
-            match attempt(&image,panel,epoch,kind,phase) {
+            match attempt(&image,panel,epoch,audio_lo,audio_hi,kind,phase) {
                 Some(true)=>{pass=true;break;}
                 Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
                 None=>{}
@@ -208,6 +232,6 @@ fn main(){
         }
         if !pass {all=false;println!("UNQUALIFIED kind={kind}");}
     }
-    if all {println!("PASS actual pending configuration audio cancellation");}
+    if all {println!("PASS actual audio-first receipt retirement and configuration cancellation");}
     else {println!("NOT_REACHED_OR_INCONCLUSIVE actual pending configuration audio cancellation");std::process::exit(2);}
 }
