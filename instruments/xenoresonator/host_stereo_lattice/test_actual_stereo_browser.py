@@ -1,5 +1,6 @@
 """Actual Chromium file-origin stereo AudioWorklet and extracted ZIP witness."""
 import hashlib
+import json
 import pathlib
 import sys
 import tempfile
@@ -23,16 +24,91 @@ class StereoProbe extends AudioWorkletProcessor {
 registerProcessor('stereo-qualification-probe', StereoProbe);
 """
 
+
+# Observe the actual browser without changing focus, startup deadlines, or commands.
+DIAGNOSTIC = """
+(() => {
+  const events = [];
+  const record = (kind, value) => {
+    if(events.length === 256) events.shift();
+    events.push({ms: Math.round(performance.now()), kind, value});
+  };
+  window.stereoDiagnostic = events;
+  for(const type of ['focus','blur','pagehide']) window.addEventListener(type, e =>
+    record(type, {target: e.target===window ? 'window' : e.target.id || e.target.nodeName,
+      focused: document.hasFocus(), hidden: document.hidden}));
+  document.addEventListener('visibilitychange', () => record('visibility',document.visibilityState));
+  window.addEventListener('error', e => record('error',String(e.message)));
+  window.addEventListener('unhandledrejection', e => record('rejection',String(e.reason)));
+  document.addEventListener('DOMContentLoaded', () => {
+    const status = document.getElementById('status');
+    if(status) new MutationObserver(() => record('status',status.textContent))
+      .observe(status,{childList:true,characterData:true,subtree:true});
+  });
+  const NativeContext = window.AudioContext;
+  if(NativeContext) window.AudioContext = class extends NativeContext {
+    constructor(...args) {
+      super(...args);
+      record('context-created',{rate:this.sampleRate,state:this.state});
+      this.addEventListener('statechange', () => record('context-state',this.state));
+    }
+  };
+  const NativeNode = window.AudioWorkletNode;
+  if(NativeNode) window.AudioWorkletNode = class extends NativeNode {
+    constructor(...args) {
+      super(...args);
+      record('node-created',args[1]);
+      if(args[1]!=='poly-xeno') return;
+      this.addEventListener('processorerror', () => record('processorerror',true));
+      const port=this.port, original=port.postMessage;
+      port.postMessage=function(message,...rest) {
+        record('send',{id:message.id,args:message.args});
+        return original.call(this,message,...rest);
+      };
+      port.addEventListener('message', ({data:m}) => {
+        if(m.ready || 'ack' in m) record('receive',m);
+      });
+      // The application's assignment to onmessage starts delivery as usual.
+    }
+  };
+})();
+"""
+
+SNAPSHOT = """
+() => {
+  const read = fn => {try {return fn();} catch(e) {return String(e);}};
+  return {
+    status: document.getElementById('status')?.textContent,
+    active: read(()=>active), opening: read(()=>opening), epoch: read(()=>epoch),
+    pending: read(()=>[...pending]), context: read(()=>ctx?.state),
+    sampleRate: read(()=>ctx?.sampleRate), focus: document.hasFocus(),
+    visibility: document.visibilityState, focusedElement: document.activeElement?.id,
+    events: window.stereoDiagnostic || []
+  };
+}
+"""
+
 def qualify(root):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
         errors = []
+        console = []
         page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: console.append({"type": m.type, "text": m.text[:1000]}) if len(console)<128 else None)
+        page.add_init_script(DIAGNOSTIC)
         page.goto((root / "Stereo Lattice.html").resolve().as_uri())
         for width in (0, 256):
             page.locator("#start").click()
-            page.wait_for_function("()=>active && !opening && pending.size===0", timeout=15000)
+            try:
+                page.wait_for_function("()=>active && !opening && pending.size===0", timeout=15000)
+            except Exception:
+                try:
+                    snapshot = page.evaluate(SNAPSHOT)
+                except Exception as exc:
+                    snapshot = {"snapshot_error": str(exc)}
+                print("STEREO_STARTUP_DIAGNOSTIC", json.dumps({"width": width, "snapshot": snapshot, "pageerrors": errors, "console": console}), flush=True)
+                raise
             page.locator("#width").evaluate("(el,v)=>{el.value=String(v);el.dispatchEvent(new Event('input'));}", width)
             page.wait_for_function("()=>active && pending.size===0 && q.latest.size===0 && q.flight.size===0")
             # Wait past the 128-frame pan slew before playing a fresh note.

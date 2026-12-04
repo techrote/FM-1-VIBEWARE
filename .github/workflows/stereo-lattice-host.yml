@@ -37,12 +37,18 @@ jobs:
           set -euo pipefail
           mkdir stereo-evidence
           python instruments/xenoresonator/host_stereo_lattice/build_owner.py stereo-evidence/Stereo-Lattice-owner.zip | tee stereo-evidence/build.log
-          python instruments/xenoresonator/host_stereo_lattice/test_actual_stereo_browser.py stereo-evidence/Stereo-Lattice-owner.zip | tee stereo-evidence/browser-linux.log
+          python instruments/xenoresonator/host_stereo_lattice/test_actual_stereo_browser.py stereo-evidence/Stereo-Lattice-owner.zip 2>&1 | tee stereo-evidence/browser-linux.log
       - uses: actions/upload-artifact@v4
         with:
           name: stereo-lattice-owner
           path: stereo-evidence/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stereo-lattice-linux-failed-stage-NOT-QUALIFIED
+          path: stereo-evidence/
+          if-no-files-found: ignore
   windows-browser:
     needs: build-linux-browser
     runs-on: windows-latest
@@ -67,9 +73,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
           python -m pip install playwright==1.57.0
           python -m playwright install chromium
-          python instruments/xenoresonator/host_stereo_lattice/test_actual_stereo_browser.py stereo-evidence/Stereo-Lattice-owner.zip | tee stereo-evidence/browser-windows.log
+          python instruments/xenoresonator/host_stereo_lattice/test_actual_stereo_browser.py stereo-evidence/Stereo-Lattice-owner.zip 2>&1 | tee stereo-evidence/browser-windows.log
       - uses: actions/upload-artifact@v4
         with:
           name: stereo-lattice-windows-receipt
           path: stereo-evidence/browser-windows.log
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stereo-lattice-windows-failed-stage-NOT-QUALIFIED
+          path: stereo-evidence/browser-windows.log
+          if-no-files-found: ignore
