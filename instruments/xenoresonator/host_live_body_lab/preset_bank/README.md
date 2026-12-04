@@ -1,0 +1,5 @@
+# Body Lab network preparations
+
+Four complete playable preparation presets, each setting all four bodies, six links, host gain and strike velocity. Select a preset to clear previous held/pedal notes and reset the local engine. Existing uniform bridge and XY intentionally replace the six links. Each new preset has a matched 5.3-second actual-core audition, including 300 ms panic silence. Body Lab core and worklet unchanged. No device telemetry or wire mapping.
+
+Source baseline: staged SYNTH111 ef73446b1d7474f83f7557549c666bf6d38893a7 (the 12 runtime paths were adopted by integration #153). Build Body Lab normally, then run `python3 preset_bank/build_bank.py 'Body Lab.html' 'Body Lab Preset Bank.html'` from its directory. `render_bank.py` accepts the path to the existing native verify executable and output directory. `node preset_bank/test_bank.mjs 'Body Lab Preset Bank.html' ../bank-audio` exercises actual application handlers with mocked DOM and real WASM worklet callbacks and compares complete PCM with native reference. Browser/Windows/target/physical/human audition not claimed. This optional extension is not an admission dependency of #153.
