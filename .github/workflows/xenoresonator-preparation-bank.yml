@@ -1,0 +1,88 @@
+name: Xenoresonator preparation bank focused qualification
+on:
+  pull_request:
+    paths:
+      - 'instruments/xenoresonator/host_live_body_lab/preset_bank/**'
+      - '.github/workflows/xenoresonator-preparation-bank.yml'
+permissions:
+  contents: read
+jobs:
+  extended-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact source and pinned browser toolchain
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Build clean owner package and exercise changed scope
+        run: |
+          mkdir -p 'Preparation owner package'
+          git rev-parse HEAD > 'Preparation owner package/SOURCE-REVISION.txt'
+          git archive --format=zip -o 'Preparation owner package/source.zip' HEAD instruments/xenoresonator/host_live_body_lab instruments/xenoresonator-performance instruments/xenoresonator/host_resonance_graph
+          python -m zipfile -e 'Preparation owner package/source.zip' 'Preparation clean source'
+          root="$PWD/Preparation owner package"
+          (
+            cd 'Preparation clean source/instruments/xenoresonator/host_live_body_lab'
+            python build.py
+            python preset_bank/build_bank.py 'Body Lab.html' 'Body Lab Preset Bank.html'
+            python preset_bank/build_user.py 'Body Lab Preset Bank.html' "$root/Body Lab User Preparations.html"
+            gcc -std=c11 -O2 -Wall -Wextra -Werror -I../../xenoresonator-performance -I../host_resonance_graph ../../xenoresonator-performance/xeno.c live.c verify.c -o verify
+            python preset_bank/render_bank.py ./verify "$root/Factory auditions"
+            python preset_bank/test_native_cli.py "$root/Custom audition"
+            python preset_bank/test_browser_preparations.py "$root/Body Lab User Preparations.html"
+          )
+          printf '%s\n' 'Open Body Lab User Preparations.html in a compatible browser, click Start audio, select a preparation, play, then Capture current or Restore pasted JSON. Save JSON manually to a local text file. Source and actual-core WAV gallery included. Host-only; no firmware or physical qualification.' > "$root/START.txt"
+          (cd "$root" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xenoresonator-preparation-bank-owner
+          path: 'Preparation owner package/'
+          if-no-files-found: error
+  windows-native-cli:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact source and native compiler
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha }}
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_SOURCE) { throw 'wrong source' }
+          gcc --version
+          if ($LASTEXITCODE -ne 0) { throw 'GCC unavailable' }
+          New-Item -ItemType Directory -Path 'Preparation Windows package'
+          git rev-parse HEAD | Set-Content -Encoding ascii 'Preparation Windows package/SOURCE-REVISION.txt'
+          git archive --format=zip -o 'Preparation Windows package/source.zip' HEAD instruments/xenoresonator/host_live_body_lab instruments/xenoresonator-performance instruments/xenoresonator/host_resonance_graph
+          if ($LASTEXITCODE -ne 0) { throw 'archive failed' }
+          python -m zipfile -e 'Preparation Windows package/source.zip' 'Preparation clean source'
+          if ($LASTEXITCODE -ne 0) { throw 'extract failed' }
+          python 'Preparation clean source/instruments/xenoresonator/host_live_body_lab/preset_bank/test_native_cli.py' 'Preparation Windows package/Custom audition'
+          if ($LASTEXITCODE -ne 0) { throw 'native CLI failed' }
+          'Extract source.zip; run preset_bank/audition_preparation.py with Python and GCC to render a saved JSON preparation. Sample verified WAV included. No Windows browser or hardware claim.' | Set-Content -Encoding utf8 'Preparation Windows package/START.txt'
+          Push-Location 'Preparation Windows package'
+          Get-ChildItem -Recurse -File | Sort-Object FullName | ForEach-Object { "$( (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant() )  $([IO.Path]::GetRelativePath((Get-Location).Path,$_.FullName).Replace('\','/'))" } | Set-Content -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xenoresonator-preparation-windows-cli
+          path: 'Preparation Windows package/'
+          if-no-files-found: error
