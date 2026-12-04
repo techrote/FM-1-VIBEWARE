@@ -1,4 +1,4 @@
-name: PLATFORM087 actual panel FIFO witness
+name: PLATFORM088 actual panel FIFO witness
 on:
   push:
     branches: [platform/ecophon-fifo-witness-087]
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ecophon-panel-fifo-witness-087
+          name: ecophon-panel-fifo-witness-088
           path: ecophon-panel-fifo-results/
           if-no-files-found: warn
           retention-days: 30

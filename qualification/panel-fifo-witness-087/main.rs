@@ -133,62 +133,75 @@ fn positive(image:&[u8],p:u32,c:u32){
     assert!(m.soc.periph.audio[start..].iter().any(|s|*s!=0));
     println!("POSITIVE actual mapped gesture applied, acknowledged, replay rejected, audio present");
 }
-fn attempt(image:&[u8],p:u32,c:u32,phase:u64,spacing_us:u64)->(u8,bool){
+// Unlike 087, no long encoder detent train can continue feeding the
+// producer after the host stops. Limit the number of physical presses and
+// send before/at capacity so USB service can coincide with the final scan.
+// Panic remains disqualifying throughout pressure, dispatch and drainage.
+fn attempt(image:&[u8],p:u32,c:u32,phase:u64,spacing_us:u64,limit:u8,trigger:u8,detent:bool)->(u8,bool){
     let mut m=boot(image);advance(&mut m,10+phase);
-    // Stagger distinct real note keys and concurrent normal encoder detents.
-    // No audio stall, IRQ manipulation, forced scan result or RAM mutation.
-    for enc in [2,3,4] {m.soc.periph.apply(&Action::Enc{enc,clicks:12});}
+    if detent {m.soc.periph.apply(&Action::Enc{enc:2,clicks:1});}
     let start=m.soc.periph.cycles;
     let spacing=(m.soc.periph.hz*spacing_us/1_000_000).max(1);
-    let deadline=m.soc.periph.ms()+55;
-    let mut key=0u8;let mut max=0u8;let mut full_reached=false;
-    let mut released=false;
+    let deadline=m.soc.periph.ms()+35;
+    let mut key=0u8;let mut max=0u8;let mut ready=false;
     while m.soc.periph.ms()<deadline {
         let cycles=m.soc.periph.cycles;
-        while key<27 && cycles>=start+spacing*(key as u64){
+        while key<limit && cycles>=start+spacing*(key as u64){
             m.soc.periph.apply(&Action::Key{id:14+key,down:true});key+=1;
         }
-        if !released && cycles>=start+spacing*27+m.soc.periph.hz/100{
-            for id in 14..41{m.soc.periph.apply(&Action::Key{id,down:false});}
-            released=true;
-        }
-        m.run(128).expect("actual panel scan and audio boundary");
+        m.run(32).expect("actual panel scan and audio boundary");
         let n=depth(&m,p);assert!(n<=8);max=max.max(n);
-        if n==8 && read(&m,p,129)==0 && read(&m,p,130)==0{
-            full_reached=true;break;
+        if read(&m,p,129)!=0 {
+            println!("PRESSURE_PANIC phase={phase} spacing_us={spacing_us} limit={limit} trigger={trigger} detent={detent} depth={max} keys={key}");
+            return(max,false);
         }
+        if n>=trigger && read(&m,p,130)==0{ready=true;break;}
     }
-    if !full_reached{
-        println!("NOT_REACHED phase={phase} spacing_us={spacing_us} max_panel_depth={max}");
+    if !ready{
+        println!("NOT_REACHED dispatch phase={phase} spacing_us={spacing_us} limit={limit} trigger={trigger} detent={detent} max_panel_depth={max}");
         return(max,false);
     }
+    println!("DISPATCH phase={phase} spacing_us={spacing_us} limit={limit} trigger={trigger} detent={detent} depth={} keys={key}",depth(&m,p));
+    // No more key presses or encoder turns after dispatch, including while
+    // waiting for USB. Already pressed keys remain held until after drainage.
     let(a,full,panic_seen)=response(&mut m,&request(5,1,false),p,c);
+    if full{max=8;}
     let s=status(&a,13);
     if s==2{
-        let _=terminal(&mut m,p,c,2);
-        println!("NOT_REACHED queue drained before mapped dispatch phase={phase}");
+        let terminal=terminal(&mut m,p,c,2);
+        println!("NOT_REACHED queue drained before mapped dispatch terminal={terminal}");
         return(max,false);
     }
     assert_eq!(s,1,"unexpected initial submit status");
     if !full || panic_seen{
-        println!("INCONCLUSIVE BUSY without unambiguous full nonpanic reservation phase={phase}");
+        println!("INCONCLUSIVE BUSY without unambiguous full nonpanic reservation");
         return(max,false);
     }
-    // Stop adding input; natural audio drain, then reject mutation of the
-    // reserved ticket, retry immutable payload under a fresh wire sequence.
-    for id in 14..41{m.soc.periph.apply(&Action::Key{id,down:false});}
-    advance(&mut m,120);
+    // Observe actual natural drainage at the same granularity as dispatch,
+    // not a single large advance which could miss a local overflow panic.
+    let until=m.soc.periph.ms()+120;
+    while m.soc.periph.ms()<until {
+        m.run(32).expect("actual audio drainage");
+        if read(&m,p,129)!=0{
+            println!("INCONCLUSIVE panic after BUSY during drainage");
+            return(max,false);
+        }
+    }
     assert_eq!(depth(&m,p),0);
-    let(a,_,_)=response(&mut m,&request(5,2,true),p,c);
+    for id in 14..14+key{m.soc.periph.apply(&Action::Key{id,down:false});}
+    advance(&mut m,30);
+    assert_eq!(depth(&m,p),0);assert_eq!(read(&m,p,129),0);
+    let(a,_,panic_seen)=response(&mut m,&request(5,2,true),p,c);
+    assert!(!panic_seen);
     assert_eq!((a[6],a[13],a[14]),(9,1,4));
-    let(a,_,_)=response(&mut m,&request(5,3,false),p,c);
-    assert_eq!(status(&a,13),2);
+    let(a,_,panic_seen)=response(&mut m,&request(5,3,false),p,c);
+    assert!(!panic_seen);assert_eq!(status(&a,13),2);
     let terminal=terminal(&mut m,p,c,4);
     if ![3,4].contains(&terminal){
         println!("INCONCLUSIVE panel panic/refusal during stress terminal={terminal}");
         return(max,false);
     }
-    println!("PASS actual full panel FIFO BUSY immutable retry terminal={terminal} phase={phase} spacing_us={spacing_us}");
+    println!("PASS actual full panel FIFO BUSY immutable retry terminal={terminal} phase={phase} spacing_us={spacing_us} limit={limit} trigger={trigger} detent={detent}");
     (max,true)
 }
 fn main(){
@@ -200,10 +213,13 @@ fn main(){
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&c));
     positive(&image,p,c);
     let mut max=0;
-    for spacing in [250,750,1500] {
-        for phase in 0..8 {
-            let (n,pass)=attempt(&image,p,c,phase,spacing);max=max.max(n);
-            if pass{return;}
+    // Bounded distinct pressure shapes, not a replay of the 087 train.
+    for (limit,spacing,detent) in [(9,250,false),(12,250,false),(12,750,false),(12,500,true),(16,500,false),(16,750,true)] {
+        for trigger in [7,8,6] {
+            for phase in 0..8 {
+                let (n,pass)=attempt(&image,p,c,phase,spacing,limit,trigger,detent);max=max.max(n);
+                if pass{return;}
+            }
         }
     }
     println!("NOT_REACHED_OR_INCONCLUSIVE actual full panel FIFO BUSY max_panel_depth={max}");
