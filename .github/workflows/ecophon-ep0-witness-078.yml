@@ -1,11 +1,11 @@
-name: PLATFORM078 focused EP0 baseline witness
+name: PLATFORM079 focused EP0 corrected witness
 on:
   push:
-    branches: [platform/ecophon-ep0-witness-078]
+    branches: [platform/ecophon-ep0-corrected-079]
 permissions:
   contents: read
 jobs:
-  baseline:
+  corrected:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -13,12 +13,12 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Exact frozen source, actual EP0 control transfers
+      - name: Exact PLATFORM077 correction, actual EP0 control transfers
         run: bash qualification/ep0-witness-078/run.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ecophon-ep0-baseline-078
+          name: ecophon-ep0-corrected-079
           path: ecophon-ep0-results/
           retention-days: 30
           if-no-files-found: warn

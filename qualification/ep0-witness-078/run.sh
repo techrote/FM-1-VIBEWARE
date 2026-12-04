@@ -22,7 +22,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = b1a1dc60287734527f005e9339082e20aa8e7f2f
+test "$(git -C "$ROOT" rev-parse HEAD^)" = cf353b73d64e6d3881c8e2d331696f728bb16848
 printf 'witness=%s\nbaseline=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "b1a1dc60287734527f005e9339082e20aa8e7f2f" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -34,6 +34,12 @@ TC="$TMP/tc/bin"
 "$TC/clang" --version > "$RES/compiler.txt"
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP/source"
 python3 "$HERE/prepare_platform.py" "$TMP/source"
+test "$(git hash-object "$ROOT/qualification/ep0-witness-078/prepare_config_epoch.py")" = 216bd2fc3a6ecfef2c14c23c9f3cf2e86c18f9a8
+test "$(git hash-object "$ROOT/qualification/ep0-witness-078/ecophon_usb_service.h")" = a3d04d0d5811bb22b16fa646cf3d158a0f2aff93
+python3 "$ROOT/qualification/ep0-witness-078/prepare_config_epoch.py" "$TMP/source" | tee "$RES/dinghy-overlay.txt"
+cp -a "$HERE" "$TMP/companion"
+HERE="$TMP/companion"
+cp "$ROOT/qualification/ep0-witness-078/ecophon_usb_service.h" "$HERE/ecophon_usb_service.h"
 cp "$PLATFORM/ecophon_app.c" "$TMP/source/firmware/src/dinghy.c"
 cd "$TMP/source"
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function \
@@ -73,10 +79,8 @@ timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip
 cat "$RES/probe.txt"
 echo "$status" > "$RES/exit-status.txt"
 if [ "$status" = 0 ] && grep -q '^CONFIG scenario=1->1 old_session=RETIRED ' "$RES/probe.txt" && grep -q '^CONFIG scenario=0->1 old_session=RETIRED ' "$RES/probe.txt"; then
-  echo 'NOT_REPRODUCED: both sessions retired' | tee "$RES/verdict.txt"
-elif [ "$status" = 1 ] && grep -Eq '^CONFIG scenario=1->1 old_session=(RETIRED|RETAINED) ' "$RES/probe.txt" && grep -Eq '^CONFIG scenario=0->1 old_session=(RETIRED|RETAINED) ' "$RES/probe.txt" && grep -q 'old_session=RETAINED ' "$RES/probe.txt"; then
-  echo 'REPRODUCED: at least one completed configuration scenario retained obsolete session' | tee "$RES/verdict.txt"
+  echo 'PASS: both actual configuration scenarios retired obsolete sessions' | tee "$RES/verdict.txt"
 else
-  echo 'INCONCLUSIVE: probe failed or incomplete' | tee "$RES/verdict.txt"
-  exit 2
+  echo 'FAIL OR INCONCLUSIVE: corrected target did not prove both retirements' | tee "$RES/verdict.txt"
+  exit 1
 fi
