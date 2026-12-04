@@ -52,6 +52,27 @@ action('Send sketch to offline editor',()=>{
   if(!draft||!integer(duration,1,6000)||Number(duration.value)<=draft.events.at(-1)[0]){result.textContent='Duration must exceed the last scene position.';return;}
   setScore([ [draft.seed,draft.preset,Number(duration.value)],...draft.events].map(e=>e.join(' ')).join('\n')+'\n');result.textContent='Score transferred. Render or save it in the offline editor.';
 });
+action('Load score from offline editor',()=>{
+  try{
+    const parse=__SCORE_PARSER__;
+    const score=parse(get('score').value);
+    draft={seed:score.seed,preset:score.preset,events:score.events};duration.value=String(score.blocks);position.value='0';show();
+    result.textContent=`Loaded ${draft.events.length} scenes (seed ${draft.seed}, regime ${draft.preset}). Live state unchanged.`;
+  }catch(e){result.textContent='Score not loaded: '+e.message;}
+});
+function selectedScene(){
+  if(!draft||!integer(position,0,5999))return null;
+  return draft.events.find(e=>e[0]===Number(position.value))||null;
+}
+action('Apply scene at position to live controls',()=>{
+  const e=selectedScene();if(!e){result.textContent='No scene at that exact position.';return;}
+  sliders.forEach(({s,v},i)=>{s.value=String(e[i+1]);v.textContent=s.value;});send();
+  result.textContent='Scene applied to requested controls; current seed, regime and mute unchanged.';
+});
+action('Delete scene at position',()=>{
+  const e=selectedScene();if(!e||e[0]===0){result.textContent='Select an existing noninitial scene to delete.';return;}
+  draft.events.splice(draft.events.indexOf(e),1);show();result.textContent='Scene deleted from sketch only.';
+});
 sketch.append(buttons,preview,result);panel.append(sketch);show();
 window.addEventListener('pagehide',()=>stop());
 })();

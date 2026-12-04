@@ -1,0 +1,90 @@
+"""Actual Chromium reopen, revise and native PCM comparison."""
+import pathlib, sys, tempfile, wave
+from playwright.sync_api import sync_playwright
+
+html, original_path, edited_path, native = map(pathlib.Path, sys.argv[1:])
+original = original_path.read_text(encoding='utf-8')
+edited = edited_path.read_text(encoding='utf-8')
+def pcm(path):
+    with wave.open(str(path), 'rb') as f:
+        assert (f.getnchannels(), f.getsampwidth(), f.getframerate(), f.getnframes()) == (2, 2, 24000, 50400)
+        return f.readframes(f.getnframes())
+
+with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='Ecophon reopen ') as td:
+    browser = pw.chromium.launch(headless=True)
+    page = browser.new_page(accept_downloads=True)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script("""(() => {
+      const Original = window.AudioWorkletNode;
+      window.reopenWitness = {nodes: [], sent: [], ack: 0};
+      window.AudioWorkletNode = class extends Original {
+        constructor(c, name, opts) {
+          super(c, name, opts);
+          if (name !== 'eco-live') return;
+          const w = reopenWitness; w.nodes.push(this);
+          const port = this.port, send = port.postMessage.bind(port);
+          port.postMessage = (m, ...rest) => { if (m.kind === 'controls') w.sent.push(structuredClone(m)); return send(m, ...rest); };
+          port.addEventListener('message', e => { if (e.data.kind === 'ack') w.ack = e.data.seq; });
+          port.start();
+        }
+      };
+    })()""")
+    page.goto(html.resolve().as_uri())
+    def click(name):
+        page.get_by_role('button', name=name, exact=True).click()
+    def metric(s):
+        page.wait_for_function("s => document.querySelector('#ecoMetrics').textContent.includes(s)", arg=s, timeout=15000)
+    def idle():
+        page.wait_for_function("() => { const w=reopenWitness; return !w.sent.length || w.ack===w.sent.at(-1).seq; }", timeout=15000)
+    def snapshot():
+        return page.evaluate("() => { const w=reopenWitness; return [w.nodes.length,w.sent.length,w.nodes.at(-1).context.state,document.querySelector('#ecoSeed').value,document.querySelector('#ecoRegime').value,document.querySelector('#ecoMute').checked]; }")
+    editor = page.locator('#score')
+    position = page.get_by_label('Scene position (100 ms blocks)', exact=True)
+    duration = page.get_by_label('Duration (100 ms blocks)', exact=True)
+    page.locator('#ecoSeed').fill('991')
+    page.locator('#ecoRegime').select_option('2')
+    click('Shared garden'); click('Start live'); metric('Target 8'); idle()
+    before = snapshot()
+    assert before == [1, 0, 'running', '991', '2', False]
+    editor.fill(original); click('Load score from offline editor')
+    assert position.input_value() == '0' and duration.input_value() == '20'
+    assert snapshot() == before
+    click('Send sketch to offline editor')
+    assert editor.input_value() == original and snapshot() == before
+    for bad in (original.rstrip('\n'), original.replace('42 1 20', '4294967296 1 20'), original + '0 0 0 0 0 0 0 0\n'):
+        editor.fill(bad); click('Load score from offline editor')
+        assert page.get_by_text('Score not loaded:', exact=False).is_visible()
+        assert editor.input_value() == bad and snapshot() == before
+        click('Send sketch to offline editor')
+        assert editor.input_value() == original and snapshot() == before
+    position.fill('5'); click('Apply scene at position to live controls')
+    metric('Target 5'); idle()
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [130,130,100,5,0,0,128,0]
+    assert snapshot() == [1, 1, 'running', '991', '2', False]
+    page.locator('#ecoMute').check(); idle()
+    position.fill('12'); click('Apply scene at position to live controls'); metric('Target 4'); idle()
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [160,75,155,4,65,0,220,1]
+    before = snapshot()
+    assert before[0] == 1 and before[2:] == ['running', '991', '2', True]
+    position.fill('0'); click('Delete scene at position')
+    assert page.get_by_text('Select an existing noninitial scene to delete.', exact=True).is_visible()
+    position.fill('5'); click('Delete scene at position'); click('Delete scene at position')
+    assert editor.input_value() == original and snapshot() == before
+    click('Send sketch to offline editor')
+    assert editor.input_value() == edited and snapshot() == before
+    click('Render WAV')
+    page.wait_for_function("() => !document.querySelector('#download').hidden && document.querySelector('#status').textContent.startsWith('Rendered ')", timeout=30000)
+    with page.expect_download() as dl:
+        page.locator('#download').click()
+    rendered = pathlib.Path(td) / 'browser.wav'
+    dl.value.save_as(rendered)
+    actual = pcm(rendered)
+    assert any(actual[:-9600]) and actual[-9600:] == bytes(9600)
+    assert actual == pcm(native), 'Edited browser PCM differs from native'
+    assert snapshot() == before
+    click('Stop / silence')
+    page.wait_for_function("() => reopenWitness.nodes[0].context.state==='closed'")
+    assert not errors, errors
+    browser.close()
+print('PASS actual score reopen, invalid nonmutation, applied controls, mute/seed/regime continuity, deletion and edited native PCM equality')
