@@ -57,7 +57,12 @@ fn press(m:&mut Machine,name:&str) {
 fn boot(image:&[u8])->Machine {
     let opts=Options{strict:false,jit:true,lcd_timed:true,..Options::default()};
     let mut m=Machine::from_image(image.to_vec(),0x02000120,&opts);
-    m.soc.usb_plug(); m.soc.usb.audio_record(44100); advance(&mut m,1200);
+    // This witness compares the actual ALNK/DAC samples in periph.audio,
+    // not the optional USB isochronous stream. Requesting USB recording
+    // leaves audio_want set and deliberately prevents the EP0 host probe.
+    // Keep the original host EP0 exclusion predicates intact.
+    m.soc.usb_plug(); advance(&mut m,1200);
+    println!("BOOT pcm_source=ALNK_DAC usb_recording_requested=false samples={}", m.soc.periph.audio.len());
     assert!(m.soc.usb.product().is_some());
     assert_eq!(configuration(&mut m,None),[1]);
     press(&mut m,"PLAY");
