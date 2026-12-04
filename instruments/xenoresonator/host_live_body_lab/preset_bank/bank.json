@@ -1,0 +1,6 @@
+[
+{"name":"Porcelain Relay","description":"Short, hard strikes into two contrasting paired bodies.","bodies":[[3,0,116,62,35,0,0,24],[1,7,92,28,58,24,5,92],[3,-5,110,55,32,0,0,164],[2,12,70,6,78,36,18,232]],"links":[118,0,0,0,0,104],"gain":1280,"velocity":108,"notes":[48,55,60,67]},
+{"name":"Amber Suspension","description":"Low-loss bodies in a chain with contrasting continuous contact.","bodies":[[2,7,64,0,95,98,42,12],[0,12,58,3,83,82,60,88],[2,-5,72,0,100,72,50,168],[1,0,80,8,72,56,30,244]],"links":[102,0,0,90,0,116],"gain":1536,"velocity":90,"notes":[43,50,55,62]},
+{"name":"Obsidian Hub","description":"A central bright body couples to three lower-excitation satellites.","bodies":[[2,0,104,4,94,44,14,128],[1,-12,60,12,62,62,25,16],[0,7,68,8,70,68,32,240],[3,12,88,37,40,8,4,178]],"links":[127,94,72,0,0,0],"gain":1280,"velocity":100,"notes":[45,52,57,64]},
+{"name":"Silver Weave","description":"Asymmetric mesh of contrasting modal ratios and stereo locations.","bodies":[[0,12,90,6,82,44,35,0],[2,7,80,0,96,72,42,256],[1,-5,95,18,58,35,12,60],[2,0,72,4,85,82,54,196]],"links":[82,121,29,62,104,93],"gain":1280,"velocity":96,"notes":[50,57,62,69]}
+]
