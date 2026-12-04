@@ -100,6 +100,24 @@ fn main(){
     assert_eq!(unsafe{pair_receive(1,ack.as_ptr(),ack.len(),now(&m))},0);
     let _=transact(&mut m,2,[255,220,0,1],1,&mut busy);
     pcm(&mut m,100,true,&out.join("recovered.s16le"));
+    // Cable cycle forces a real emulated bus reset while the remote lease is
+    // still live. No target FIFO injection or mutation of firmware RAM.
+    let reset_start=now(&m);
+    unsafe{pair_close()};
+    m.soc.usb.cable=false;advance(&mut m,10);
+    assert!(m.soc.usb.product().is_none(),"virtual cable detach not observed");
+    m.soc.usb_plug();
+    for _ in 0..80 {
+        if m.soc.usb.product().is_some(){break;}
+        advance(&mut m,10);
+    }
+    assert!(m.soc.usb.product().is_some(),"virtual USB re-enumeration failed");
+    assert_eq!(unsafe{pair_open(3,83,now(&m))},1);
+    assert!(pump(&mut m,3,&mut busy,&mut prior).is_some());assert_eq!(flags(),7);
+    assert!(now(&m).wrapping_sub(reset_start)<1500,"reconnect must precede lease expiry");
+    let _=transact(&mut m,3,[0,0,255,1],1,&mut busy);
+    println!("PASS actual virtual cable reset and fresh negotiation before old lease expiry");
+    pcm(&mut m,100,true,&out.join("reset-recovered.s16le"));
     press(&mut m,"HOME");advance(&mut m,100);pcm(&mut m,100,false,&out.join("home.s16le"));
     println!("PASS actual paired C++ codec and target virtual USB; BUSY count={busy}; full FIFO coverage={}",if busy>0{"REACHED"}else{"NOT_REACHED"});
 }

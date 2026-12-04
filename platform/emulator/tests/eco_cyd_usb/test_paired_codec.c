@@ -71,4 +71,41 @@ static void test_ring_reset(void) {
     so_r=so_w=0;usb.config=0;
     puts("PASS reset-safe whole-frame publication, wrap and insufficient space");
 }
-int main(void){test_ring_reset();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
+static void stage(const uint8_t *frame,size_t n) {
+    assert(!mock_body);mock_body=frame+1;mock_length=(uint32_t)n-2u;
+}
+static void test_reset_epoch(void) {
+    EcoUsbService s={0};EcoPanelQueue q={0};
+    uint8_t discover[]={0xf0,0x7d,'C','Y',1,0,1,91,0,0,0,0,0,1,8,0xf7};
+    usb.config=1;usb.resets=UINT32_MAX;eco_usb_init(&s,&q);
+    stage(discover,sizeof discover);eco_usb_service(&s,10);assert(s.endpoint.session==91);
+    so_r=so_w;
+    /* A valid pending mutation survives the pinned upstream reset: sx_ready is not cleared. */
+    uint8_t submit[]={0xf0,0x7d,'C','Y',1,0,5,91,0,0,0,1,0,12,1,0,0,0,0,1,127,1,0,0,0,0,0xf7};
+    assert(eco_panel_submit(&q,&(EcoPanelEvent){.flags=EP_KEY}));
+    stage(submit,sizeof submit);mock_usb_reset();usb.config=1;
+    eco_usb_service(&s,20);
+    printf("missed reset: session=%u local+remote=%u unread=%u\n",(unsigned)s.endpoint.session,(unsigned)q.count,(unsigned)(so_w-so_r));fflush(stdout);
+    assert(!s.endpoint.session&&!mock_body&&q.count==1&&so_w==so_r);
+    discover[7]=92;stage(discover,sizeof discover);eco_usb_service(&s,30);assert(s.endpoint.session==92);so_r=so_w;
+    submit[7]=92;stage(submit,sizeof submit);reset_on_get=1;eco_usb_service(&s,40);
+    assert(!usb.config&&q.count==1&&so_w==so_r);
+    usb.config=1;eco_usb_service(&s,41);assert(!s.endpoint.session&&!mock_body&&q.count==1);
+    discover[7]=93;stage(discover,sizeof discover);eco_usb_service(&s,50);assert(s.endpoint.session==93);so_r=so_w;
+    submit[7]=93;stage(submit,sizeof submit);eco_usb_service(&s,60);assert(q.count==2);so_r=so_w;
+    mock_usb_reset();usb.config=1;eco_usb_service(&s,70);assert(!s.endpoint.session&&q.count==1);
+    discover[7]=94;stage(discover,sizeof discover);eco_usb_service(&s,80);assert(s.endpoint.session==94);so_r=so_w;
+    submit[7]=94;stage(submit,sizeof submit);reset_on_restore=1;eco_usb_service(&s,90);
+    assert(!usb.config&&!s.endpoint.session&&!s.reply_size&&q.count==1&&so_w==so_r);
+    /* Deferred identity must not be retried on a different bus generation. */
+    usb.config=1;discover[7]=95;stage(discover,sizeof discover);sx_open=1;
+    eco_usb_service(&s,100);assert(s.endpoint.session==95&&s.reply_size);
+    mock_usb_reset();usb.config=1;sx_open=0;eco_usb_service(&s,110);
+    assert(!s.endpoint.session&&!s.reply_size&&q.count==1&&so_w==so_r);
+    /* The candidate must not swallow the unrelated recovery namespace. */
+    const uint8_t other[]={0xf0,0x7d,'O','T',0xf7};stage(other,sizeof other);
+    mock_usb_reset();usb.config=1;eco_usb_service(&s,120);assert(mock_body==other+1);ota_frame_done();
+    puts("PASS reset generation wrap, stale ingress, in-flight dispatch and reply fences, deferred reply retirement, pending cancellation, local FIFO and fresh session, unrelated OTA retained");
+    usb.config=0;so_r=so_w=0;
+}
+int main(void){test_ring_reset();test_reset_epoch();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
