@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Actual staged TX and EP0 witness
         run: bash qualification/staged-tx-witness-082/run.sh

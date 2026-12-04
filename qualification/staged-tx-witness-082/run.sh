@@ -22,7 +22,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = 84caad19cc4d3b55717b1a48597fe75286e2d55c
+test "$(git -C "$ROOT" rev-parse HEAD~2)" = 84caad19cc4d3b55717b1a48597fe75286e2d55c
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
