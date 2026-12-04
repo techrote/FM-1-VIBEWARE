@@ -1,4 +1,6 @@
 """Actual Chromium, standalone file, real AudioWorklet/WASM; no device claims."""
+from collections import deque
+import json
 import pathlib
 import sys
 from playwright.sync_api import sync_playwright
@@ -9,9 +11,51 @@ with sync_playwright() as p:
     page = browser.new_page()
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.goto(html.as_uri())
-    page.locator("#start").click()
-    page.wait_for_function("() => document.querySelector('#status').textContent.startsWith('Running')", timeout=15000)
+    console = deque(maxlen=40)
+    failures = deque(maxlen=20)
+    page.on("console", lambda msg: console.append({"type": msg.type, "text": msg.text[:1000]}))
+    page.on("requestfailed", lambda req: failures.append({"url": req.url[:300], "failure": req.failure}))
+    try:
+        page.goto(html.as_uri())
+        page.locator("#start").click()
+        page.wait_for_function("""() => {
+            const status = document.querySelector('#status').textContent;
+            return status.startsWith('Running') || status.startsWith('Audio start failed:') ||
+                   status.startsWith('Audio processor error');
+        }""", timeout=15000)
+        assert page.locator("#status").inner_text().startswith("Running")
+    except Exception:
+        # Observe the existing runtime; do not alter autoplay, origin, audio
+        # graph, or browser security settings to make this gate pass.
+        try:
+            snapshot = page.evaluate("""() => {
+                const c = typeof ctx === 'undefined' ? null : ctx;
+                const n = typeof node === 'undefined' ? null : node;
+                return {
+                    status: document.querySelector('#status')?.textContent,
+                    startDisabled: document.querySelector('#start')?.disabled,
+                    starting: typeof starting === 'undefined' ? null : starting,
+                    secureContext: isSecureContext,
+                    protocol: location.protocol,
+                    visibility: document.visibilityState,
+                    focused: document.hasFocus(),
+                    activation: navigator.userActivation?.hasBeenActive,
+                    audioContextType: typeof AudioContext,
+                    audioWorkletNodeType: typeof AudioWorkletNode,
+                    context: c ? {state: c.state, sampleRate: c.sampleRate,
+                                  currentTime: c.currentTime,
+                                  workletAvailable: !!c.audioWorklet} : null,
+                    node: n ? {inputs: n.numberOfInputs, outputs: n.numberOfOutputs} : null
+                };
+            }""")
+        except Exception as exc:
+            snapshot = {"snapshot_error": str(exc)}
+        print("BODY_LAB_STARTUP_FAILURE " + json.dumps({
+            "browser": browser.version, "snapshot": snapshot,
+            "page_errors": errors[-20:], "console": list(console),
+            "request_failures": list(failures),
+        }, ensure_ascii=True), flush=True)
+        raise
     page.evaluate("""() => {
         window.bodyLabAnalyser = ctx.createAnalyser();
         bodyLabAnalyser.fftSize = 2048;
