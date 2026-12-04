@@ -1,0 +1,41 @@
+name: Ecophon candidate USB target
+on:
+  pull_request:
+    paths:
+      - 'platform/companion/ecophon_usb_service.h'
+      - 'platform/companion/ecophon_usb_ci.sh'
+      - 'platform/emulator/tests/eco_cyd_usb/**'
+      - 'qualification/ecophon_cyd_usb.rs'
+      - '.github/workflows/ecophon-candidate-usb.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ecophon-candidate-usb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Focused native and actual private emulator candidate qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          bash platform/companion/ecophon_usb_ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecophon-candidate-usb-evidence
+          if-no-files-found: warn
+          path: ecophon-usb-results/
+          retention-days: 30
