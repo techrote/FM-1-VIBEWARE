@@ -17,6 +17,12 @@ PINS = {
     "studio_gestures.js": (HERE / "studio_gestures.js", "6a47fd77a32a93be624dd6cb0b702a0c1cecfd78"),
     "xeno.c": (INSTRUMENTS / "xenoresonator-performance/xeno.c", "53083864e01d585205e0d1fb11e16e8d2c6f6b58"),
     "xeno.h": (INSTRUMENTS / "xenoresonator-performance/xeno.h", "50288565077f9f1ae2a3e4966b7e55338957008c"),
+    "resonant_bridge.h": (INSTRUMENTS / "xenoresonator-performance/resonant_bridge.h", "2d8095ed6e89f9c6dcc96449fbc93b6e65e846bb"),
+    "resonant_keys.h": (INSTRUMENTS / "xenoresonator-performance/resonant_keys.h", "f7d2a0d382252dee1c32b66a1224a330f885a14b"),
+    "resonant_ensemble.h": (INSTRUMENTS / "xenoresonator-performance/resonant_ensemble.h", "e4d10da14d85d4042c5f352128b9c376401d3ba0"),
+    "sustained_contact.h": (INSTRUMENTS / "xenoresonator-performance/sustained_contact.h", "f257c5c2c5786871491a6ecfe796bd48ef7b52f4"),
+    "prepared_performance.h": (INSTRUMENTS / "xenoresonator-performance/prepared_performance.h", "5b0061bf22da42d7d9d6c8a1921e6ba2573c6180"),
+    "sympathetic_interval.h": (INSTRUMENTS / "xenoresonator-performance/sympathetic_interval.h", "d3e5523f95c8bf1942d6512fd387afabdf627f17"),
     "poly_panel.c": (INSTRUMENTS / "habitat-performance/poly_panel.c", "84c506e061319534019a204d8cecec7b401fb69d"),
     "stereo_panel.c": (INSTRUMENTS / "habitat-performance/stereo_panel.c", "4a0566e1e48eebd5148d26c8380832833894b6ca"),
 }
@@ -50,7 +56,7 @@ def main():
             "Two native stereo reference recordings are in gallery/. No normalization. Host-only Draft/HOLD; not firmware.\n"
             "Linux source rebuild: python source/stereo_studio.py rebuilt gcc; node source/stereo_studio_test.mjs rebuilt.\n"
             "Source rebuild requires GCC, Clang with wasm32/lld, Python and Node. Windows browser use does not require those compilers.\n"
-            "Provenance: selective custody a62bdcab552f682c77d7468801b3b5389bf4defa; four engine blobs already admitted. No public distribution or physical approval.\n",
+            "Provenance: selective custody a62bdcab552f682c77d7468801b3b5389bf4defa; ten engine blobs already admitted. No public distribution or physical approval.\n",
             encoding="utf-8")
         subprocess.run([sys.executable, str(src / "stereo_studio.py"), str(root), "gcc"], check=True)
         files = sorted(p for p in root.rglob("*") if p.is_file())
