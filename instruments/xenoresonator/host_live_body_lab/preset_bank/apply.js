@@ -66,13 +66,13 @@ function chordPress(owner,shape){
 const chordButtons=[];
 for(const [i,[label,shape]] of chordShapes.entries()){
  const b=document.createElement('button');b.textContent=label;b.type='button';
- const keyOwner='chord-key-'+i;
+ const keyOwner=code=>'chord-key-'+i+'-'+code;
  b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);chordPress('chord-pointer-'+i+'-'+e.pointerId,shape);};
  const release=e=>chordRelease('chord-pointer-'+i+'-'+e.pointerId);
  b.onpointerup=release;b.onpointercancel=release;b.onlostpointercapture=release;
- b.onkeydown=e=>{if(e.code==='Enter'||(e.code==='Space'&&!spaceOwned)){e.preventDefault();e.stopPropagation();if(!e.repeat)chordPress(keyOwner,shape);}};
- b.onkeyup=e=>{if(e.code==='Enter'||(e.code==='Space'&&!spaceOwned)){e.preventDefault();e.stopPropagation();chordRelease(keyOwner);}};
- b.onblur=()=>chordRelease(keyOwner);
+ b.onkeydown=e=>{if(e.code==='Enter'||(e.code==='Space'&&!spaceOwned)){e.preventDefault();e.stopPropagation();if(!e.repeat)chordPress(keyOwner(e.code),shape);}};
+ b.onkeyup=e=>{if(e.code==='Enter'||(e.code==='Space'&&!spaceOwned)){e.preventDefault();e.stopPropagation();chordRelease(keyOwner(e.code));}};
+ b.onblur=()=>{chordRelease(keyOwner('Enter'));chordRelease(keyOwner('Space'));};
  chordButtons.push(b);chordRow.append(b);
 }
 chordPanel.append(chordTitle,chordHelp,chordRow);$('keys').parentElement.append(chordPanel);

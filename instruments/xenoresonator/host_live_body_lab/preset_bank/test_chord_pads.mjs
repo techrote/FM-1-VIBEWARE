@@ -24,6 +24,21 @@ function trial(mode,part){
  run('chordRoot.value=0;chordInversion.value=0;');
  // Sharing note C with a normal key must not release that key when the pad ends.
  run('on("normal",0)');press(0,1);assert.equal(run('held.size'),5);release(0,1,'onpointercancel');assert.deepEqual(json('[...held.values()]'),[48]);assert.equal(messages.filter(r=>r[1]===1&&r[3]===48).length,0);run('off("normal");panic();reset();');
+ // Independent activation keys must retain shared notes until the final release.
+ for(const [first,second] of [['Enter','Space'],['Space','Enter']]){
+  const key=(code,handler,repeat=false)=>{context.key={code,repeat,preventDefault(){},stopPropagation(){}};run('chordButtons[0].'+handler+'(key)');};
+  run('panic();reset();');
+  key(first,'onkeydown');key(second,'onkeydown');key(second,'onkeydown',true);
+  assert.equal(run('held.size'),8);assert.equal(messages.filter(r=>r[1]===0).length,4);
+  key(first,'onkeyup');assert.equal(run('held.size'),4);assert.equal(messages.filter(r=>r[1]===1).length,0);
+  for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),3);
+  key(second,'onkeyup');assert.equal(run('held.size'),0);assert.equal(messages.filter(r=>r[1]===1).length,4);
+  for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),1);
+  run('panic();reset();');key(first,'onkeydown');key(second,'onkeydown');run('chordButtons[0].onblur()');
+  assert.equal(run('held.size'),0);assert.equal(messages.filter(r=>r[1]===1).length,4);
+  key(first,'onkeyup');key(second,'onkeyup');assert.equal(messages.filter(r=>r[1]===1).length,4);
+ }
+ run('panic();reset();');
  // A Space pedal gesture originating elsewhere must reach the original window keyup.
  context.key={code:'Space',repeat:false,preventDefault(){},stopPropagation(){throw Error('captured existing pedal release');}};
  run('spaceOwned=true;updatePedal();chordButtons[0].onkeyup(key);spaceOwned=false;updatePedal();');assert.equal(run('pedal'),false);
@@ -43,4 +58,4 @@ function trial(mode,part){
  renderTo(6000);run('panic();');renderTo(6300);assert(pcm.subarray(6000*24*4).every(x=>x===0));assert.equal(p.bad,0);assert.deepEqual(json('bodies'),body);
  return pcm;
 }
-const pads=trial('pads',113),explicit=trial('explicit',37);assert(pads.equals(explicit));assert(pads.some(x=>x!==0));fs.writeFileSync(process.argv[3],pads);console.log('PASS: 960 bounded distinct voicings, shared-note ownership, pedal, pointer loss/cancel, keyboard blur, graph morph, exact ordinary-key PCM and panic silence');
+const pads=trial('pads',113),explicit=trial('explicit',37);assert(pads.equals(explicit));assert(pads.some(x=>x!==0));fs.writeFileSync(process.argv[3],pads);console.log('PASS: 960 bounded distinct voicings, shared-note ownership, mixed-key release in both orders, pedal, pointer loss/cancel, keyboard blur, graph morph, exact ordinary-key PCM and panic silence');
