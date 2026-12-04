@@ -1,0 +1,211 @@
+use fm1_soc::machine::{Machine, Options};
+use std::fs;
+fn advance(m: &mut Machine, ms: u64) {
+    let deadline = m.soc.periph.ms() + ms;
+    for _ in 0..2_000_000 {
+        if m.soc.periph.ms() >= deadline { return; }
+        m.run(8192).expect("actual CPU/SoC execution");
+    }
+    panic!("clock stopped");
+}
+fn configuration(m: &mut Machine, value: Option<u8>) -> Vec<u8> {
+    assert!(m.soc.usb.config_probe_start(value), "EP0 probe refused");
+    let deadline = m.soc.periph.ms() + 200;
+    for _ in 0..2_000_000 {
+        if m.soc.periph.ms() >= deadline { break; }
+        m.run(8192).expect("actual CPU during EP0");
+        if let Some(r) = m.soc.usb.config_probe_take() {
+            let r = r.expect("EP0 status stage failed");
+            println!("EP0 ms={} value={value:?} result={r:?}", m.soc.periph.ms());
+            return r;
+        }
+    }
+    panic!("EP0 did not complete");
+}
+fn discover(m: &mut Machine, session: u8) -> (u8, Vec<u8>) {
+    assert!(m.soc.usb.midi_take().is_empty(), "unexpected old response");
+    let b = [0xf0,0x7d,b'C',b'Y',1,0,1,session,0,0,0,0,0,1,8,0xf7];
+    for attempt in 0..2 {
+        assert_eq!(m.soc.usb.midi_pending(),0);
+        m.soc.usb.midi_send(&b);
+        let deadline=m.soc.periph.ms()+100;
+        for _ in 0..2_000_000 {
+            if m.soc.periph.ms()>=deadline {break;}
+            m.run(8192).expect("actual CPU during discovery");
+            let mut replies=m.soc.usb.midi_take();
+            if replies.is_empty(){continue;}
+            assert_eq!(replies.len(),1);
+            let r=replies.remove(0);
+            assert!(r.len()>=15 && r.len()==15+r[13] as usize && r.last()==Some(&0xf7));
+            assert_eq!(&r[..6],&b[..6]); assert_eq!(&r[7..13],&b[7..13]);
+            println!("CY1 ms={} session={session} attempt={attempt} response={r:02x?}",m.soc.periph.ms());
+            return(r[6],r[14..r.len()-1].to_vec());
+        }
+        println!("CY1 no response session={session} attempt={attempt}");
+    }
+    panic!("no correlated response");
+}
+
+
+use fm1_soc::periph::{Action,key_id};
+use fm1_soc::RAM_BASE;
+fn press(m:&mut Machine,name:&str) {
+    let id=key_id(name).expect("reviewed panel key");
+    m.soc.periph.apply(&Action::Key{id,down:true}); advance(m,80);
+    m.soc.periph.apply(&Action::Key{id,down:false}); advance(m,80);
+}
+fn boot(image:&[u8])->Machine {
+    let opts=Options{strict:false,jit:true,lcd_timed:true,..Options::default()};
+    let mut m=Machine::from_image(image.to_vec(),0x02000120,&opts);
+    // This witness compares the actual ALNK/DAC samples in periph.audio,
+    // not the optional USB isochronous stream. Requesting USB recording
+    // leaves audio_want set and deliberately prevents the EP0 host probe.
+    // Keep the original host EP0 exclusion predicates intact.
+    m.soc.usb_plug(); advance(&mut m,1200);
+    println!("BOOT pcm_source=ALNK_DAC usb_recording_requested=false samples={}", m.soc.periph.audio.len());
+    assert!(m.soc.usb.product().is_some());
+    assert_eq!(configuration(&mut m,None),[1]);
+    press(&mut m,"PLAY");
+    assert_eq!(discover(&mut m,91),(2,vec![8,1,0,0,8,2]));
+    m
+}
+
+// Only host-facing inputs, normal CPU execution and read-only ELF observations.
+// A full queue before sending is not sufficient: observe the first reservation
+// still unadmitted at depth eight, without panic, and correlate the actual BUSY.
+fn read(m:&Machine,addr:u32,off:u32)->u8 {m.soc.ram.read8(addr-RAM_BASE+off)}
+fn depth(m:&Machine,p:u32)->u8 {read(m,p,128)}
+fn request(op:u8,seq:u16,changed:bool)->Vec<u8>{
+    let mut b=vec![0xf0,0x7d,b'C',b'Y',1,0,op,91,0,0,0,(seq&127) as u8,(seq>>7) as u8,0];
+    let payload=if op==5 {vec![1,0,0,0,0,1,if changed{126}else{127},1,92,1,0,0]} else {vec![1,0,0,0,0]};
+    b[13]=payload.len() as u8;b.extend(payload);b.push(0xf7);b
+}
+fn response(m:&mut Machine,b:&[u8],p:u32,c:u32)->(Vec<u8>,bool,bool){
+    assert!(m.soc.usb.midi_take().is_empty());
+    assert_eq!(m.soc.usb.midi_pending(),0);
+    m.soc.usb.midi_send(b);
+    let deadline=m.soc.periph.ms()+100;
+    let mut full=false;let mut panic_seen=false;
+    while m.soc.periph.ms()<deadline{
+        m.run(32).expect("actual CPU/USB execution");
+        let n=depth(m,p);let panic=read(m,p,129);
+        assert!(n<=8);
+        panic_seen|=panic!=0;
+        if n==8 && panic==0 && read(m,p,130)==0 &&
+            read(m,c,16)==1 && read(m,c,17)==0 {full=true;}
+        let mut replies=m.soc.usb.midi_take();
+        if replies.is_empty(){continue;}
+        assert_eq!(replies.len(),1);
+        let a=replies.remove(0);
+        assert!(a.len()>=15 && a.len()==15+a[13] as usize && a.last()==Some(&0xf7));
+        assert_eq!(&a[..6],&b[..6]);assert_eq!(&a[7..13],&b[7..13]);
+        println!("REPLY seq={} op={} status={:?} full_reserved={full} panic_seen={panic_seen}",
+            b[11],a[6],a.get(19));
+        return(a,full,panic_seen);
+    }
+    panic!("no correlated actual reply")
+}
+fn status(a:&[u8],op:u8)->u8{
+    assert_eq!(a[6],op);assert_eq!(a[13],6);
+    assert_eq!(&a[14..19],&[1,0,0,0,0]);a[19]
+}
+fn terminal(m:&mut Machine,p:u32,c:u32,mut seq:u16)->u8{
+    for _ in 0..8 {
+        advance(m,10);let (a,_,_)=response(m,&request(14,seq,false),p,c);
+        seq+=1;let s=status(&a,15);
+        if s==2{continue;}
+        assert!([3,4,5,6].contains(&s),"unexpected terminal state {s}");
+        let (a,_,_)=response(m,&request(16,seq,false),p,c);
+        assert_eq!(status(&a,17),1);
+        assert_eq!(read(m,p,130),0);
+        let (a,_,_)=response(m,&request(5,seq+1,false),p,c);
+        assert_eq!((a[6],a[13],a[14]),(9,1,4),"acked ticket replay");
+        return s
+    }
+    panic!("no terminal receipt")
+}
+fn positive(image:&[u8],p:u32,c:u32){
+    let mut m=boot(image);
+    let(a,_,_)=response(&mut m,&request(5,1,false),p,c);
+    assert_eq!(status(&a,13),2);
+    assert_eq!(terminal(&mut m,p,c,2),3);
+    let start=m.soc.periph.audio.len();advance(&mut m,100);
+    assert!(m.soc.periph.audio[start..].iter().any(|s|*s!=0));
+    println!("POSITIVE actual mapped gesture applied, acknowledged, replay rejected, audio present");
+}
+fn attempt(image:&[u8],p:u32,c:u32,phase:u64,spacing_us:u64)->(u8,bool){
+    let mut m=boot(image);advance(&mut m,10+phase);
+    // Stagger distinct real note keys and concurrent normal encoder detents.
+    // No audio stall, IRQ manipulation, forced scan result or RAM mutation.
+    for enc in [2,3,4] {m.soc.periph.apply(&Action::Enc{enc,clicks:12});}
+    let start=m.soc.periph.cycles;
+    let spacing=(m.soc.periph.hz*spacing_us/1_000_000).max(1);
+    let deadline=m.soc.periph.ms()+55;
+    let mut key=0u8;let mut max=0u8;let mut full_reached=false;
+    let mut released=false;
+    while m.soc.periph.ms()<deadline {
+        let cycles=m.soc.periph.cycles;
+        while key<27 && cycles>=start+spacing*(key as u64){
+            m.soc.periph.apply(&Action::Key{id:14+key,down:true});key+=1;
+        }
+        if !released && cycles>=start+spacing*27+m.soc.periph.hz/100{
+            for id in 14..41{m.soc.periph.apply(&Action::Key{id,down:false});}
+            released=true;
+        }
+        m.run(128).expect("actual panel scan and audio boundary");
+        let n=depth(&m,p);assert!(n<=8);max=max.max(n);
+        if n==8 && read(&m,p,129)==0 && read(&m,p,130)==0{
+            full_reached=true;break;
+        }
+    }
+    if !full_reached{
+        println!("NOT_REACHED phase={phase} spacing_us={spacing_us} max_panel_depth={max}");
+        return(max,false);
+    }
+    let(a,full,panic_seen)=response(&mut m,&request(5,1,false),p,c);
+    let s=status(&a,13);
+    if s==2{
+        let _=terminal(&mut m,p,c,2);
+        println!("NOT_REACHED queue drained before mapped dispatch phase={phase}");
+        return(max,false);
+    }
+    assert_eq!(s,1,"unexpected initial submit status");
+    if !full || panic_seen{
+        println!("INCONCLUSIVE BUSY without unambiguous full nonpanic reservation phase={phase}");
+        return(max,false);
+    }
+    // Stop adding input; natural audio drain, then reject mutation of the
+    // reserved ticket, retry immutable payload under a fresh wire sequence.
+    for id in 14..41{m.soc.periph.apply(&Action::Key{id,down:false});}
+    advance(&mut m,120);
+    assert_eq!(depth(&m,p),0);
+    let(a,_,_)=response(&mut m,&request(5,2,true),p,c);
+    assert_eq!((a[6],a[13],a[14]),(9,1,4));
+    let(a,_,_)=response(&mut m,&request(5,3,false),p,c);
+    assert_eq!(status(&a,13),2);
+    let terminal=terminal(&mut m,p,c,4);
+    if ![3,4].contains(&terminal){
+        println!("INCONCLUSIVE panel panic/refusal during stress terminal={terminal}");
+        return(max,false);
+    }
+    println!("PASS actual full panel FIFO BUSY immutable retry terminal={terminal} phase={phase} spacing_us={spacing_us}");
+    (max,true)
+}
+fn main(){
+    let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),4);
+    let image=fs::read(&args[1]).expect("emulator-only XIP");
+    let p=u32::from_str_radix(&args[2],16).expect("panel symbol");
+    let c=u32::from_str_radix(&args[3],16).expect("companion symbol");
+    assert!((RAM_BASE..RAM_BASE+0x100000).contains(&p));
+    assert!((RAM_BASE..RAM_BASE+0x100000).contains(&c));
+    positive(&image,p,c);
+    let mut max=0;
+    for spacing in [250,750,1500] {
+        for phase in 0..8 {
+            let (n,pass)=attempt(&image,p,c,phase,spacing);max=max.max(n);
+            if pass{return;}
+        }
+    }
+    println!("NOT_REACHED_OR_INCONCLUSIVE actual full panel FIFO BUSY max_panel_depth={max}");
+    std::process::exit(2)
+}
