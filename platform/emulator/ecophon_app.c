@@ -17,6 +17,12 @@ static EcoPanelQueue panel;
 static EcoUsbService companion;
 #endif
 static void app_audio(int32_t *out,uint32_t n) {
+#ifdef VIBEWARE_ECOPHON_CYD_CANDIDATE
+    /* Reject an admitted remote edit if reset/deconfiguration is visible at
+     * audio entry, even if foreground has not yet retired the session. */
+    if(panel.receipt_state==ECO_RECEIPT_PENDING&&!eco_usb_current(&companion))
+        eco_panel_cancel_pending(&panel);
+#endif
     eco_panel_boundary(&panel,&runtime,out,n);
 }
 static void app_main(void) {

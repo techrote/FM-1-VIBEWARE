@@ -108,4 +108,41 @@ static void test_reset_epoch(void) {
     puts("PASS reset generation wrap, stale ingress, in-flight dispatch and reply fences, deferred reply retirement, pending cancellation, local FIFO and fresh session, unrelated OTA retained");
     usb.config=0;so_r=so_w=0;
 }
-int main(void){test_ring_reset();test_reset_epoch();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
+/* Reset/deconfigure after queue admission but before foreground observes it.
+ * Audio must reject the retired mapped edit without dropping local events. */
+static void test_audio_transport_fence(void) {
+    const uint8_t discover[]={0xf0,0x7d,'C','Y',1,0,1,91,0,0,0,0,0,1,8,0xf7};
+    const uint8_t submit[]={0xf0,0x7d,'C','Y',1,0,5,91,0,0,0,1,0,12,1,0,0,0,0,1,127,1,0,0,0,0,0xf7};
+    for(unsigned mode=0;mode<3;++mode) {
+        memset(&panel,0,sizeof panel);memset(&runtime,0,sizeof runtime);
+        memset(&companion,0,sizeof companion);usb.config=1;usb.resets=UINT32_MAX;
+        eco_usb_init(&companion,&panel);
+        assert(eco_panel_submit(&panel,&(EcoPanelEvent){.flags=EP_PLAY}));app_audio(pcm,0);
+        stage(discover,sizeof discover);eco_usb_service(&companion,10);so_r=so_w;
+        assert(companion.endpoint.session==91);
+        EcoPanelQueue local={0};EcoPanelRuntime expected=runtime;
+        EcoPanelEvent first={.flags=EP_KEY,.pressure=81},last={.sharing_delta=7};
+        assert(eco_panel_submit(&panel,&first));assert(eco_panel_submit(&local,&first));
+        stage(submit,sizeof submit);eco_usb_service(&companion,20);so_r=so_w;
+        assert(panel.receipt_state==ECO_RECEIPT_PENDING&&panel.count==2);
+        for(unsigned i=0;i<6;++i){assert(eco_panel_submit(&panel,&last));assert(eco_panel_submit(&local,&last));}
+        if(mode==0){mock_usb_reset();usb.config=1;} /* missed deconfiguration, epoch wraps */
+        if(mode==1)usb.config=0; /* explicit deconfiguration without reset */
+        if(mode==2){assert(eco_panel_submit(&panel,&(EcoPanelEvent){.flags=EP_HOME}));
+                    assert(eco_panel_submit(&local,&(EcoPanelEvent){.flags=EP_HOME}));mock_usb_reset();}
+        memset(pcm,0,sizeof pcm);memset(ref,0,sizeof ref);
+        app_audio(pcm,4410);eco_panel_boundary(&local,&expected,ref,4410);
+        printf("audio transport fence mode=%u receipt=%u exact_pcm=%d\n",mode,(unsigned)panel.receipt_state,!memcmp(pcm,ref,sizeof pcm));fflush(stdout);
+        assert(panel.receipt_state==(mode==2?ECO_RECEIPT_HOME:ECO_RECEIPT_RETIRED));
+        assert(!memcmp(pcm,ref,sizeof pcm)&&!panel.count);
+        /* Audio cancellation leaves session ownership to foreground close. */
+        eco_usb_service(&companion,30);assert(!companion.endpoint.session&&!panel.session&&!companion.candidate.fault);
+        assert(panel.receipt_state==ECO_RECEIPT_NONE);
+        usb.config=1;uint8_t fresh[sizeof discover];memcpy(fresh,discover,sizeof fresh);fresh[7]=92;
+        stage(fresh,sizeof fresh);eco_usb_service(&companion,40);assert(companion.endpoint.session==92);so_r=so_w;
+    }
+    memset(&panel,0,sizeof panel);memset(&runtime,0,sizeof runtime);memset(&companion,0,sizeof companion);
+    memset(pcm,0,sizeof pcm);memset(ref,0,sizeof ref);usb.config=0;so_r=so_w=0;
+    puts("PASS audio boundary cancellation, full local order, wrap/deconfigure/HOME, foreground close and fresh negotiation");
+}
+int main(void){test_ring_reset();test_reset_epoch();test_audio_transport_fence();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}

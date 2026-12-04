@@ -64,12 +64,17 @@ static inline int eco_panel_session_open(EcoPanelQueue *q,uint32_t session) {
     if(!session||q->session||q->receipt_state!=ECO_RECEIPT_NONE)return 0;
     q->session=session;q->last_ticket=0;return 1;
 }
-static inline int eco_panel_session_retire(EcoPanelQueue *q,uint32_t session) {
-    if(!session||q->session!=session)return 0;
+/* Audio may cancel a pending edit when the transport epoch is already stale.
+ * Leave session ownership and terminal receipt consumption to foreground. */
+static inline void eco_panel_cancel_pending(EcoPanelQueue *q) {
     if(q->receipt_state==ECO_RECEIPT_PENDING) {
         for(unsigned i=q->receipt_index+1u;i<q->count;++i)q->event[i-1u]=q->event[i];
         --q->count;q->receipt_state=ECO_RECEIPT_RETIRED;
     }
+}
+static inline int eco_panel_session_retire(EcoPanelQueue *q,uint32_t session) {
+    if(!session||q->session!=session)return 0;
+    eco_panel_cancel_pending(q);
     q->session=0;return 1;
 }
 static inline EcoMapAdmission eco_panel_submit_mapped(EcoPanelQueue *q,
