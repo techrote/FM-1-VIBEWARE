@@ -21,25 +21,37 @@ def bounded(v, low, high):
     return type(v) is int and low <= v <= high
 
 
+def json_integral(v, low, high):
+    # JSON numbers use JS-compatible bounded integral semantics, not token spelling.
+    return type(v) in (int, float) and low <= v <= high and v == int(v)
+
+
+def reject_constant(token):
+    raise ValueError('invalid JSON constant: ' + token)
+
+
 def read_preparation(path):
     with path.open('rb') as f:
         raw = f.read(4097)
     if len(raw) > 4096:
         raise ValueError('preparation exceeds 4096 bytes')
-    doc = json.loads(raw.decode('utf-8'))
-    if not isinstance(doc, dict) or doc.get('format') != 'vibeware.xeno.preparation' or not bounded(doc.get('version'),1,1):
+    doc = json.loads(raw.decode('utf-8'), parse_constant=reject_constant)
+    if not isinstance(doc, dict) or doc.get('format') != 'vibeware.xeno.preparation' or not json_integral(doc.get('version'),1,1):
         raise ValueError('unsupported preparation format/version')
     p = doc.get('preparation')
     if not isinstance(p, dict) or not isinstance(p.get('name'), str):
         raise ValueError('missing preparation/name')
     bodies, links = p.get('bodies'), p.get('links')
-    if not isinstance(bodies,list) or len(bodies)!=4 or not all(isinstance(b,list) and len(b)==8 and all(bounded(v,*r) for v,r in zip(b,RANGES)) for b in bodies):
+    if not isinstance(bodies,list) or len(bodies)!=4 or not all(isinstance(b,list) and len(b)==8 and all(json_integral(v,*r) for v,r in zip(b,RANGES)) for b in bodies):
         raise ValueError('invalid body settings')
-    if not isinstance(links,list) or len(links)!=6 or not all(bounded(v,0,127) for v in links):
+    if not isinstance(links,list) or len(links)!=6 or not all(json_integral(v,0,127) for v in links):
         raise ValueError('invalid resonance links')
-    if not bounded(p.get('gain'),0,2048) or not bounded(p.get('velocity'),1,127):
+    if not json_integral(p.get('gain'),0,2048) or not json_integral(p.get('velocity'),1,127):
         raise ValueError('invalid gain or velocity')
-    return p
+    # Normalize only after every setting passes; native score grammar is integer-only.
+    return {**p, 'bodies': [[int(v) for v in b] for b in bodies],
+            'links': [int(v) for v in links], 'gain': int(p['gain']),
+            'velocity': int(p['velocity'])}
 
 
 def score(p, notes, hold, tail):

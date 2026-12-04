@@ -6,7 +6,7 @@ const p=new ctor({processorOptions:{wasm}}),messages=[],elements=new Map();
 function element(tag='div'){return {tag,style:{},children:[],classList:{remove(){},toggle(){}},append(...x){this.children.push(...x);x.forEach(c=>c.parentElement=this)},setAttribute(){},focus(){},blur(){}};}
 const document={getElementById(id){if(!elements.has(id)){const e=element();element().append(e);elements.set(id,e);}return elements.get(id)},createElement:element,querySelectorAll:()=>[],addEventListener(){}};
 const sink={port:{postMessage(m){messages.push(JSON.parse(JSON.stringify(m)));p.port.onmessage({data:m});}}};
-const context=vm.createContext({document,window:{addEventListener(){}},atob,Uint8Array,sink});vm.runInContext(script+'\nnode=sink;sync();',context);
+const context=vm.createContext({document,window:{addEventListener(){}},atob,Uint8Array,TextEncoder,sink});vm.runInContext(script+'\nnode=sink;sync();',context);
 const run=s=>vm.runInContext(s,context);
 run('applyNetworkPreset(networkBank[1]);slot=2;change("material",3);change("interval",-11);change("contactA",17);change("pan",231);setLinks([1,127,29,62,0,93]);change("gain",1400);change("velocity",87);');
 const before=messages.length;run('userCapture.onclick()');assert.equal(messages.length,before);const saved=run('userText.value');const patch=JSON.parse(saved);assert.equal(patch.preparation.bodies[2][0],3);assert.equal(patch.preparation.bodies[2][1],-11);assert.equal(patch.preparation.bodies[2][5],17);assert.equal(patch.preparation.bodies[2][7],231);assert.deepEqual(patch.preparation.links,[1,127,29,62,0,93]);assert.equal(patch.preparation.gain,1400);assert.equal(patch.preparation.velocity,87);

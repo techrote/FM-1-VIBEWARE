@@ -3,6 +3,7 @@ import json
 import pathlib
 import sys
 from playwright.sync_api import sync_playwright
+from parity_cases import parity_cases
 
 html = pathlib.Path(sys.argv[1]).resolve()
 bank = json.loads(pathlib.Path(__file__).with_name("bank.json").read_text(encoding="utf-8"))
@@ -70,6 +71,16 @@ with sync_playwright() as p:
         restore.click()
         assert page.get_by_text("Invalid or unsupported preparation; nothing changed.", exact=True).is_visible()
         assert snapshot() == saved
+    for name, raw, accepted in parity_cases(saved):
+        # Set full value explicitly: test the import guard rather than maxlength truncation.
+        area.evaluate("(el, value) => { el.value = value; }", raw)
+        assert area.input_value() == raw, name
+        restore.click()
+        expected = "Preparation restored; active notes cleared." if accepted else "Invalid or unsupported preparation; nothing changed."
+        assert page.get_by_text(expected, exact=True).is_visible(), name
+        assert snapshot() == saved, name
+        idle()
+    print("PASS actual Chromium: 16 shared JSON numeric/UTF-8 parity cases")
     page.locator("h1").click()
     page.keyboard.down("s")
     sound()

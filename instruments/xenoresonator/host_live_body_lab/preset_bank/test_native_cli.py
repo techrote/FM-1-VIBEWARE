@@ -5,6 +5,9 @@ import pathlib
 import subprocess
 import sys
 import wave
+import tempfile
+from audition_preparation import read_preparation, score
+from parity_cases import parity_cases
 
 here = pathlib.Path(__file__).resolve().parent
 out = pathlib.Path(sys.argv[1]).resolve()
@@ -40,4 +43,25 @@ rejected = out / "invalid.wav"
 assert subprocess.run([sys.executable, str(here / "audition_preparation.py"), str(invalid), str(rejected)], timeout=30).returncode != 0
 assert not rejected.exists()
 invalid.unlink()
+with tempfile.TemporaryDirectory(prefix="prep-parity-") as temp:
+    root = pathlib.Path(temp)
+    baseline_score = score(q, [60,64,67,72], 500, 400)
+    for name, raw, accepted in parity_cases(prep):
+        source = root / (name + ".json")
+        source.write_bytes(raw.encode("utf-8"))
+        try:
+            parsed = read_preparation(source)
+        except ValueError:
+            assert not accepted, name
+        else:
+            assert accepted, name
+            assert score(parsed, [60,64,67,72], 500, 400) == baseline_score, name
+            assert all(type(v) is int for b in parsed["bodies"] for v in b), name
+            assert all(type(v) is int for v in parsed["links"]), name
+            assert type(parsed["gain"]) is int and type(parsed["velocity"]) is int, name
+    alternate = root / "alternate.wav"
+    subprocess.run([sys.executable, str(here / "audition_preparation.py"), str(root / "all-decimal-controls.json"), str(alternate)], check=True, timeout=180)
+    with wave.open(str(alternate), "rb") as f:
+        assert f.readframes(f.getnframes()) == pcm
+print("PASS native: 16 shared JSON numeric/UTF-8 parity cases, alternate-number CLI PCM exact")
 print("PASS native CLI: exact 28800-frame PCM", digest, "terminal silence, invalid input and overwrite refusal")
