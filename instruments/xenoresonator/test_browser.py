@@ -238,13 +238,59 @@ try:
         page.select_option('#patch',value='ceramic-chime')
         page.locator('#strike').focus()
         start=len(requests)
-        pitched('z',72)
-        data=memory_response(lambda:page.keyboard.press('7'),'recall',slot=0)
+        # Gate delivery of the real strike response, not native execution.
+        # The actual recall key must enqueue before the pump advances a block.
+        assert page.input_value('#v')=='110'
+        wait("memoryJobs.length===0")
+        page.evaluate("""() => {
+          const orig=window.fetch;
+          window.fetch=async (...args)=>{
+            const response=await orig(...args);
+            if(args[0]==='/block' && JSON.parse(args[1].body).event===1){
+              window.fetch=orig;
+              await new Promise(resolve=>window.releaseRecallStrike=resolve);
+            }
+            return response;
+          };
+        }""")
+        with page.expect_response(lambda r:r.url==url+'/block' and r.ok and
+                r.request.post_data_json['event']==1) as strike_witness:
+            page.keyboard.down('z')
+        strike_response=strike_witness.value
+        strike_request=strike_response.request.post_data_json
+        wait("typeof window.releaseRecallStrike==='function'")
+        with page.expect_response(lambda r:r.url==url+'/memory-block' and r.ok and
+                r.request.post_data_json.get('op')=='recall' and
+                r.request.post_data_json.get('slot')==0) as recall_witness:
+            page.keyboard.press('7')
+            assert page.evaluate("heldKey==='KeyZ' && events.length===0 && memoryJobs.length===1")
+            page.evaluate("window.releaseRecallStrike()")
+        strike_data=strike_response.json()
+        assert strike_request['n']==72 and strike_request['v']==110
+        assert tuple(strike_request[k] for k in ('p','e','d','c'))==(0,54,0,100)
+        assert strike_data['seq']==strike_request['seq']
+        strike_pcm=base64.b64decode(strike_data['pcm'],validate=True)
+        assert len(strike_pcm)==2400 and any(strike_pcm)
+        recall_response=recall_witness.value
+        recall_request=recall_response.request.post_data_json
+        data=recall_response.json()
+        assert recall_request['token']==strike_request['token']
+        assert data['seq']==recall_request['seq']==strike_data['seq']+1
         assert data['patch']==dict(p=2,e=93,d=17,c=110)
-        assert any(base64.b64decode(data['pcm'],validate=True))
+        pcm=base64.b64decode(data['pcm'],validate=True)
+        assert len(pcm)==2400 and any(pcm)
         wait("$('user-status').textContent==='User material recalled'")
         assert page.evaluate("heldKey==='KeyZ' && document.activeElement===strike")
         assert page.input_value('#patch')==''
+        # A decayed impulse may be silent while its key is still held.
+        # Delayed recall must apply the patch without fabricating a retrigger.
+        wait(f"active && seq>={data['seq']+17}")
+        delayed=memory_response(lambda:page.keyboard.press('7'),'recall',slot=0)
+        assert delayed['seq']>=data['seq']+17
+        assert delayed['patch']==data['patch']
+        assert base64.b64decode(delayed['pcm'],validate=True)==bytes(2400)
+        wait("$('user-status').textContent==='User material recalled'")
+        assert page.evaluate("heldKey==='KeyZ' && document.activeElement===strike")
         memory_response(lambda:page.keyboard.down('7'),'recall',slot=0)
         wait("$('user-status').textContent==='User material recalled'")
         page.keyboard.press('ArrowRight')
@@ -253,7 +299,7 @@ try:
         assert page.input_value('#e')=='97'
         gesture(lambda:page.keyboard.up('z'),2)
         assert [q['event'] for q in requests[start:] if q['event']]==[1,2]
-        print('PASS user material slot import isolation, invalid rejection, held recall/PCM and repeat')
+        print('PASS user material slot import isolation, invalid rejection, adjacent held recall/nonzero PCM, delayed silent recall and repeat')
 
         # A/B endpoints are local documents; import does not alter controls.
         # A material changes discretely at 64, while macros interpolate.

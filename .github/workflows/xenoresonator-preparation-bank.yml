@@ -44,8 +44,9 @@ jobs:
             python preset_bank/test_native_cli.py "$root/Custom audition"
             python preset_bank/test_browser_preparations.py "$root/Body Lab User Preparations.html"
             python preset_bank/test_actual_graph_morph.py "$root/Body Lab User Preparations.html"
+            python preset_bank/test_actual_chord_pads.py "$root/Body Lab User Preparations.html"
           )
-          printf '%s\n' 'Open Body Lab User Preparations.html in a compatible browser, click Start audio, select a preparation, play, then Capture current or Restore pasted JSON. Save JSON manually to a local text file. Capture resonance networks A and B and sweep Live graph morph while playing. Source and actual-core WAV gallery included. Host-only; no firmware or physical qualification.' > "$root/START.txt"
+          printf '%s\n' 'Open Body Lab User Preparations.html in a compatible browser, click Start audio, select a preparation, play, then Capture current or Restore pasted JSON. Save JSON manually to a local text file. Capture resonance networks A and B and sweep Live graph morph while playing. Hold a chord pad with mouse, touch, Enter or Space; select root and inversion before playing. Four voices maximum; pedal and Panic retain normal ownership semantics. Source and actual-core WAV gallery included. Host-only; no firmware or physical qualification.' > "$root/START.txt"
           (cd "$root" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
