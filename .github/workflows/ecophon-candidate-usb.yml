@@ -1,5 +1,7 @@
 name: Ecophon candidate USB target
 on:
+  push:
+    branches: [platform/ecophon-production-080-ci]
   pull_request:
     paths:
       - 'platform/companion/ecophon_usb_service.h'
