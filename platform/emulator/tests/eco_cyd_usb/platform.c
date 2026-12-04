@@ -10,6 +10,7 @@ enum { BTN_SEL, BTN_EDIT, BTN_PLAY, BTN_SEQ, BTN_HOME };
 enum { ENC_KNOB1, ENC_KNOB2, ENC_KNOB3 };
 static struct { uint32_t notes; } fm1_in;
 static struct { uint8_t config; uint32_t resets; } usb;
+static volatile uint32_t cyd_config_epoch;
 static uint32_t mock_buttons,mock_edges,fm1_ms;
 static uint32_t sx_open,sx_busy,so_w,so_r,sx_out_q[SXQ];
 static const int FONT_L=0,FONT_S=0,C_WHITE=0;

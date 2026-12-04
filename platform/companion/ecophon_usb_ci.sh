@@ -53,6 +53,8 @@ TC="$TMP/tc/bin"
 "$TC/clang" --version > "$RES/compiler.txt"
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP/source"
 python3 "$HERE/prepare_platform.py" "$TMP/source"
+python3 "$HERE/prepare_config_epoch.py" "$TMP/source"
+python3 "$HERE/prepare_ota_epoch.py" "$TMP/source"
 cp "$PLATFORM/ecophon_app.c" "$TMP/source/firmware/src/dinghy.c"
 cd "$TMP/source"
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function \

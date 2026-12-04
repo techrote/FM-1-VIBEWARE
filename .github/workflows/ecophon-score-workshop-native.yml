@@ -94,3 +94,57 @@ jobs:
           name: ecophon-score-workshop-native-${{ runner.os }}
           path: score-evidence/
           if-no-files-found: error
+
+  live-browser-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source and browser toolchain
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Build and qualify extracted live workshop
+        run: |
+          set -euo pipefail
+          mkdir 'Ecophon live owner'
+          root="$PWD/Ecophon live owner"
+          git rev-parse HEAD > "$root/SOURCE-REVISION.txt"
+          git archive --format=zip -o "$root/source.zip" HEAD instruments/ecophon/host_score_workshop
+          python -m zipfile -e "$root/source.zip" 'Ecophon clean source'
+          cd 'Ecophon clean source/instruments/ecophon/host_score_workshop'
+          python live/build_live.py "$root/Live Workshop"
+          gcc -O2 -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -DECO_SINGLE_PASS_CHOIR -DECO_BALANCED_PULSE=1 choir_score.c ecophon.c -o /tmp/ecophon-live-native
+          /tmp/ecophon-live-native live/succession.txt "$root/Succession-native.wav"
+          node live/test_live.mjs "$root/Live Workshop/choir.wasm" live/succession.txt "$root/Succession-worklet.wav"
+          cmp "$root/Succession-native.wav" "$root/Succession-worklet.wav"
+          echo '1728a817d5947a5ca3887716363c73c5b026d0f2386aa04f2b0ffa355fbbc72b  Succession-worklet.wav' | (cd "$root" && sha256sum -c -)
+          node live/test_panel.mjs
+          node live/test_stalled_live.mjs "$root/Live Workshop/choir.wasm"
+          python live/test_actual_browser.py "$root/Live Workshop/Score Workshop.html"
+          node live/test_scene_score.mjs "$root/Live Workshop/choir.wasm" "$root/Scene-sketch-WASM.wav"
+          cmp "$root/Scene-sketch-WASM.wav" "$root/Succession-native.wav"
+          printf '%s\n' '42 1 20' '0 210 235 40 8 100 0 256' '5 130 130 100 5 0 0 128' '12 160 75 155 4 65 0 220' > "$root/Custom-scene-score.txt"
+          /tmp/ecophon-live-native "$root/Custom-scene-score.txt" "$root/Custom-scene-native.wav"
+          python live/test_scene_score_browser.py "$root/Live Workshop/Score Workshop.html" "$root/Custom-scene-native.wav"
+          printf '%s\n' 'Open Live Workshop/Score Workshop.html in a compatible browser. Start live, choose a scene or edit the controls; mute leaves the ecology running. Stop disconnects the audio graph. 24 kHz AudioContext required. Capture live requested controls at 100 ms score positions, transfer the sketch to the offline editor and render. Custom scene score and native audition included. The offline editor and matched native/WASM succession auditions are included. Host-only; no target, companion, physical or subjective audition claim.' > "$root/START.txt"
+          (cd "$root" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ecophon-live-score-workshop-owner
+          path: 'Ecophon live owner/'
+          if-no-files-found: error
