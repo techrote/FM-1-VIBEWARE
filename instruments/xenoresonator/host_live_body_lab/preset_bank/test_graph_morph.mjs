@@ -11,7 +11,7 @@ const A=[110,0,0,0,0,110],B=[115,85,65,0,0,0];
 const lerp=t=>A.map((a,k)=>Math.round((a*(127-t)+B[k]*t)/127));
 function trial(mode,part){
  const p=new ctor({processorOptions:{wasm}}),messages=[],elements=new Map();let ms=0;
- function element(tag='div'){return {tag,style:{},children:[],classList:{remove(){},toggle(){}},append(...x){this.children.push(...x);x.forEach(c=>c.parentElement=this)},setAttribute(){},focus(){},blur(){}};}
+ function element(tag='div'){return {tag,style:{},children:[],classList:{remove(){},toggle(){}},append(...x){this.children.push(...x);x.forEach(c=>c.parentElement=this)},setAttribute(){},setPointerCapture(){},focus(){},blur(){}};}
  const document={getElementById(id){if(!elements.has(id)){const e=element();element().append(e);elements.set(id,e);}return elements.get(id)},createElement:element,querySelectorAll:()=>[],addEventListener(){}};
  const sink={port:{postMessage(m){if(m.reset)messages.length=0;else messages.push(...m.events.map(row=>[ms,...row]));p.port.onmessage({data:m});}}};
  const context=vm.createContext({document,window:{addEventListener(){}},atob,Uint8Array,TextEncoder,sink,A,B});
@@ -21,6 +21,18 @@ function trial(mode,part){
  run('setLinks(B);');n=messages.length;run('morphControls.children[2].onclick();');assert.equal(messages.length,n);
  run('morphSlider.value=0;morphApply.onclick();');assert.deepEqual(json('links'),A);assert.deepEqual(json('graphMorphEnds'),[A,B]);
  n=messages.length;assert.equal(run('graphMorphAt(-1)||graphMorphAt(128)||graphMorphAt(0.5)||graphMorphAt(NaN)'),false);run('morphSlider.oninput();');assert.equal(messages.length,n);
+ const expression=['expression','manual','expression-static'].includes(mode);
+ if(expression){
+  run('graphField.getBoundingClientRect=()=>({left:0,top:0,width:127,height:127});slot=2;');
+  const initial=json('bodies'),before=json('links');n=messages.length;
+  assert.equal(run('graphExpressionAt(-1,0)||graphExpressionAt(0,128)||graphExpressionAt(0,NaN)'),false);
+  assert.equal(messages.length,n);assert.deepEqual(json('links'),before);assert.deepEqual(json('bodies'),initial);
+  run('graphField.onpointerdown({pointerId:1,button:0,clientX:64,clientY:27,preventDefault(){}});');
+  assert.deepEqual(json('links'),lerp(64));assert.equal(run('bodies[2].contactA'),100);
+  assert.deepEqual(json('bodies').filter((_,i)=>i!==2),initial.filter((_,i)=>i!==2));
+  n=messages.length;run('graphField.onpointermove({pointerId:1,clientX:64,clientY:27});graphField.onpointerdown({pointerId:2,button:0,clientX:0,clientY:0,preventDefault(){}});graphField.onpointermove({pointerId:2,clientX:0,clientY:0});graphField.onpointercancel({pointerId:1});graphField.onpointermove({pointerId:1,clientX:127,clientY:0});');assert.equal(messages.length,n);
+  run('slot=-1;applyNetworkPreset(networkBank[1]);setLinks(A);morphSlider.value=0;');
+ }
  const body=json('bodies'),velocity=run('velocity'),gain=run('gain');
  run('on("a",0);on("d",4);on("g",7);on("j",11);$("pedal").onclick();');
  const held=json('[...held.values()]');assert.equal(held.length,4);
@@ -29,9 +41,10 @@ function trial(mode,part){
  for(let i=0;i<=50;i++){
   renderTo(1000+50*i);const t=i<=25?Math.round(i*127/25):Math.round((50-i)*127/25);context.t=t;context.expected=lerp(t);
   n=messages.length;
-  if(mode==='morph')run('morphSlider.value=t;morphSlider.oninput();');else if(mode==='explicit')run('if(expected.some((x,k)=>x!==links[k]))setLinks(expected);');
-  if(mode!=='static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);}
-  assert.deepEqual(json('bodies'),body);assert.equal(run('velocity'),velocity);assert.equal(run('gain'),gain);assert.deepEqual(json('[...held.values()]'),held);assert.equal(run('pedal'),true);
+  if(expression){context.c=20+Math.round(t*80/127);context.target=i<26?-1:2;run('slot=target;');if(mode==='expression')run('graphExpressionAt(t,c);');else if(mode==='manual')run('graphMorphAt(t);change("contactA",c);');if(mode!=='expression-static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12||r[1]===6));assert(messages.length-n<=10);assert(json('bodies').every((b,k)=>context.target<0||k===context.target?b.contactA===context.c:true));}}
+  else if(mode==='morph')run('morphSlider.value=t;morphSlider.oninput();');else if(mode==='explicit')run('if(expected.some((x,k)=>x!==links[k]))setLinks(expected);');
+  if(!expression&&mode!=='static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);}
+  if(expression){const withoutContact=a=>a.map(({contactA,...rest})=>rest);assert.deepEqual(withoutContact(json('bodies')),withoutContact(body));}else assert.deepEqual(json('bodies'),body);assert.equal(run('velocity'),velocity);assert.equal(run('gain'),gain);assert.deepEqual(json('[...held.values()]'),held);assert.equal(run('pedal'),true);
   for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),3);
  }
  renderTo(4000);run('off("a");off("d");off("g");off("j");');for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),2);
@@ -49,3 +62,11 @@ for(const [name,result] of [['morph',morph],['fixed',fixed]]){
  fs.writeFileSync(outDir+'/'+name+'.txt','12345 0 6000 4\n'+result.messages.filter(r=>r[0]<6000).map(r=>r.join(' ')).join('\n')+'\n');
 }
 console.log('PASS: endpoint capture, integer morph, no-op dedup, held/pedal continuity, release/panic, explicit command and partition PCM identity');
+
+const gesture=trial('expression',113),manual=trial('manual',37),staticGesture=trial('expression-static',128);
+assert(gesture.pcm.equals(manual.pcm));assert(!gesture.pcm.equals(staticGesture.pcm));assert(gesture.pcm.subarray(0,1000*24*4).equals(staticGesture.pcm.subarray(0,1000*24*4)));
+for(const [name,result] of [['expression',gesture],['expression-static',staticGesture]]){
+ fs.writeFileSync(outDir+'/'+name+'.pcm',result.pcm);
+ fs.writeFileSync(outDir+'/'+name+'.txt','12345 0 6000 4\n'+result.messages.filter(r=>r[0]<6000).map(r=>r.join(' ')).join('\n')+'\n');
+}
+console.log('PASS: graph/contact XY selected/all scope, pointer cancellation and competing pointer rejection, no-op and invalid input, four held owners, exact manual PCM, pedal release and panic');
