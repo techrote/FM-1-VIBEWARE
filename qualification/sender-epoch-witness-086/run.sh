@@ -22,7 +22,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = 3d729c524fc6e43855d8e96e3d7576bd6dfb1bc6
+test "$(git -C "$ROOT" rev-parse HEAD^)" = acc6b36045fd4cf3671c70f9497e52a04b169f58
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -94,10 +94,10 @@ status=0
 timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$BUSY" "$RD" "$WR" "$EPOCH" > "$RES/probe.txt" 2>&1 || status=$?
 cat "$RES/probe.txt"
 echo "$status" > "$RES/exit-status.txt"
-if [ "$status" = 0 ] && grep -q '^PASS actual in-flight sender configuration recovery' "$RES/probe.txt"; then
-  echo 'PASS: actual in-flight sender configuration recovery' | tee "$RES/verdict.txt"
-elif [ "$status" = 1 ] && grep -q '^FAIL actual in-flight sender' "$RES/probe.txt"; then
-  echo 'FAIL: actual in-flight sender configuration recovery' | tee "$RES/verdict.txt"
+if [ "$status" = 0 ] && grep -q '^PASS actual OTA-mode in-flight sender configuration recovery' "$RES/probe.txt"; then
+  echo 'PASS: actual OTA-mode in-flight sender configuration recovery' | tee "$RES/verdict.txt"
+elif [ "$status" = 1 ] && grep -q '^FAIL actual OTA-mode in-flight sender' "$RES/probe.txt"; then
+  echo 'FAIL: actual OTA-mode in-flight sender configuration recovery' | tee "$RES/verdict.txt"
   exit 1
 else
   echo 'UNQUALIFIED: blocked sender not reached or incomplete execution' | tee "$RES/verdict.txt"

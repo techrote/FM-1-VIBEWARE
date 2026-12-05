@@ -47,8 +47,9 @@ fn discover(m: &mut Machine, session: u8) -> (u8, Vec<u8>) {
 }
 
 
-// Private emulator-only read-only identity request. No updater session,
-// flash commands, guest memory writes, or altered guest interrupt timing.
+// Private disposable-emulator-only witness. Start a genuine OTA session,
+// never supply package bytes, loader data or success; no hardware or guest writes.
+// The firmware may perform its own normal timeout cleanup in emulated flash.
 use fm1_soc::RAM_BASE;
 #[derive(Clone, Copy)]
 struct Symbols { busy:u32, rd:u32, wr:u32, epoch:u32 }
@@ -85,6 +86,20 @@ fn valid_identity(w:&[u8])->bool {
     let sum=body.iter().fold(0u8,|a,b|a.wrapping_add(*b));
     raw[33]==!sum && body.starts_with(b"FM-1_990")
 }
+// Strictly decode the initial OTA package-read request; a normal identity
+// reply or incidental SysEx is not evidence of actual session entry.
+fn valid_initial_read(w:&[u8])->bool {
+    if w.len()<2 || w.first()!=Some(&0xf0) || w.last()!=Some(&0xf7) {return false;}
+    let mut raw=Vec::new(); let mut acc=0u32; let mut bits=0;
+    for &b in &w[1..w.len()-1] {
+        if b>127 {return false;}
+        acc|=(b as u32)<<bits; bits+=7;
+        if bits>=8 {raw.push((acc&255) as u8);acc>>=8;bits-=8;}
+    }
+    if raw.len()!=15 || raw[..6]!=[0,0x59,0x30,8,0,0] {return false;}
+    let body=&raw[6..14];
+    body==[0,0,0,0,0,0,2,0] && raw[14]==!body.iter().fold(0u8,|a,b|a.wrapping_add(*b))
+}
 fn collect(m:&mut Machine,ms:u64)->Vec<Vec<u8>> {
     let mut out=Vec::new();
     for _ in 0..ms {advance(m,1);out.extend(m.soc.usb.midi_take());}
@@ -109,12 +124,32 @@ fn scenario(image:&[u8],s:Symbols,kind:u8)->Option<bool> {
     assert_eq!(state(&m,s).0,0);
     assert_eq!(state(&m,s).1,0);
     assert!(!m.soc.usb.witness_midi_in_ready());
+    // Only the emulated host is addressed. Do not forge flash_ok, upload data,
+    // send a package response, or request commit. Require a real read request
+    // from ota_read before classifying subsequent sender traffic as OTA-mode.
+    m.soc.usb.midi_send(&[0xf0,0x22,0x24,0x35,0x7f,0xf7]);
+    let mut initial=Vec::new();
+    let deadline=m.soc.periph.ms()+500;
+    while m.soc.periph.ms()<deadline {
+        advance(&mut m,1);
+        initial.extend(m.soc.usb.midi_take());
+        if !initial.is_empty() {break;}
+    }
+    let entry=initial.len()==1 && valid_initial_read(&initial[0]);
+    println!("OTA_ENTRY kind={kind} read_request={entry} replies={} ms={} raw={initial:02x?}",initial.len(),m.soc.periph.ms());
+    if !entry {println!("NOT_REACHED genuine OTA session (no package read request)");return None;}
+    if state(&m,s).0!=0 || state(&m,s).1!=0 || m.soc.usb.witness_midi_in_ready() {
+        println!("NOT_REACHED initial read not completely drained");return None;
+    }
     let epoch=state(&m,s).2;
+    let entry_ms=m.soc.periph.ms();
     m.soc.usb.witness_hold_midi_in(true);
     let mut reached=false;
-    // Feed only normal host requests, one at a time. Withheld IN polls
-    // naturally fill the real ring; a full ring alone is not in-flight proof.
+    let mut issued=0usize;
+    // ota_read services identity requests while it awaits package data.
+    // No package response is supplied; this is the actual OTA-session sender.
     for request in 1..=16 {
+        issued=request;
         assert_eq!(m.soc.usb.midi_pending(),0);
         m.soc.usb.midi_send(&identity_request());
         let deadline=m.soc.periph.ms()+20;
@@ -136,10 +171,11 @@ fn scenario(image:&[u8],s:Symbols,kind:u8)->Option<bool> {
     advance(&mut m,1);
     if state(&m,s)!=(1,64,epoch) {println!("NOT_REACHED kind={kind} sender not blocked at EP0 start");return None;}
     let start=m.soc.periph.ms();
+    assert!(start-entry_ms<1000,"OTA first read timeout could mask active session");
     if kind==0 {
         m.soc.usb.witness_hold_midi_in(false);
         let replies=collect(&mut m,100);
-        let valid=!replies.is_empty()&&replies.iter().all(|r|valid_identity(r));
+        let valid=replies.len()==issued&&replies.iter().all(|r|valid_identity(r));
         let drained=state(&m,s)==(0,0,epoch);
         let fresh=fresh_identity(&mut m);
         println!("CONTROL kind=0 replies={} valid={valid} drained={drained} fresh={fresh}",replies.len());
@@ -159,11 +195,28 @@ fn scenario(image:&[u8],s:Symbols,kind:u8)->Option<bool> {
     m.soc.usb.witness_hold_midi_in(false);
     let stale=collect(&mut m,25);
     let fresh=fresh_identity(&mut m);
-    let old=discover(&mut m,91);let new=discover(&mut m,92);
-    let sessions=old==(9,vec![3])&&new==(2,vec![8,1,0,0,8,2]);
-    assert!(m.soc.periph.ms()-start<500,"sender timeout or session lease could mask result");
-    println!("SENDER_VERDICT kind={kind} before={epoch} after={after:?} cleared={cleared} staged={staged} stale={} fresh={fresh} sessions={sessions}",stale.len());
-    Some(cleared&&!staged&&stale.is_empty()&&fresh&&sessions)
+    // CY1 foreground service is not assumed available while OTA waits.
+    // The normal-mode witness already proves pre-lease generation rejection.
+    // Here require a new OTA identity response before the old sender's timeout.
+    // Session exit and later package-read retries are separately recorded, not
+    // silently treated as generation-fenced OTA-session semantics.
+    assert!(m.soc.periph.ms()-start<500,"sender timeout could mask result");
+    let transport_ok=cleared&&!staged&&stale.is_empty()&&fresh;
+    println!("OTA_SENDER_VERDICT kind={kind} before={epoch} after={after:?} cleared={cleared} staged={staged} stale={} fresh={fresh} transport_ok={transport_ok}",stale.len());
+    if !transport_ok {return Some(false);}
+    // No package bytes are ever provided. Observe the ordinary bounded read
+    // timeout path and subsequent actual CY1 service. Emulated flash is private
+    // and discarded with Machine; no flash image or firmware is published.
+    let mut late=Vec::new();
+    for _ in 0..16 {advance(&mut m,1000);late.extend(m.soc.usb.midi_take());}
+    let retries=late.iter().filter(|r|valid_initial_read(r)).count();
+    println!("OTA_TIMEOUT kind={kind} later_read_retries={retries} total_late_frames={} ms={}",late.len(),m.soc.periph.ms());
+    // After the normal OTA timeout, lease expiry can independently retire a
+    // companion session; do not require an old-session rejection here or
+    // report it as an epoch witness. Require actual fresh CY1 negotiation.
+    let fresh_session=discover(&mut m,92)==(2,vec![8,1,0,0,8,2]);
+    println!("OTA_RETURN kind={kind} cy1_service_recovered={fresh_session} (post-timeout; not pre-lease causality)");
+    Some(fresh_session)
 }
 fn main() {
     let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),6);
@@ -173,10 +226,10 @@ fn main() {
     for kind in [0,1,2] {
         match scenario(&image,s,kind) {
             Some(true)=>{},
-            Some(false)=>{println!("FAIL actual in-flight sender kind={kind}");std::process::exit(1);}
+            Some(false)=>{println!("FAIL actual OTA-mode in-flight sender kind={kind}");std::process::exit(1);}
             None=>{unqualified=true; if kind==0 {break;}}
         }
     }
-    if unqualified {println!("NOT_REACHED actual in-flight sender");std::process::exit(2);}
-    println!("PASS actual in-flight sender configuration recovery");
+    if unqualified {println!("NOT_REACHED actual OTA-mode in-flight sender");std::process::exit(2);}
+    println!("PASS actual OTA-mode in-flight sender configuration recovery");
 }
