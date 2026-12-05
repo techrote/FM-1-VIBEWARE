@@ -48,3 +48,20 @@ for(const [name,scoreText] of [['blend',movingScore],['fixed',fixedScore]]){
   fs.writeFileSync(outPath+'-'+name+'.txt',scoreText,{flag:'wx'});fs.writeFileSync(outPath+'-'+name+'.wav',audio,{flag:'wx'});
 }
 assert.notEqual(movingScore,fixedScore);console.log('PASS authored 24-second captured habitat score and fixed comparison');
+
+// Factory recall is the same bounded live control path, with no implicit reset.
+const [reef,winter,quiet]=blend.children.at(-1).children.slice(1,4);
+reef.onclick();assert.equal(ids.ecoSeed.value,'2817');assert.equal(ids.ecoRegime.value,'1');
+assert.equal(range.value,'0');await ids.ecoStart.onclick();const fn=nodes.at(-1),fp=fn.processor;
+assert.deepEqual(Array.from(fn.options.processorOptions.controls),[160,75,155,4,65,0,220,0]);
+const factoryBefore=sent.length;winter.onclick();quiet.onclick();assert.equal(sent.length,factoryBefore+1);
+assert.deepEqual(sent.at(-1).values,[40,35,210,2,100,1,48,0]);
+function factoryAck(){const m=sent.at(-1);fp.port.onmessage({data:m});const ack=fp.messages.find(x=>x.kind==='ack'&&x.seq===m.seq);assert(ack);fn.port.onmessage({data:ack});}
+factoryAck();assert.equal(sent.length,factoryBefore+2);assert.deepEqual(sent.at(-1).values,[145,205,65,6,0,0,96,0]);factoryAck();
+range.value='100';range.oninput();factoryAck();assert.deepEqual(sent.at(-1).values,[190,155,95,7,100,0,240,0]);
+assert.equal(ids.ecoSeed.value,'2817');assert.equal(ids.ecoRegime.value,'1');assert.equal(nodes.at(-1),fn);
+ids.ecoMute.checked=true;ids.ecoMute.onchange();factoryAck();reef.onclick();factoryAck();assert.equal(sent.at(-1).values[7],1);
+assert(fp.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));ids.ecoStop.onclick();
+winter.onclick();assert.equal(ids.ecoSeed.value,'1729');assert.equal(ids.ecoRegime.value,'2');
+quiet.onclick();assert.equal(ids.ecoSeed.value,'5541');assert.equal(ids.ecoRegime.value,'0');assert.equal(ids.ecoMute.checked,true);
+console.log('PASS factory habitat recall, authored stopped identity, live coalescing, endpoint B and mute preservation');
