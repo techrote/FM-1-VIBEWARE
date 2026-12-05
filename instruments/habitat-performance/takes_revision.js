@@ -5,6 +5,30 @@ const pulse=score('02-Basalt-Pulse',991,1,20000,({ctl,chord})=>{ctl(0,5,1);ctl(0
 const canopy=score('03-Canopy-Dusk',27183,2,28000,({add,ctl,chord})=>{ctl(0,5,1);ctl(0,4,88);ctl(0,13,500);ctl(0,11,160);ctl(0,12,256);for(let i=0;i<4;i++){const t=1300+i*6000;const notes=[[48,52,55,59],[50,53,57,60],[48,53,55,57],[48,52,55,60]][i];add(t-100,2,1);chord(t,2200,notes,350);add(t+3900,2,0);ctl(t+900,11,[96,240,176,64][i]);ctl(t+1900,13,[350,220,430,600][i]);ctl(t+2500,12,[160,256,64,224][i]);}ctl(26000,11,0);ctl(26500,13,680);});
 const fixed={...tidal,name:'04-Tidal-Glass-Feedback-Off',events:tidal.events.map(e=>e[1]===4?[e[0],4,0,0,0]:e.slice())};
 const library=[tidal,pulse,canopy,fixed].map(s=>({name:s.name.slice(3).replaceAll('-',' '),take:{schema:1,engine:TAKE_ENGINE,sampleRate:24000,seed:s.seed,preset:s.preset,frames:s.frames,events:[...s.events,[s.frames,3,0,0,0]]}}));
+// Estuary Counterpoint: the four directional variants share one authored journal.
+const estuaryEvents=[];
+const estuaryAdd=(ms,op,a=0,b=0,c=0)=>estuaryEvents.push([ms*24,op,a,b,c]);
+const estuarySections=[
+ [[48,55,59,62],87,160,256,300,100],[[50,57,60,64],99,232,224,230,127],
+ [[53,60,64,67],91,200,192,360,112],[[52,59,62,67],105,252,256,200,127],
+ [[45,52,55,60],82,80,144,530,70],[[50,53,57,64],94,192,256,360,120],
+ [[43,50,57,62],100,246,256,240,127],[[48,55,60,64],80,128,208,480,90]
+];
+estuaryAdd(0,5,1);estuaryAdd(0,6,128);estuaryAdd(0,7,42,56,200);estuaryAdd(0,8,0);
+estuaryAdd(0,7,224,212,36);estuaryAdd(0,8,1);estuaryAdd(0,7,42,56,200);
+for(const [ms,slot] of [[6000,1],[24000,0],[30000,1],[42000,0]])estuaryAdd(ms,9,slot);
+for(const [i,[notes,v,contact,width,mix,gain]] of estuarySections.entries()){
+ const t=i*6000;
+ estuaryAdd(t,4,gain);estuaryAdd(t,11,contact);estuaryAdd(t,12,width);estuaryAdd(t,13,mix);estuaryAdd(t+200,2,1);
+ for(let j=0;j<4;j++){estuaryAdd(t+400+j*260,0,notes[j],v-j*6);estuaryAdd(t+2600+j*130,1,notes[j]);}
+ estuaryAdd(t+1700,11,Math.min(256,contact+36));estuaryAdd(t+3200,13,Math.min(768,mix+110));
+ estuaryAdd(t+4000,2,0);estuaryAdd(t+4400,11,Math.floor(contact/3));
+ if(i<7){estuaryAdd(t+4650,0,notes[2]+12,64);estuaryAdd(t+5050,1,notes[2]+12);}
+}
+estuaryAdd(46800,11,0);estuaryAdd(47000,13,650);estuaryAdd(48000,3);estuaryEvents.sort((a,b)=>a[0]-b[0]);
+for(const [name,forward,reverse] of [['Duet',true,true],['No resonator-to-ecology',true,false],['No ecology-to-resonator',false,true],['Both directions off',false,false]]){
+ library.push({name:'Estuary Counterpoint — '+name,take:{schema:1,engine:TAKE_ENGINE,sampleRate:24000,seed:19573,preset:2,frames:1152000,events:estuaryEvents.map(e=>e[1]===5&&!forward?[e[0],5,0,0,0]:e[1]===4&&!reverse?[e[0],4,0,0,0]:e.slice())}});
+}
 /* Revision surface over the admitted Habitat Takes contract. */
 const macroSpecs = Object.freeze({4:['Feedback',127],5:['Responsive ecology',1],6:['Bridge',128],11:['Contact',256],12:['Stereo width',256],13:['Ecology monitor',768]});
 const cloneTake=t=>JSON.parse(JSON.stringify(t));
