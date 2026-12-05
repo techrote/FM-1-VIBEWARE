@@ -23,6 +23,8 @@ function trial(mode,part){
  n=messages.length;assert.equal(run('graphMorphAt(-1)||graphMorphAt(128)||graphMorphAt(0.5)||graphMorphAt(NaN)'),false);run('morphSlider.oninput();');assert.equal(messages.length,n);
  const expression=['expression','manual','expression-static'].includes(mode);
  const strength=['strength','strength-manual','strength-static'].includes(mode);
+ const damping=['damping','damping-manual','damping-static'].includes(mode);
+ if(damping){run('graphAxis.value="damping";graphAxis.onchange();graphField.getBoundingClientRect=()=>({left:0,top:0,width:127,height:127});');const old=json('bodies');n=messages.length;assert.equal(run('graphExpressionAt(0,128,"damping")||graphExpressionAt(0,0,"bad")'),false);assert.equal(messages.length,n);assert.deepEqual(json('bodies'),old);}
  if(expression){
   run('graphField.getBoundingClientRect=()=>({left:0,top:0,width:127,height:127});slot=2;');
   const initial=json('bodies'),before=json('links');n=messages.length;
@@ -51,10 +53,11 @@ function trial(mode,part){
   renderTo(1000+50*i);const t=i<=25?Math.round(i*127/25):Math.round((50-i)*127/25);context.t=t;context.expected=lerp(t);
   n=messages.length;
   if(strength){context.c=127-t;context.scaled=lerp(t).map(v=>Math.round(v*context.c/127));if(mode==='strength')run('graphField.onpointerdown({pointerId:1,button:0,clientX:t,clientY:127-c,preventDefault(){}});graphField.onpointerup({pointerId:1});');else if(mode==='strength-manual')run('if(scaled.some((x,k)=>x!==links[k]))setLinks(scaled);');if(mode!=='strength-static'){assert.deepEqual(json('links'),context.scaled);assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);} }
+  else if(damping){context.c=127-t;context.target=i<26?-1:2;run('slot=target;');if(mode==='damping')run('graphField.onpointerdown({pointerId:1,button:0,clientX:t,clientY:127-c,preventDefault(){}});graphField.onpointerup({pointerId:1});');else if(mode==='damping-manual')run('graphMorphAt(t);change("damping",c);');if(mode!=='damping-static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12||r[1]===7));assert(messages.length-n<=10);assert(json('bodies').every((b,k)=>context.target<0||k===context.target?b.damping===context.c:true));}}
   else if(expression){context.c=20+Math.round(t*80/127);context.target=i<26?-1:2;run('slot=target;');if(mode==='expression')run('graphExpressionAt(t,c);');else if(mode==='manual')run('graphMorphAt(t);change("contactA",c);');if(mode!=='expression-static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12||r[1]===6));assert(messages.length-n<=10);assert(json('bodies').every((b,k)=>context.target<0||k===context.target?b.contactA===context.c:true));}}
   else if(mode==='morph')run('morphSlider.value=t;morphSlider.oninput();');else if(mode==='explicit')run('if(expected.some((x,k)=>x!==links[k]))setLinks(expected);');
-  if(!expression&&!strength&&mode!=='static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);}
-  if(expression){const withoutContact=a=>a.map(({contactA,...rest})=>rest);assert.deepEqual(withoutContact(json('bodies')),withoutContact(body));}else assert.deepEqual(json('bodies'),body);assert.equal(run('velocity'),velocity);assert.equal(run('gain'),gain);assert.deepEqual(json('[...held.values()]'),held);assert.equal(run('pedal'),true);
+  if(!expression&&!strength&&!damping&&mode!=='static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);}
+  if(expression){const withoutContact=a=>a.map(({contactA,...rest})=>rest);assert.deepEqual(withoutContact(json('bodies')),withoutContact(body));}else if(damping){const withoutDamping=a=>a.map(({damping,...rest})=>rest);assert.deepEqual(withoutDamping(json('bodies')),withoutDamping(body));}else assert.deepEqual(json('bodies'),body);assert.equal(run('velocity'),velocity);assert.equal(run('gain'),gain);assert.deepEqual(json('[...held.values()]'),held);assert.equal(run('pedal'),true);
   for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),3);
  }
  renderTo(4000);run('off("a");off("d");off("g");off("j");');for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),2);
@@ -88,3 +91,11 @@ for(const [name,result] of [['network-strength',strengthGesture],['network-stren
  fs.writeFileSync(outDir+'/'+name+'.txt','12345 0 6000 4\n'+result.messages.filter(r=>r[0]<6000).map(r=>r.join(' ')).join('\n')+'\n');
 }
 console.log('PASS: network strength pointer gestures, zero/full restoration, invalid/no-op, untouched preparations and held/pedal state, explicit-command PCM parity and panic silence');
+
+const dampGesture=trial('damping',113),dampManual=trial('damping-manual',37),dampFixed=trial('damping-static',128);
+assert(dampGesture.pcm.equals(dampManual.pcm));assert(!dampGesture.pcm.equals(dampFixed.pcm));
+for(const [name,result] of [['graph-damping',dampGesture],['graph-damping-fixed',dampFixed]]){
+ fs.writeFileSync(outDir+'/'+name+'.pcm',result.pcm);
+ fs.writeFileSync(outDir+'/'+name+'.txt','12345 0 6000 4\n'+result.messages.filter(r=>r[0]<6000).map(r=>r.join(' ')).join('\n')+'\n');
+}
+console.log('PASS: damping axis selected/all, exact explicit-command PCM, held/pedal continuity and panic silence');
