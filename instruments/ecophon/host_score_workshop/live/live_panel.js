@@ -44,6 +44,22 @@ blend.append(blendTitle,blendHelp);
 for(const i of [0,1]){const b=document.createElement('button');b.textContent='Capture habitat '+(i?'B':'A');b.onclick=()=>{ends[i]=values().slice(0,7);showEnds();blendReadout.textContent='Endpoints changed; apply blend';};blend.append(b);}
 const blendApply=document.createElement('button');blendApply.textContent='Apply habitat blend';blendApply.onclick=blendSlider.oninput=()=>blendAt(Number(blendSlider.value));
 blend.append(blendStatus,blendRow,blendApply);panel.append(blend);showEnds();
+// Factory performance preparations: local controls, never a transport or telemetry change.
+const factory=document.createElement('div'),factoryHelp=document.createElement('p'),factoryStatus=document.createElement('output');
+factoryHelp.textContent='Factory preparations recall both endpoints and apply A. While stopped they also select the authored seed and regime; while starting or live they preserve the current session, seed, regime and mute.';
+factory.append(factoryHelp);
+for(const [name,seed,regime,a,b] of [
+  ['Reef Lanterns',2817,1,[160,75,155,4,65,0,220],[235,185,45,8,92,0,256]],
+  ['Winter Migration',1729,2,[40,35,210,2,100,1,48],[210,235,40,8,100,0,256]],
+  ['Quiet Mycelium',5541,0,[145,205,65,6,0,0,96],[190,155,95,7,100,0,240]]
+]){
+  const button=document.createElement('button');button.textContent=name;button.onclick=()=>{
+    ends=[a.slice(),b.slice()];if(!ctx){get('ecoSeed').value=String(seed);get('ecoRegime').value=String(regime);}
+    showEnds();blendAt(0);factoryStatus.textContent=name+(ctx?' · current session retained':' · authored seed and regime selected');
+  };factory.append(button);
+}
+factory.append(factoryStatus);blend.append(factory);
+
 
 // Compose from the live control surface without changing the running engine.
 const sketch=document.createElement('section'), heading=document.createElement('h3');heading.textContent='Compose from live scenes';
