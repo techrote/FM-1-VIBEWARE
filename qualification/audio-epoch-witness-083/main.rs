@@ -122,12 +122,66 @@ fn positive(image:&[u8],panel:u32)->bool{
     println!("POSITIVE applied={applied} pcm_diff={diff} values={SAMPLES}");
     applied && diff>0
 }
+#[derive(Default, Debug)]
+struct Timing {
+    epoch: Option<u64>,
+    foreground_retire: Option<u64>,
+    audio_entry: Option<u64>,
+    audio_owner: Option<u64>,
+}
+fn seek_cycle(m:&mut Machine,target:u64)->bool {
+    for _ in 0..4_000_000 {
+        let now=m.soc.periph.cycles;
+        if now>=target {return now==target;}
+        m.run(if target-now>1024 {64} else {1}).expect("natural cycle-relative execution");
+    }
+    false
+}
+fn config_fine(m:&mut Machine,value:Option<u8>)->Vec<u8> {
+    assert!(m.soc.usb.config_probe_start(value),"matched EP0 probe refused");
+    let deadline=m.soc.periph.ms()+200;
+    for _ in 0..8_000_000 {
+        if m.soc.periph.ms()>=deadline {break;}
+        m.run(1).expect("natural matched EP0 execution");
+        if let Some(r)=m.soc.usb.config_probe_take(){return r.expect("matched EP0 failed");}
+    }
+    panic!("matched EP0 incomplete");
+}
+fn matched_reference(image:&[u8],schedule:&[(u64,Option<u8>)],start:usize)->Option<Vec<i16>>{
+    let mut m=boot(image);
+    for &(cycle,value) in schedule {
+        if !seek_cycle(&mut m,cycle) {
+            println!("INCONCLUSIVE reference external timing requested={cycle} actual={}",m.soc.periph.cycles);
+            return None;
+        }
+        let r=config_fine(&mut m,value);
+        if value.is_none(){assert_eq!(r,[1]);} else {assert!(r.is_empty());}
+    }
+    Some(capture(&mut m,start))
+}
+fn guided_offsets(t:&Timing)->Vec<u64>{
+    // Target measured stale-epoch window; not an assumption that scheduling shifts linearly.
+    let (Some(epoch),Some(close),Some(audio))=(t.epoch,t.foreground_retire,t.audio_entry) else{return vec![];};
+    if !(epoch<close && close<audio){return vec![];}
+    let window=close-epoch;
+    let delay=audio-epoch;
+    let mut v=vec![delay.saturating_sub(window/2),delay.saturating_sub(window.saturating_sub(1)),delay.saturating_sub(1)];
+    v.retain(|x|*x>0);
+    v.sort_unstable();v.dedup();v
+}
 // Only natural timing is varied. Guest RAM is observed, never modified.
 // A pending-at-start request is NOT proof that the EP0 transition won.
 // Require the epoch to change while the receipt is still pending or retired,
 // reject any observed post-epoch application, and compare actual PCM.
-fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_offset:u32,in_audio:u32,kind:u8,phase:u64)->Option<bool>{
-    let mut m=boot(image);advance(&mut m,10+phase);
+fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_offset:u32,in_audio:u32,kind:u8,phase:u64,timing:&mut Timing)->Option<bool>{
+    let mut m=boot(image);advance(&mut m,10);
+    let base=m.soc.periph.cycles;
+    let wanted=base.checked_add(phase).expect("bounded relative cycle offset");
+    if phase!=0 && !seek_cycle(&mut m,wanted) {
+        println!("NOT_REACHED submit cycle requested={wanted} actual={}",m.soc.periph.cycles);
+        return None;
+    }
+    println!("SUBMIT kind={kind} offset_cycles={phase} cycle={} sample={}",m.soc.periph.cycles,m.soc.periph.audio.len());
     let start=m.soc.periph.audio.len();
     let prior=generation(&m,epoch);
     submit(&mut m);
@@ -152,16 +206,34 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
     let mut retired=false;let mut audio_first=false;let mut last_state=1u8;let mut last_epoch=prior;
     let deadline=m.soc.periph.ms()+200;
     let mut finished=false;
+    let mut observed_owner=false;
+    let mut schedule=vec![(cycles,Some(if kind==2{0}else{1}))];
     while m.soc.periph.ms()<deadline {
-        // Single-instruction observation until retirement; no guest writes or
-        // synthetic interrupts. After consumption coarse execution is sufficient.
+        // Single-instruction observation through the next audio boundary.
+        // No guest writes or synthetic interrupts.
         let pre_pc=m.cpu.pc;
         let pre_session=m.soc.ram.read32(panel-RAM_BASE+session_offset);
         let pre_audio=m.soc.ram.read8(in_audio-RAM_BASE);
         let pre_cycles=m.soc.periph.cycles;
-        let budget=if last_state==0 {32} else {1};
+        let budget=1;
         m.run(budget).expect("actual CPU during pending EP0");
         let s=receipt(&m,panel);let e=generation(&m,epoch);
+        let now=m.soc.periph.cycles;
+        let pc=m.cpu.pc;
+        let post_audio=m.soc.ram.read8(in_audio-RAM_BASE);
+        if e!=last_epoch {
+            if timing.epoch.is_none(){timing.epoch=Some(now);}
+            println!("EPOCH_EDGE kind={kind} phase={phase} pre_cycle={pre_cycles} cycle={now} pre_pc={pre_pc:08x} pc={pc:08x} pre_audio={pre_audio} audio={post_audio} receipt={s}");
+        }
+        if e!=prior && timing.audio_entry.is_none() && !(audio_lo..audio_hi).contains(&pre_pc) && (audio_lo..audio_hi).contains(&pc) {
+            timing.audio_entry=Some(now);
+            println!("AUDIO_ENTRY kind={kind} phase={phase} pre_cycle={pre_cycles} cycle={now} pre_pc={pre_pc:08x} pc={pc:08x} receipt={s}");
+        }
+        if e!=prior && pre_audio==0 && post_audio==1 && timing.audio_owner.is_none(){
+            timing.audio_owner=Some(now);
+            observed_owner=true;
+            println!("AUDIO_OWNER kind={kind} phase={phase} cycle={now} pc={pc:08x} receipt={s}");
+        }
         if e!=last_epoch || s!=last_state {
             println!("OBS kind={kind} phase={phase} ms={} epoch={e} receipt={s} previous_receipt={last_state}",m.soc.periph.ms());
         }
@@ -179,6 +251,9 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
             let audio_raw=m.soc.ram.read8(in_audio-RAM_BASE);
             let audio_active=audio_raw==1;
             if last_state!=6 {
+                if pre_audio==0 && audio_raw==0 && timing.foreground_retire.is_none(){
+                    timing.foreground_retire=Some(now);
+                }
                 println!("RETIRE_EDGE kind={kind} phase={phase} previous_receipt={last_state} receipt={s} previous_epoch={last_epoch} epoch={e} pre_pc={pre_pc:08x} post_pc={pc:08x} pre_session={pre_session} post_session={session} pre_audio={pre_audio} post_audio={audio_raw} pre_cycles={pre_cycles} post_cycles={} budget={budget} pre_isr={} post_isr={}",m.soc.periph.cycles,(audio_lo..audio_hi).contains(&pre_pc),(audio_lo..audio_hi).contains(&pc));
             }
             if !audio_first && last_state==1 && session!=0 && audio_active && (audio_lo..audio_hi).contains(&pc) {
@@ -187,14 +262,24 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
             }
         }
         last_state=s;last_epoch=e;
-        if let Some(result)=m.soc.usb.config_probe_take() {
-            assert!(result.expect("EP0 status stage failed").is_empty());
-            finished=true;break;
+        if !finished {
+            if let Some(result)=m.soc.usb.config_probe_take() {
+                assert!(result.expect("EP0 status stage failed").is_empty());
+                finished=true;
+                println!("EP0_DONE kind={kind} phase={phase} cycle={now} pc={pc:08x} receipt={s}");
+            }
         }
+        if finished && observed_owner && (s==0 || applied_before || applied_after) {break;}
     }
     assert!(finished,"EP0 incomplete");
-    if kind==2 {assert!(configuration(&mut m,Some(1)).is_empty());}
-    assert_eq!(configuration(&mut m,None),[1]);
+    println!("CALIBRATION kind={kind} offset_cycles={phase} timing={timing:?} post_epoch_owner={observed_owner}");
+    if applied_after {println!("FAIL actual post-epoch application kind={kind}");return Some(false);}
+    if kind==2 {
+        schedule.push((m.soc.periph.cycles,Some(1)));
+        assert!(config_fine(&mut m,Some(1)).is_empty());
+    }
+    schedule.push((m.soc.periph.cycles,None));
+    assert_eq!(config_fine(&mut m,None),[1]);
     let actual=capture(&mut m,start);
     if !reached || applied_before {
         println!("NOT_REACHED kind={kind} phase={phase} epoch_before_apply=false");
@@ -208,7 +293,11 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
         println!("NOT_REACHED_AUDIO_FIRST kind={kind} phase={phase} retired_observed={retired} drained={drained}");
         return None;
     }
-    let control=reference(image,kind,cycles,start);
+    if !observed_owner {
+        println!("INCONCLUSIVE no post-epoch audio ownership observed");
+        return None;
+    }
+    let Some(control)=matched_reference(image,&schedule,start) else{return None;};
     let diff=compare(&actual,&control);
     let old=discover(&mut m,91); let fresh=discover(&mut m,92);
     let session_ok=old==(9,vec![3]) && fresh==(2,vec![8,1,0,0,8,2]);
@@ -235,14 +324,21 @@ fn main(){
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&panel));
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&epoch));
     assert!(positive(&image,panel),"positive mapped audio control");
-    let diagnostic=std::env::var("VW_EDGE_DIAGNOSTIC").as_deref()==Ok("1");
-    let phases:Vec<u64>=if diagnostic {vec![0,3]} else {(0..16).collect()};
-    println!("EDGE_DIAGNOSTIC enabled={diagnostic} phases={phases:?}");
     let mut all=true;
     for kind in [1,2] {
         let mut pass=false;
-        for &phase in &phases {
-            match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,phase) {
+        let mut calibration=Timing::default();
+        match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,0,&mut calibration) {
+            Some(true)=>pass=true,
+            Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
+            None=>{}
+        }
+        let offsets=guided_offsets(&calibration);
+        println!("GUIDED kind={kind} offsets_cycles={offsets:?} from={calibration:?}");
+        for phase in offsets {
+            if pass {break;}
+            let mut measured=Timing::default();
+            match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,phase,&mut measured) {
                 Some(true)=>{pass=true;break;}
                 Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
                 None=>{}

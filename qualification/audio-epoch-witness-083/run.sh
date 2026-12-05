@@ -24,7 +24,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = 31c2e3397d4d7b38b4536360affa972b4d1f099f
+test "$(git -C "$ROOT" rev-parse HEAD^)" = c3e447146c270fda9a9dac2c48f57935ec2d77db
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -38,6 +38,13 @@ git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP/source"
 python3 "$HERE/prepare_platform.py" "$TMP/source"
 python3 "$HERE/prepare_config_epoch.py" "$TMP/source"
 python3 "$HERE/prepare_ota_epoch.py" "$TMP/source"
+# Capture relevant exact-source IRQ scheduling excerpts, not a priority inference.
+{
+    printf '%s\n' 'Dinghy IRQ registration/mask and vector excerpts:'
+    grep -nEi 'irq|interrupt|priority|\bcli\b|\bsti\b' "$TMP/source/firmware/hal/fm1_vec.S" "$TMP/source/firmware/hal/fm1_isr.S" "$TMP/source/firmware/src/platform.c" "$TMP/source/firmware/hal/fm1_flash.h" || true
+    printf '%s\n' 'Pinned emulator IRQ scheduling excerpts:'
+    grep -RInE --include='*.rs' 'fn (.*irq|.*interrupt)|irq_priority|irq_pending|interrupt_mask|interrupt_enabled|pending_irq|irq_mask|global_irq|\bRETI\b' "$TMP/emu/crates/fm1-soc/src" "$TMP/emu/crates/fm1-core/src" || true
+} > "$RES/irq-source-excerpts.txt"
 cp "$PLATFORM/ecophon_app.c" "$TMP/source/firmware/src/dinghy.c"
 # Compile-time layout guards; exact XIP hash below also guards generated runtime.
 cat >> "$TMP/source/firmware/src/dinghy.c" <<'LAYOUT'
@@ -101,7 +108,7 @@ cargo build --release --offline --manifest-path "$TMP/harness/Cargo.toml" 2>&1 |
 # The target build must exactly match the already qualified PLATFORM081 XIP.
 printf '%s  %s\n' 72073996b72a42218c4a169a45b1abfb0f14c8b20648e114af003108f7c5b981 "$TMP/ecophon.xip.bin" | sha256sum -c -
 status=0
-VW_EDGE_DIAGNOSTIC=1 timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" "$AUDIO" "$AUDIO_SIZE" "$SESSION_OFFSET" "$IN_AUDIO" > "$RES/probe.txt" 2>&1 || status=$?
+timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" "$AUDIO" "$AUDIO_SIZE" "$SESSION_OFFSET" "$IN_AUDIO" > "$RES/probe.txt" 2>&1 || status=$?
 cat "$RES/probe.txt"
 echo "$status" > "$RES/exit-status.txt"
 if [ "$status" = 0 ] && grep -q '^PASS actual audio-first receipt retirement and configuration cancellation' "$RES/probe.txt"; then
