@@ -69,7 +69,7 @@ graphField.onpointerup=graphField.onpointercancel=graphField.onlostpointercaptur
 const chordShapes=[['Major 7',[0,4,7,11]],['Minor 7',[0,3,7,10]],['Sus 7',[0,5,7,10]],['Quartal',[0,5,10,15]],['Open fifth',[0,7,12]]];
 const chordPanel=document.createElement('div');chordPanel.className='panel';
 const chordTitle=document.createElement('h2');chordTitle.textContent='Performance chord pads';
-const chordHelp=document.createElement('p');chordHelp.className='small';chordHelp.textContent='Hold a pad to play its voicing; release to let it decay or hold with the pedal. Use the root and inversion selectors, then morph the resonance network. Four-voice limit and normal voice stealing apply.';
+const chordHelp=document.createElement('p');chordHelp.className='small';chordHelp.textContent='Hold a pad to play its voicing; release to let it decay or hold with the pedal. Use the root and inversion selectors, then morph the resonance network. Four-voice limit and normal voice stealing apply. Hold number keys 1–5 (top row) to play the five pads while dragging the expression field.';
 const chordRow=document.createElement('div');chordRow.className='row';
 function chordSelect(label,values){const wrap=document.createElement('label'),s=document.createElement('select');const t=document.createElement('span');t.textContent=label+' ';wrap.append(t,s);for(const [i,name] of values.entries()){const o=document.createElement('option');o.value=String(i);o.textContent=name;s.append(o);}s.value='0';chordRow.append(wrap);return s;}
 const chordRoot=chordSelect('Root',names),chordInversion=chordSelect('Inversion',['Root','First','Second','Third']);
@@ -99,3 +99,14 @@ for(const [i,[label,shape]] of chordShapes.entries()){
  chordButtons.push(b);chordRow.append(b);
 }
 chordPanel.append(chordTitle,chordHelp,chordRow);$('keys').parentElement.append(chordPanel);
+
+// Momentary number-row chords use the existing per-note ownership contract.
+function shortcutIndex(code){return /^Digit[1-5]$/.test(code)?Number(code.slice(-1))-1:-1;}
+window.addEventListener('keydown',e=>{
+ const i=shortcutIndex(e.code);
+ if(i<0||!node||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.target.matches('input,select,textarea,[contenteditable]:not([contenteditable=false])')||e.target.isContentEditable)return;
+ e.preventDefault();if(!e.repeat)chordPress('chord-shortcut-'+i,chordShapes[i][1]);
+});
+window.addEventListener('keyup',e=>{
+ const i=shortcutIndex(e.code);if(i>=0)chordRelease('chord-shortcut-'+i);
+});
