@@ -42,6 +42,29 @@ morphSlider.oninput=applyGraphMorph;morphApply.onclick=applyGraphMorph;
 const morphRange=document.createElement('label');morphRange.className='ctl';morphRange.append(morphReadout,morphSlider);
 morphPanel.append(morphTitle,morphHelp,morphControls,morphRange,morphApply);$('topologies').parentElement.append(morphPanel);
 
+// Two-dimensional expression without flattening the captured resonance network.
+// One bounded message applies both axes at the same worklet command boundary.
+const graphField=document.createElement('div'),graphDot=document.createElement('span'),graphStatus=document.createElement('p');
+graphField.id='graph-expression';graphField.style.cssText='position:relative;height:150px;touch-action:none;cursor:crosshair;border:1px solid #5a7582;border-radius:8px;background:linear-gradient(135deg,#233149,#426b62)';
+graphField.setAttribute('aria-label','Graph morph and contact expression field');
+graphDot.style.cssText='position:absolute;display:none;width:14px;height:14px;background:white;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none';
+graphStatus.className='small';graphStatus.textContent='Drag: left A / right B; up increases contact A for the selected body or all bodies. Marker shows last gesture, not live state. Keyboard: use the morph and Contact A sliders.';
+graphField.append(graphDot);morphPanel.append(graphStatus,graphField);
+function graphExpressionAt(t,c){
+ if(![t,c].every(v=>Number.isInteger(v)&&v>=0&&v<=127))return false;
+ const v=graphMorphEnds[0].map((a,k)=>Math.round((a*(127-t)+graphMorphEnds[1][k]*t)/127)),rows=[];
+ if(v.some((x,k)=>x!==links[k])){links=v;bridge=Math.round(v.reduce((a,b)=>a+b,0)/6);rows.push(...linkRows());}
+ for(let i=0;i<4;i++)if((slot<0||slot===i)&&bodies[i].contactA!==c){bodies[i].contactA=c;rows.push([6,i,0,c,0]);}
+ if(rows.length)send(rows);
+ morphSlider.value=String(t);morphReadout.textContent='Last applied: '+t+'/127';refresh();
+ graphDot.style.display='block';graphDot.style.left=t/127*100+'%';graphDot.style.top=(1-c/127)*100+'%';return true;
+}
+let graphPointer=null;
+function graphGesture(e){const b=graphField.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;const quant=v=>Math.round(Math.max(0,Math.min(1,v))*127);graphExpressionAt(quant((e.clientX-b.left)/b.width),quant(1-(e.clientY-b.top)/b.height));}
+graphField.onpointerdown=e=>{if(graphPointer!==null||e.button!==0)return;e.preventDefault();graphField.setPointerCapture(e.pointerId);graphPointer=e.pointerId;graphGesture(e);};
+graphField.onpointermove=e=>{if(e.pointerId===graphPointer)graphGesture(e);};
+graphField.onpointerup=graphField.onpointercancel=graphField.onlostpointercapture=e=>{if(e.pointerId===graphPointer)graphPointer=null;};
+
 // Momentary chord pads share the normal key ownership and pedal lifecycle.
 const chordShapes=[['Major 7',[0,4,7,11]],['Minor 7',[0,3,7,10]],['Sus 7',[0,5,7,10]],['Quartal',[0,5,10,15]],['Open fifth',[0,7,12]]];
 const chordPanel=document.createElement('div');chordPanel.className='panel';
