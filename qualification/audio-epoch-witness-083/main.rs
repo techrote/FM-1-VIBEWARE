@@ -126,7 +126,7 @@ fn positive(image:&[u8],panel:u32)->bool{
 // A pending-at-start request is NOT proof that the EP0 transition won.
 // Require the epoch to change while the receipt is still pending or retired,
 // reject any observed post-epoch application, and compare actual PCM.
-fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_offset:u32,kind:u8,phase:u64)->Option<bool>{
+fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_offset:u32,in_audio:u32,kind:u8,phase:u64)->Option<bool>{
     let mut m=boot(image);advance(&mut m,10+phase);
     let start=m.soc.periph.audio.len();
     let prior=generation(&m,epoch);
@@ -167,12 +167,14 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
         if e!=prior && s==6 {
             retired=true;
             // Foreground close consumes under IRQ exclusion. Require the
-            // actual audio callback PC while the panel session is still live.
+            // exact audio ISR PC and existing volatile audio-owner flag while the
+            // panel session is still live. app_audio is inlined in this ELF.
             let pc=m.cpu.pc;
             let session=m.soc.ram.read32(panel-RAM_BASE+session_offset);
-            if !audio_first && session!=0 && (audio_lo..audio_hi).contains(&pc) {
+            let audio_active=m.soc.ram.read8(in_audio-RAM_BASE)==1;
+            if !audio_first && last_state==1 && session!=0 && audio_active && (audio_lo..audio_hi).contains(&pc) {
                 audio_first=true;
-                println!("AUDIO_FIRST kind={kind} phase={phase} epoch={e} pc={pc:08x} session={session} receipt={s}");
+                println!("AUDIO_FIRST kind={kind} phase={phase} epoch={e} pc={pc:08x} session={session} receipt={s} in_audio={audio_active}");
             }
         }
         last_state=s;last_epoch=e;
@@ -209,16 +211,18 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
     if audio_first {Some(true)} else {None}
 }
 fn main(){
-    let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),7);
+    let args:Vec<String>=std::env::args().collect();assert_eq!(args.len(),8);
     let image=fs::read(&args[1]).expect("emulator-only XIP");
     let panel=u32::from_str_radix(&args[2],16).expect("exact ELF panel symbol");
     let epoch=u32::from_str_radix(&args[3],16).expect("exact ELF epoch symbol");
-    let audio_lo=u32::from_str_radix(&args[4],16).expect("exact ELF callback symbol");
-    let audio_size=u32::from_str_radix(&args[5],16).expect("exact ELF callback size");
+    let audio_lo=u32::from_str_radix(&args[4],16).expect("exact ELF audio ISR symbol");
+    let audio_size=u32::from_str_radix(&args[5],16).expect("exact ELF audio ISR size");
     let session_offset:u32=args[6].parse().expect("compiler-checked panel session offset");
     assert!(session_offset <= 144 && session_offset % 4 == 0);
+    let in_audio=u32::from_str_radix(&args[7],16).expect("exact ELF audio owner flag");
+    assert!((RAM_BASE..RAM_BASE+0x100000).contains(&in_audio));
     assert!(audio_size>0);let audio_hi=audio_lo.checked_add(audio_size).expect("callback range");
-    println!("CALLBACK range={audio_lo:08x}..{audio_hi:08x}");
+    println!("AUDIO_ISR range={audio_lo:08x}..{audio_hi:08x} in_audio={in_audio:08x}");
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&panel));
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&epoch));
     assert!(positive(&image,panel),"positive mapped audio control");
@@ -226,7 +230,7 @@ fn main(){
     for kind in [1,2] {
         let mut pass=false;
         for phase in 0..16 {
-            match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,kind,phase) {
+            match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,phase) {
                 Some(true)=>{pass=true;break;}
                 Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
                 None=>{}
