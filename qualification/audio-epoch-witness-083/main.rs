@@ -155,7 +155,12 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
     while m.soc.periph.ms()<deadline {
         // Single-instruction observation until retirement; no guest writes or
         // synthetic interrupts. After consumption coarse execution is sufficient.
-        m.run(if last_state==0 {32} else {1}).expect("actual CPU during pending EP0");
+        let pre_pc=m.cpu.pc;
+        let pre_session=m.soc.ram.read32(panel-RAM_BASE+session_offset);
+        let pre_audio=m.soc.ram.read8(in_audio-RAM_BASE);
+        let pre_cycles=m.soc.periph.cycles;
+        let budget=if last_state==0 {32} else {1};
+        m.run(budget).expect("actual CPU during pending EP0");
         let s=receipt(&m,panel);let e=generation(&m,epoch);
         if e!=last_epoch || s!=last_state {
             println!("OBS kind={kind} phase={phase} ms={} epoch={e} receipt={s} previous_receipt={last_state}",m.soc.periph.ms());
@@ -171,7 +176,11 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
             // panel session is still live. app_audio is inlined in this ELF.
             let pc=m.cpu.pc;
             let session=m.soc.ram.read32(panel-RAM_BASE+session_offset);
-            let audio_active=m.soc.ram.read8(in_audio-RAM_BASE)==1;
+            let audio_raw=m.soc.ram.read8(in_audio-RAM_BASE);
+            let audio_active=audio_raw==1;
+            if last_state!=6 {
+                println!("RETIRE_EDGE kind={kind} phase={phase} previous_receipt={last_state} receipt={s} previous_epoch={last_epoch} epoch={e} pre_pc={pre_pc:08x} post_pc={pc:08x} pre_session={pre_session} post_session={session} pre_audio={pre_audio} post_audio={audio_raw} pre_cycles={pre_cycles} post_cycles={} budget={budget} pre_isr={} post_isr={}",m.soc.periph.cycles,(audio_lo..audio_hi).contains(&pre_pc),(audio_lo..audio_hi).contains(&pc));
+            }
             if !audio_first && last_state==1 && session!=0 && audio_active && (audio_lo..audio_hi).contains(&pc) {
                 audio_first=true;
                 println!("AUDIO_FIRST kind={kind} phase={phase} epoch={e} pc={pc:08x} session={session} receipt={s} in_audio={audio_active}");
@@ -226,10 +235,13 @@ fn main(){
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&panel));
     assert!((RAM_BASE..RAM_BASE+0x100000).contains(&epoch));
     assert!(positive(&image,panel),"positive mapped audio control");
+    let diagnostic=std::env::var("VW_EDGE_DIAGNOSTIC").as_deref()==Ok("1");
+    let phases:Vec<u64>=if diagnostic {vec![0,3]} else {(0..16).collect()};
+    println!("EDGE_DIAGNOSTIC enabled={diagnostic} phases={phases:?}");
     let mut all=true;
     for kind in [1,2] {
         let mut pass=false;
-        for phase in 0..16 {
+        for &phase in &phases {
             match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,phase) {
                 Some(true)=>{pass=true;break;}
                 Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}

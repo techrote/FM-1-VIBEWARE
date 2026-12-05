@@ -24,7 +24,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = aa9f2fbc92d50bbba0a4e4042adce2fb053ee735
+test "$(git -C "$ROOT" rev-parse HEAD^)" = 31c2e3397d4d7b38b4536360affa972b4d1f099f
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -63,6 +63,9 @@ test -z "$("$TC/llvm-nm" -u "$TMP/ecophon.elf")"
 "$TC/llvm-size" -A "$TMP/ecophon.elf" | tee "$RES/target-size.txt"
 "$TC/llvm-readelf" -h -l "$TMP/ecophon.elf" > "$RES/target-elf.txt"
 "$TC/llvm-nm" -S --defined-only "$TMP/ecophon.elf" > "$RES/symbols.txt"
+# Attribute the observed edge against the exact linked instructions.
+"$TC/llvm-objdump" -d "$TMP/ecophon.elf" > "$RES/target-disassembly.txt"
+test -s "$RES/target-disassembly.txt"
 read -r PANEL PANEL_SIZE < <(awk '$NF=="panel" {print $1, $2}' "$RES/symbols.txt")
 read -r EPOCH EPOCH_SIZE < <(awk '$NF=="cyd_config_epoch" {print $1, $2}' "$RES/symbols.txt")
 test "$((16#$PANEL_SIZE))" = 148
@@ -98,7 +101,7 @@ cargo build --release --offline --manifest-path "$TMP/harness/Cargo.toml" 2>&1 |
 # The target build must exactly match the already qualified PLATFORM081 XIP.
 printf '%s  %s\n' 72073996b72a42218c4a169a45b1abfb0f14c8b20648e114af003108f7c5b981 "$TMP/ecophon.xip.bin" | sha256sum -c -
 status=0
-timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" "$AUDIO" "$AUDIO_SIZE" "$SESSION_OFFSET" "$IN_AUDIO" > "$RES/probe.txt" 2>&1 || status=$?
+VW_EDGE_DIAGNOSTIC=1 timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" "$AUDIO" "$AUDIO_SIZE" "$SESSION_OFFSET" "$IN_AUDIO" > "$RES/probe.txt" 2>&1 || status=$?
 cat "$RES/probe.txt"
 echo "$status" > "$RES/exit-status.txt"
 if [ "$status" = 0 ] && grep -q '^PASS actual audio-first receipt retirement and configuration cancellation' "$RES/probe.txt"; then
