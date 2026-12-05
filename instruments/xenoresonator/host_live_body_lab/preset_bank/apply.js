@@ -59,8 +59,24 @@ function graphExpressionAt(t,c){
  morphSlider.value=String(t);morphReadout.textContent='Last applied: '+t+'/127';refresh();
  graphDot.style.display='block';graphDot.style.left=t/127*100+'%';graphDot.style.top=(1-c/127)*100+'%';return true;
 }
+// Alternate axis: scale the interpolated six-link shape without touching body preparation.
+const graphAxis=document.createElement('select');graphAxis.setAttribute('aria-label','Graph expression vertical axis');
+for(const [value,label] of [['contact','Contact A'],['strength','Network strength']]){const o=document.createElement('option');o.value=value;o.textContent=label;graphAxis.append(o);}graphAxis.value='contact';
+const strengthSlider=document.createElement('input');strengthSlider.type='range';strengthSlider.min=0;strengthSlider.max=127;strengthSlider.step=1;strengthSlider.value=127;strengthSlider.setAttribute('aria-label','Network strength');
+const strengthLabel=document.createElement('label');strengthLabel.className='ctl';strengthLabel.textContent='Apply network strength at staged morph position';strengthLabel.append(strengthSlider);
+const axisRow=document.createElement('label');axisRow.textContent='Vertical axis ';axisRow.append(graphAxis);morphPanel.append(axisRow,strengthLabel);
+function graphStrengthAt(t,c){
+ if(![t,c].every(v=>Number.isInteger(v)&&v>=0&&v<=127))return false;
+ const v=graphMorphEnds[0].map((a,k)=>Math.round(Math.round((a*(127-t)+graphMorphEnds[1][k]*t)/127)*c/127));
+ if(v.some((x,k)=>x!==links[k]))setLinks(v);
+ morphSlider.value=String(t);strengthSlider.value=String(c);morphReadout.textContent='Last applied: '+t+'/127 × '+c+'/127';
+ if(graphAxis.value==='strength'){graphDot.style.display='block';graphDot.style.left=t/127*100+'%';graphDot.style.top=(1-c/127)*100+'%';}else graphDot.style.display='none';
+ return true;
+}
+strengthSlider.oninput=()=>graphStrengthAt(+morphSlider.value,+strengthSlider.value);
 let graphPointer=null;
-function graphGesture(e){const b=graphField.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;const quant=v=>Math.round(Math.max(0,Math.min(1,v))*127);graphExpressionAt(quant((e.clientX-b.left)/b.width),quant(1-(e.clientY-b.top)/b.height));}
+graphAxis.onchange=()=>{graphPointer=null;graphDot.style.display='none';graphStatus.textContent=graphAxis.value==='strength'?'Drag: left A / right B; up increases the six-link network strength. Zero isolates bodies; full strength restores the interpolated shape. Marker shows last gesture. Keyboard: use morph position then Network strength. The ordinary morph slider and Contact A field apply full-strength links; strength is a staged gesture, not a persistent multiplier.':'Drag: left A / right B; up increases contact A for the selected body or all bodies. Marker shows last gesture, not live state. Keyboard: use the morph and Contact A sliders.';};
+function graphGesture(e){const b=graphField.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;const quant=v=>Math.round(Math.max(0,Math.min(1,v))*127);(graphAxis.value==='strength'?graphStrengthAt:graphExpressionAt)(quant((e.clientX-b.left)/b.width),quant(1-(e.clientY-b.top)/b.height));}
 graphField.onpointerdown=e=>{if(graphPointer!==null||e.button!==0)return;e.preventDefault();graphField.setPointerCapture(e.pointerId);graphPointer=e.pointerId;graphGesture(e);};
 graphField.onpointermove=e=>{if(e.pointerId===graphPointer)graphGesture(e);};
 graphField.onpointerup=graphField.onpointercancel=graphField.onlostpointercapture=e=>{if(e.pointerId===graphPointer)graphPointer=null;};
