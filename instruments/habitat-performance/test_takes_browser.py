@@ -102,6 +102,67 @@ def main(archive):
                 await new Promise(resolve=>setTimeout(resolve,0))}""",saved.read_text())
             assert page.evaluate("take")==newer
             assert page.evaluate("document.querySelector('#status').textContent")=="Take sealed"
+            # Revision Studio: exact built-in journal, cache replacement, refusal and import fencing.
+            page.locator('#revisionLibrarySelect').select_option('0')
+            page.locator('#revisionLoad').click()
+            original=page.evaluate('take')
+            assert original['seed']==41027 and original['frames']==576000
+            assert page.evaluate('pcm.length===take.frames*5 && !!audioUrl')
+            assert page.evaluate('()=>[...library].every(x=>renderTake(x.take,wasm,256).length===x.take.frames*5)')
+            idx=next(i for i,e in enumerate(original['events']) if e[1]==4)
+            page.locator('#revisionEvents').select_option(str(idx))
+            page.evaluate("""()=>{window.retiredAudio=[];const revoke=URL.revokeObjectURL.bind(URL);
+                URL.revokeObjectURL=u=>{window.retiredAudio.push(u);revoke(u)};
+                window.beforeRevision=audioUrl;window.beforePCM=pcm}""")
+            page.locator('#revisionValue').fill('0')
+            page.locator('#revisionApply').click()
+            edited=page.evaluate('take')
+            expected=json.loads(json.dumps(original));expected['events'][idx][2]=0
+            assert edited==expected
+            assert page.evaluate('audioUrl!==beforeRevision && retiredAudio.includes(beforeRevision) && pcm!==beforePCM')
+            assert page.evaluate('()=>{const p=renderTake(take,wasm,37);return pcm.every((x,i)=>x===p[i])}')
+            page.evaluate('window.validURL=audioUrl;window.validPCM=pcm;window.validSerial=importSerial')
+            page.locator('#revisionValue').fill('128')
+            page.locator('#revisionApply').click()
+            assert page.evaluate('take')==edited
+            assert page.evaluate('audioUrl===validURL && pcm===validPCM && importSerial===validSerial')
+            assert 'refused' in page.locator('#revisionStatus').inner_text().lower()
+            page.locator('#revisionUndo').click()
+            assert page.evaluate('take')==original and page.locator('#revisionUndo').is_disabled()
+            page.locator('#revisionTranspose').fill('5')
+            page.locator('#revisionShift').click()
+            shifted=page.evaluate('take')
+            expected=json.loads(json.dumps(original))
+            for e in expected['events']:
+                if e[1] in (0,1):e[2]+=5
+            assert shifted==expected
+            ti=next(i for i,e in enumerate(shifted['events']) if e[1]==6 and i>0 and shifted['events'][i-1][0]<e[0]<shifted['events'][i+1][0])
+            page.locator('#revisionEvents').select_option(str(ti))
+            page.locator('#revisionFrame').fill(str(shifted['events'][ti][0]+1))
+            page.locator('#revisionApply').click()
+            expected['events'][ti][0]+=1
+            assert page.evaluate('take')==expected
+            with page.expect_download() as dl: page.locator('#monitor').click()
+            revised=pathlib.Path(tmp)/'revised.wav';dl.value.save_as(revised)
+            assert revised.stat().st_size==44+4*expected['frames']
+            # An import begun before a successful revision must not replace the new take.
+            page.evaluate("""()=>{window.originalText=File.prototype.text;
+                File.prototype.text=function(){return new Promise(resolve=>{window.resolveRevisionImport=resolve})}}""")
+            page.locator('#open').set_input_files(saved)
+            page.wait_for_function("typeof window.resolveRevisionImport==='function'")
+            page.locator('#revisionLibrarySelect').select_option('1')
+            page.locator('#revisionLoad').click()
+            latest=page.evaluate('take')
+            assert latest['seed']==991 and latest['frames']==480000
+            page.evaluate("""async raw=>{window.resolveRevisionImport(raw);File.prototype.text=window.originalText;
+                await new Promise(resolve=>setTimeout(resolve,0))}""",saved.read_text())
+            assert page.evaluate('take')==latest
+            page.locator('#start').click()
+            page.wait_for_function("phase==='live' && ready")
+            assert page.locator('#revisionLoad').is_disabled()
+            page.locator('#finish').click()
+            page.wait_for_function("phase==='idle'")
+            assert page.locator('#revisionUndo').is_disabled() and page.evaluate('pcm===null && audioUrl===null')
             assert not errors,errors
             browser.close()
             print(json.dumps({"frames":t["frames"],"events":len(t["events"]),"actual_browser":"PASS","replay_partitions":[37,256]}))

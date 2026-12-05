@@ -29,12 +29,13 @@ def build(output, clang):
         html = (HERE/"takes_live.html").read_text(encoding="utf-8")
         for marker,data in {"__WASM__":base64.b64encode(wasm).decode("ascii"),
                             "__WORKLET__":(d/"takes_worklet.js").read_text(encoding="ascii"),
-                            "__REPLAY__":(d/"takes_replay.js").read_text(encoding="ascii")}.items():
+                            "__REPLAY__":(d/"takes_replay.js").read_text(encoding="ascii"),
+                            "__REVISION__":(HERE/"takes_revision.js").read_text(encoding="utf-8")}.items():
             if html.count(marker)!=1 or "</script" in data.lower(): raise RuntimeError("unsafe template insertion")
             html=html.replace(marker,data)
         payload["Habitat Takes.html"]=html.encode("utf-8")
         payload["takes.wasm"]=wasm
-        for name in ("takes_live.html","build_takes.py","build_evaluator.py","render_score.py","test_takes_browser.py"):
+        for name in ("takes_live.html","build_takes.py","build_evaluator.py","render_score.py","test_takes_browser.py","takes_revision.js"):
             payload["source/"+name]=(HERE/name).read_bytes()
         payload["source/string.h"]=(d/"string.h").read_bytes()
         payload["START.txt"]=b"Extract all files; open Habitat Takes.html in Chromium. Start take, toggle notes and controls, Finish, Save JSON or Render. No hardware/firmware. Browser qualification is separate.\n"
