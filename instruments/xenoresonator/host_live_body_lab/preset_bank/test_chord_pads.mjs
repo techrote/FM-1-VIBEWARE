@@ -45,6 +45,18 @@ function trial(mode,part){
  run('spaceOwned=true;updatePedal();chordButtons[0].onkeyup(key);spaceOwned=false;updatePedal();');assert.equal(run('pedal'),false);
  run('reset();');
  const shortcut=(type,code,extra={})=>{const ev={code,target:{matches:()=>false},preventDefault(){this.defaultPrevented=true;},...extra};for(const fn of listeners[type])fn(ev);return ev;};
+ // Ordinary note and pedal acquisition must not hijack editor/OS shortcuts.
+ for(const extra of [{ctrlKey:true},{altKey:true},{metaKey:true},{shiftKey:true},{isComposing:true},{repeat:true},{target:{matches:()=>true}},{target:{matches:()=>false,isContentEditable:true}},{defaultPrevented:true}]){
+  const before=messages.length;
+  for(const code of ['KeyA','Space']){shortcut('keydown',code,extra);assert.equal(run('held.size'),0,`unexpected note acquisition: ${JSON.stringify(extra)}`);assert.equal(run('pedal'),false);}
+  assert.equal(messages.length,before);
+ }
+ assert(shortcut('keydown','KeyA').defaultPrevented);assert.deepEqual(json('[...held.values()]'),[48]);
+ assert.equal(p.e.live_state(0),3);
+ shortcut('keydown','KeyA',{repeat:true});assert.equal(messages.filter(r=>r[1]===0).length,1);
+ shortcut('keydown','Space');shortcut('keyup','KeyA',{ctrlKey:true,target:{matches:()=>true}});assert.equal(run('held.size'),0);assert.equal(p.e.live_state(0),2);
+ shortcut('keyup','Space',{isComposing:true,target:{matches:()=>true}});assert.equal(run('pedal'),false);assert.equal(p.e.live_state(0),1);
+ run('panic();reset();');
  // Actual number-key handlers: ignored input, modifiers and repeat; shared ownership and focus-independent release.
  for(const extra of [{ctrlKey:true},{altKey:true},{metaKey:true},{shiftKey:true},{isComposing:true},{repeat:true},{target:{matches:()=>true}},{target:{matches:()=>false,isContentEditable:true}},{defaultPrevented:true}]){
   shortcut('keydown','Digit1',extra);assert.equal(run('held.size'),0);

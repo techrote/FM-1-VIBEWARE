@@ -104,7 +104,7 @@ chordPanel.append(chordTitle,chordHelp,chordRow);$('keys').parentElement.append(
 function shortcutIndex(code){return /^Digit[1-5]$/.test(code)?Number(code.slice(-1))-1:-1;}
 window.addEventListener('keydown',e=>{
  const i=shortcutIndex(e.code);
- if(i<0||!node||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.target.matches('input,select,textarea,[contenteditable]:not([contenteditable=false])')||e.target.isContentEditable)return;
+ if(i<0||!node||ignoresPerformanceKey(e))return;
  e.preventDefault();if(!e.repeat)chordPress('chord-shortcut-'+i,chordShapes[i][1]);
 });
 window.addEventListener('keyup',e=>{
