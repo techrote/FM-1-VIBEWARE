@@ -24,7 +24,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = 1bb5ff6bb754f52b65334a50d48739838c62bb7d
+test "$(git -C "$ROOT" rev-parse HEAD^)" = 2a332ef2e5310d68a681dec64a77bf32698201c2
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -120,12 +120,18 @@ status=0
 timeout 600 "$TMP/harness/target/release/ecophon-config-probe" "$TMP/ecophon.xip.bin" "$PANEL" "$EPOCH" "$AUDIO" "$AUDIO_SIZE" "$SESSION_OFFSET" "$IN_AUDIO" > "$RES/probe.txt" 2>&1 || status=$?
 cat "$RES/probe.txt"
 echo "$status" > "$RES/exit-status.txt"
-if [ "$status" = 0 ] && grep -q '^PASS actual audio-first receipt retirement and configuration cancellation' "$RES/probe.txt"; then
-  echo 'PASS: actual audio-first receipt retirement and configuration cancellation' | tee "$RES/verdict.txt"
-elif [ "$status" = 1 ] && grep -q '^FAIL actual post-epoch' "$RES/probe.txt"; then
-  echo 'FAIL: actual post-epoch application or stale session' | tee "$RES/verdict.txt"
-  exit 1
+# Require a unique verdict for every missing phase, not just a success marker.
+if [ "$status" = 0 ] && grep -qx 'PASS missing original phase rows' "$RES/probe.txt"; then
+  python3 - "$RES/probe.txt" <<'PHASES'
+import re, sys
+from pathlib import Path
+rows = re.findall(r'^PHASE_VERDICT kind=(\d+) phase=(\d+) .* pass=(true|false)$', Path(sys.argv[1]).read_text(), re.M)
+expected={(k,p) for k in (1,2) for p in range(1,16)}
+assert len(rows)==30 and {(int(k),int(p)) for k,p,_ in rows}==expected
+assert all(ok=='true' for _,_,ok in rows)
+PHASES
+  echo 'PASS: 30 missing original phase rows (phase-zero applicability remains QA-owned)' | tee "$RES/verdict.txt"
 else
-  echo 'UNQUALIFIED: pending boundary not reached, inconclusive PCM, or incomplete execution' | tee "$RES/verdict.txt"
+  echo 'UNQUALIFIED: missing, failed or ambiguous phase rows' | tee "$RES/verdict.txt"
   exit 2
 fi
