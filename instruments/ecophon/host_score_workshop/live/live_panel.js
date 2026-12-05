@@ -34,16 +34,36 @@ const blendStatus=document.createElement('output'),blendRow=document.createEleme
 blendSlider.type='range';blendSlider.min='0';blendSlider.max='100';blendSlider.step='1';blendSlider.value='0';blendSlider.setAttribute('aria-label','Habitat blend percent');
 const blendReadout=document.createElement('output');blendReadout.textContent='Not applied';blendRow.append('Habitat blend A → B ',blendSlider,' ',blendReadout);
 function showEnds(){blendStatus.textContent='A: '+ends[0].join(' / ')+' · B: '+ends[1].join(' / ');}
-function blendAt(t){
-  if(!Number.isInteger(t)||t<0||t>100)return;
+function blendAt(t,feedback=100){
+  if(![t,feedback].every(x=>Number.isInteger(x)&&x>=0&&x<=100))return;
   const v=ends[0].map((a,i)=>i===5?(t<50?a:ends[1][i]):Math.round((a*(100-t)+ends[1][i]*t)/100));
+  v[4]=Math.round(v[4]*feedback/100);
   sliders.forEach(({s,v:out},i)=>{s.value=String(v[i]);out.textContent=s.value;});send();
-  blendSlider.value=String(t);blendReadout.textContent='Last applied: '+t+'%';
+  blendSlider.value=String(t);blendReadout.textContent='Last applied: '+t+'%'+(feedback===100?'':' · feedback trim '+feedback+'%');
 }
 blend.append(blendTitle,blendHelp);
 for(const i of [0,1]){const b=document.createElement('button');b.textContent='Capture habitat '+(i?'B':'A');b.onclick=()=>{ends[i]=values().slice(0,7);showEnds();blendReadout.textContent='Endpoints changed; apply blend';};blend.append(b);}
 const blendApply=document.createElement('button');blendApply.textContent='Apply habitat blend';blendApply.onclick=blendSlider.oninput=()=>blendAt(Number(blendSlider.value));
 blend.append(blendStatus,blendRow,blendApply);panel.append(blend);showEnds();
+// Two-axis local expression: one atomic requested-control update per gesture.
+const expression=document.createElement('div'),expressionHelp=document.createElement('p'),field=document.createElement('div'),marker=document.createElement('span');
+expressionHelp.textContent='Habitat expression: left A / right B; up restores the interpolated feedback strength, down attenuates it to zero. The marker shows the last gesture, not engine telemetry. The ordinary blend slider restores full interpolated feedback; keyboard users can use the blend and Feedback strength sliders. Setup JSON stores the blend position, not this temporary trim; score capture stores the actual requested controls.';
+field.id='eco-habitat-expression';field.setAttribute('aria-label','Habitat blend and feedback expression');
+field.setAttribute('style','position:relative;height:150px;touch-action:none;cursor:crosshair;border:1px solid #708c89;border-radius:8px;background:linear-gradient(135deg,#29354b,#326c57)');
+const markerStyle='position:absolute;width:14px;height:14px;border-radius:50%;background:white;transform:translate(-50%,-50%);pointer-events:none';
+marker.setAttribute('style',markerStyle+';display:none');
+field.append(marker);expression.append(expressionHelp,field);blend.append(expression);
+let pointer=null;
+function gesture(e){
+  const b=field.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;
+  const quant=x=>Math.round(Math.max(0,Math.min(1,x))*100),t=quant((e.clientX-b.left)/b.width),f=quant(1-(e.clientY-b.top)/b.height);
+  if(!Number.isFinite(t)||!Number.isFinite(f))return;
+  blendAt(t,f);marker.setAttribute('style',markerStyle+';left:'+t+'%;top:'+(100-f)+'%');
+}
+field.onpointerdown=e=>{if(pointer!==null||e.button!==0)return;e.preventDefault();field.setPointerCapture(e.pointerId);pointer=e.pointerId;gesture(e);};
+field.onpointermove=e=>{if(e.pointerId===pointer)gesture(e);};
+field.onpointerup=field.onpointercancel=field.onlostpointercapture=e=>{if(e.pointerId===pointer)pointer=null;};
+
 // Factory performance preparations: local controls, never a transport or telemetry change.
 const factory=document.createElement('div'),factoryHelp=document.createElement('p'),factoryStatus=document.createElement('output');
 factoryHelp.textContent='Factory preparations recall both endpoints and apply A. While stopped they also select the authored seed and regime; while starting or live they preserve the current session, seed, regime and mute.';
