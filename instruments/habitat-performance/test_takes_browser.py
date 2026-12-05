@@ -42,6 +42,17 @@ def main(archive):
             page.locator('[data-note="48"]').click()
             page.locator('[data-note="55"]').click()
             page.locator("#pedal").click()
+            # Route through the actual live engine, then explicitly cancel.
+            page.locator('#routeAmount').fill('4097')
+            page.locator('#routeApply').click()
+            assert 'integer amount 0–4096' in page.locator('#message').inner_text()
+            page.locator('#routePatch').select_option('2')
+            page.locator('#routeAmount').fill('512')
+            page.locator('#routeApply').click()
+            page.wait_for_function("document.querySelector('#routeStatus').textContent==='Acknowledged request: Patch 3 / 512 per block'")
+            page.wait_for_timeout(400)
+            page.locator('#routeStop').click()
+            page.wait_for_function("document.querySelector('#routeStatus').textContent==='Routing stopped'")
             page.locator("#width").evaluate("(e)=>{e.value=64;e.dispatchEvent(new Event('input'))}")
             page.wait_for_function("flight===null && queue.length===0")
             page.wait_for_timeout(250)
@@ -56,6 +67,9 @@ def main(archive):
             assert any(e[1:]==[12,64,0,0] for e in t["events"])
             for cmd in [[7,42,56,200],[8,0,0,0],[7,224,212,36],[8,1,0,0],[9,0,0,0]]:
                 assert any(e[1:]==cmd for e in t['events']),cmd
+            assert [e[1:] for e in t['events'] if e[1]==10]==[[10,2,512,0],[10,0,0,0]]
+            assert page.locator('#routeApply').is_disabled() and page.locator('#routeStop').is_disabled()
+            assert page.locator('#routeStatus').inner_text()=='No acknowledged route'
             assert not any(e[1]==7 and e[2]==256 for e in t['events'])
             assert page.locator('#envRecall0').is_disabled() and page.locator('#envRecall1').is_disabled()
 
