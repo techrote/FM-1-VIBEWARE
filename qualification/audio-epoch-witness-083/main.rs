@@ -128,6 +128,8 @@ struct Timing {
     foreground_retire: Option<u64>,
     audio_entry: Option<u64>,
     audio_owner: Option<u64>,
+    ep0_start: Option<u64>,
+    ep0_done: Option<u64>,
 }
 fn seek_cycle(m:&mut Machine,target:u64)->bool {
     for _ in 0..4_000_000 {
@@ -159,22 +161,46 @@ fn matched_reference(image:&[u8],schedule:&[(u64,Option<u8>)],start:usize)->Opti
     }
     Some(capture(&mut m,start))
 }
-fn guided_offsets(t:&Timing)->Vec<u64>{
-    // Target measured stale-epoch window; not an assumption that scheduling shifts linearly.
-    let (Some(epoch),Some(close),Some(audio))=(t.epoch,t.foreground_retire,t.audio_entry) else{return vec![];};
-    if !(epoch<close && close<audio){return vec![];}
+// Pinned 240 MHz emulator, 1 ms USB frame, Dinghy 256 stereo frames
+// and emulator FRAME_T4=544 / T4_HZ=24 MHz. Not physical timings.
+const USB_FRAME_CYCLES:u64=240_000;
+const AUDIO_HALF_CYCLES:u64=1_392_640;
+fn guided_frames(t:&Timing)->Vec<(u64,u64,u64)> {
+    let (Some(epoch),Some(close),Some(audio),Some(start),Some(done))=
+        (t.epoch,t.foreground_retire,t.audio_entry,t.ep0_start,t.ep0_done)
+        else{return vec![];};
+    if !(epoch<close && close<audio) {return vec![];}
+    let frame=epoch/USB_FRAME_CYCLES*USB_FRAME_CYCLES;
+    if !(frame>=USB_FRAME_CYCLES && start>=frame-USB_FRAME_CYCLES &&
+         start<frame && done==frame+USB_FRAME_CYCLES) {
+        println!("INCONCLUSIVE pilot frame lattice epoch={epoch} trigger={start} done={done}");
+        return vec![];
+    }
     let window=close-epoch;
-    let delay=audio-epoch;
-    let mut v=vec![delay.saturating_sub(window/2),delay.saturating_sub(window.saturating_sub(1)),delay.saturating_sub(1)];
-    v.retain(|x|*x>0);
-    v.sort_unstable();v.dedup();v
+    let mut candidates=vec![];
+    // Forecast natural later frame coincidences, not synthetic interrupts.
+    // Actual audio entry contains variable latency; forecasts are hypotheses.
+    for k in 1..=80u64 {
+        let edge=audio+k*AUDIO_HALF_CYCLES;
+        let n=(edge-epoch)/USB_FRAME_CYCLES;
+        let shift=n*USB_FRAME_CYCLES;
+        let gap=edge-(epoch+shift);
+        if shift>0 && gap>0 && gap<=window {
+            candidates.push((shift,frame+shift,gap));
+        }
+    }
+    candidates.sort_by_key(|&(shift,_,gap)| (gap.abs_diff(window/2),shift));
+    candidates.truncate(2);
+    candidates
 }
 // Only natural timing is varied. Guest RAM is observed, never modified.
 // A pending-at-start request is NOT proof that the EP0 transition won.
 // Require the epoch to change while the receipt is still pending or retired,
 // reject any observed post-epoch application, and compare actual PCM.
-fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_offset:u32,in_audio:u32,kind:u8,phase:u64,timing:&mut Timing)->Option<bool>{
+fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_offset:u32,in_audio:u32,kind:u8,phase:u64,target_frame:Option<u64>,timing:&mut Timing)->Option<bool>{
     let mut m=boot(image);advance(&mut m,10);
+    assert_eq!(m.soc.periph.hz,240_000_000);
+    assert_eq!(m.soc.periph.cycle_ticks,1);
     let base=m.soc.periph.cycles;
     let wanted=base.checked_add(phase).expect("bounded relative cycle offset");
     if phase!=0 && !seek_cycle(&mut m,wanted) {
@@ -188,12 +214,20 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
     let deadline=m.soc.periph.ms()+100;
     let mut trigger=None;
     while m.soc.periph.ms()<deadline {
-        m.run(64).expect("actual CPU waiting for pending receipt");
+        let now=m.soc.periph.cycles;
+        if target_frame.is_some_and(|f| now>=f) {
+            println!("NOT_REACHED planned EP0 frame missed kind={kind} frame={target_frame:?} cycle={now}");
+            break;
+        }
+        m.run(if target_frame.is_some_and(|f| f-now<=1024) {1} else {64})
+            .expect("actual CPU waiting for pending receipt");
         let _=m.soc.usb.midi_take();
         let s=receipt(&m,panel);
-        if s==1 && m.soc.usb.midi_pending()==0 {
+        let now=m.soc.periph.cycles;
+        let eligible=target_frame.is_none_or(|f| now>=f-USB_FRAME_CYCLES && now<f);
+        if eligible && s==1 && m.soc.usb.midi_pending()==0 {
             if m.soc.usb.config_probe_start(Some(if kind==2{0}else{1})) {
-                trigger=Some(m.soc.periph.cycles);break;
+                trigger=Some(now);break;
             }
         }
         if [2,3,4,5,6].contains(&s){break;}
@@ -202,6 +236,8 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
         println!("NOT_REACHED kind={kind} phase={phase} pending_ep0_start=false");
         return None;
     };
+    timing.ep0_start=Some(cycles);
+    println!("EP0_START kind={kind} phase={phase} cycle={cycles} target_frame={target_frame:?}");
     let mut reached=false;let mut applied_before=false;let mut applied_after=false;
     let mut retired=false;let mut audio_first=false;let mut last_state=1u8;let mut last_epoch=prior;
     let deadline=m.soc.periph.ms()+200;
@@ -266,6 +302,7 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
             if let Some(result)=m.soc.usb.config_probe_take() {
                 assert!(result.expect("EP0 status stage failed").is_empty());
                 finished=true;
+                timing.ep0_done=Some(now);
                 println!("EP0_DONE kind={kind} phase={phase} cycle={now} pc={pc:08x} receipt={s}");
             }
         }
@@ -273,6 +310,10 @@ fn attempt(image:&[u8],panel:u32,epoch:u32,audio_lo:u32,audio_hi:u32,session_off
     }
     assert!(finished,"EP0 incomplete");
     println!("CALIBRATION kind={kind} offset_cycles={phase} timing={timing:?} post_epoch_owner={observed_owner}");
+    if let Some(frame)=target_frame {
+        let actual_frame=timing.epoch.map(|e| e/USB_FRAME_CYCLES*USB_FRAME_CYCLES);
+        println!("FRAME_RESULT kind={kind} intended={frame} observed={actual_frame:?} matched={}",actual_frame==Some(frame));
+    }
     if applied_after {println!("FAIL actual post-epoch application kind={kind}");return Some(false);}
     if kind==2 {
         schedule.push((m.soc.periph.cycles,Some(1)));
@@ -328,17 +369,17 @@ fn main(){
     for kind in [1,2] {
         let mut pass=false;
         let mut calibration=Timing::default();
-        match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,0,&mut calibration) {
+        match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,0,None,&mut calibration) {
             Some(true)=>pass=true,
             Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
             None=>{}
         }
-        let offsets=guided_offsets(&calibration);
-        println!("GUIDED kind={kind} offsets_cycles={offsets:?} from={calibration:?}");
-        for phase in offsets {
+        let frames=guided_frames(&calibration);
+        println!("GUIDED_FRAMES kind={kind} (shift,frame,predicted_gap)={frames:?} from={calibration:?}");
+        for (phase,frame,_) in frames {
             if pass {break;}
             let mut measured=Timing::default();
-            match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,phase,&mut measured) {
+            match attempt(&image,panel,epoch,audio_lo,audio_hi,session_offset,in_audio,kind,phase,Some(frame),&mut measured) {
                 Some(true)=>{pass=true;break;}
                 Some(false)=>{println!("FAIL actual post-epoch application/session kind={kind}");std::process::exit(1);}
                 None=>{}

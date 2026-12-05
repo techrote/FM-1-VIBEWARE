@@ -24,7 +24,7 @@ checkout() {
     git -C "$2" checkout --detach FETCH_HEAD
     test "$(git -C "$2" rev-parse HEAD)" = "$3"
 }
-test "$(git -C "$ROOT" rev-parse HEAD^)" = c3e447146c270fda9a9dac2c48f57935ec2d77db
+test "$(git -C "$ROOT" rev-parse HEAD^)" = 1bb5ff6bb754f52b65334a50d48739838c62bb7d
 printf 'witness=%s\nproduction=%s\ndinghy=%s\nemulator=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "994870a5843e763a15d77f6dce17189e19331bd5" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
 checkout https://github.com/joakimeriksson/fm1-emu.git "$TMP/emu" "$EMU"
@@ -45,6 +45,15 @@ python3 "$HERE/prepare_ota_epoch.py" "$TMP/source"
     printf '%s\n' 'Pinned emulator IRQ scheduling excerpts:'
     grep -RInE --include='*.rs' 'fn (.*irq|.*interrupt)|irq_priority|irq_pending|interrupt_mask|interrupt_enabled|pending_irq|irq_mask|global_irq|\bRETI\b' "$TMP/emu/crates/fm1-soc/src" "$TMP/emu/crates/fm1-core/src" || true
 } > "$RES/irq-source-excerpts.txt"
+# Exact clock/IRQ source evidence for independent scheduling adjudication.
+{
+  grep -nE 'HALF_FRAMES|HALF_WORDS|fm1_audio_init|fm1_timer5_start' "$TMP/source/firmware/src/platform.c"
+  sed -n '525,548p' "$TMP/emu/crates/fm1-core/src/lib.rs"
+  sed -n '560,582p' "$TMP/emu/crates/fm1-soc/src/machine.rs"
+  sed -n '499,501p;543,545p;641,646p;886,942p' "$TMP/emu/crates/fm1-soc/src/periph.rs"
+  grep -nE 'usb_period =|usb_next =' "$TMP/emu/crates/fm1-soc/src/lib.rs"
+  grep -nE 'config_probe_frame|config_probe_start|HostState::Configured' "$ROOT/qualification/staged-tx-witness-082/overlay.py"
+} > "$RES/frame-scheduling-source.txt"
 cp "$PLATFORM/ecophon_app.c" "$TMP/source/firmware/src/dinghy.c"
 # Compile-time layout guards; exact XIP hash below also guards generated runtime.
 cat >> "$TMP/source/firmware/src/dinghy.c" <<'LAYOUT'
