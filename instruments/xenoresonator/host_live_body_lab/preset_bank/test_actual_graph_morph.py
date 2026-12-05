@@ -96,6 +96,29 @@ with sync_playwright() as p:
     assert page.evaluate('()=>JSON.stringify([...held])')==held
     assert page.locator('#pedal').inner_text()=='Pedal on'
     audio()
+    # Strength axis changes only the topology weights, with no reset or new note.
+    page.get_by_label('Graph expression vertical axis').select_option('strength')
+    strength = page.get_by_role('slider', name='Network strength', exact=True)
+    unchanged = page.evaluate('()=>JSON.stringify({bodies,gain,velocity,held:[...held]})')
+    strength.focus()
+    page.keyboard.press('Home')
+    assert ui_links() == [0]*6
+    page.keyboard.press('End')
+    assert ui_links() == lerp(t)
+    field.scroll_into_view_if_needed()
+    box = field.bounding_box()
+    page.evaluate('()=>{morphLog.length=0}')
+    page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)
+    page.mouse.down()
+    page.mouse.up()
+    t = page.evaluate('()=>+morphSlider.value')
+    c = page.evaluate('()=>+strengthSlider.value')
+    assert 62<=t<=65 and 62<=c<=65
+    assert ui_links()==[(v*c+63)//127 for v in lerp(t)]
+    assert page.evaluate('()=>JSON.stringify({bodies,gain,velocity,held:[...held]})')==unchanged
+    assert page.evaluate('()=>morphLog.length===1 && morphLog[0].events.length===6 && morphLog[0].events.every(r=>r[0]===12)')
+    state('held')
+    audio()
     for k in "adgj":
         page.keyboard.up(k)
     state("pedal")
