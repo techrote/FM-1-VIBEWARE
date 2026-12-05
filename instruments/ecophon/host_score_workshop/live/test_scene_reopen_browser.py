@@ -106,6 +106,42 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='Ecophon reopen
     assert page.locator('#ecoSeed').input_value() == '5541'
     assert page.locator('#ecoRegime').input_value() == '0'
     assert page.get_by_label('Habitat blend percent', exact=True).input_value() == '0'
+    # Portable setup: exact JSON roundtrip, validation before mutation, live continuity.
+    import json
+    setup = page.get_by_label('User habitat setup JSON', exact=True)
+    blend_percent = page.get_by_label('Habitat blend percent', exact=True)
+    blend_percent.fill('37')
+    click('Export habitat setup')
+    saved = setup.input_value()
+    exported = json.loads(saved)
+    assert (exported['version'], exported['seed'], exported['regime'], exported['blend']) == (1, 5541, 0, 37)
+    click('Winter Migration')
+    click('Import habitat setup')
+    assert page.locator('#ecoSeed').input_value() == '5541'
+    assert page.locator('#ecoRegime').input_value() == '0'
+    assert blend_percent.input_value() == '37'
+    click('Export habitat setup')
+    assert setup.input_value() == saved
+    for bad in ('null', '[]', '{}', 'x' * 2049, json.dumps({**exported, 'blend': 101}), json.dumps({**exported, 'version': 2})):
+        setup.fill(bad)
+        click('Import habitat setup')
+        assert page.get_by_text('Invalid setup; nothing changed.', exact=True).is_visible()
+        click('Export habitat setup')
+        assert setup.input_value() == saved
+    click('Reef Lanterns')
+    page.locator('#ecoMute').check()
+    click('Start live')
+    metric('Target 4')
+    idle()
+    live_before = snapshot()
+    setup.fill(saved)
+    click('Import habitat setup')
+    idle()
+    assert snapshot()[0] == live_before[0] and snapshot()[2:] == live_before[2:]
+    assert snapshot()[3:] == ['2817', '1', True]
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [162,187,76,6,37,0,149,1]
+    click('Stop / silence')
+    page.wait_for_function("() => reopenWitness.nodes.at(-1).context.state==='closed'")
     assert not errors, errors
     browser.close()
 print('PASS actual score reopen, invalid nonmutation, applied controls, mute/seed/regime continuity, deletion and edited native PCM equality')
