@@ -93,8 +93,19 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='Ecophon reopen
     assert snapshot()[0] == before_blend[0] and snapshot()[2:] == before_blend[2:]
     page.locator('#ecoMute').uncheck(); idle(); metric('Target 5')
     assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [125,135,125,5,100,1,152,0]
+    # Live factory recall keeps identity, mute and the existing AudioWorkletNode.
+    click('Reef Lanterns'); idle(); metric('Target 4')
+    assert snapshot()[0] == 1 and snapshot()[3:] == ['991', '2', False]
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [160,75,155,4,65,0,220,0]
+    click('Winter Migration'); idle(); metric('Target 2')
+    page.get_by_label('Habitat blend percent', exact=True).fill('100'); idle(); metric('Target 8')
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [210,235,40,8,100,0,256,0]
     click('Stop / silence')
     page.wait_for_function("() => reopenWitness.nodes[0].context.state==='closed'")
+    click('Quiet Mycelium')
+    assert page.locator('#ecoSeed').input_value() == '5541'
+    assert page.locator('#ecoRegime').input_value() == '0'
+    assert page.get_by_label('Habitat blend percent', exact=True).input_value() == '0'
     assert not errors, errors
     browser.close()
 print('PASS actual score reopen, invalid nonmutation, applied controls, mute/seed/regime continuity, deletion and edited native PCM equality')
