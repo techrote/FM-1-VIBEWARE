@@ -11,8 +11,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 INSTRUMENTS = HERE.parent.parent
 PINS = {
     # Derived builder: donor 1d0658097eb1fdf2e14b848b44b905d6ad8ce122 plus file-origin loader correction.
-    "stereo_studio.py": (HERE / "stereo_studio.py", "6863d40ddb4f072acc3b960816d9b381d82ad6de"),
-    "stereo_studio_test.mjs": (HERE / "stereo_studio_test.mjs", "863bf8451e4a07b2c974cf251fca91fea6dce543"),
+    "stereo_studio.py": (HERE / "stereo_studio.py", "801d1b9f51b9d87e5508316a7aa67e820de3dda3"),
+    "stereo_studio_test.mjs": (HERE / "stereo_studio_test.mjs", "e164d66782b8abdb44cfc1011c688b3f71357a44"),
     "studio_live.html": (HERE / "studio_live.html", "725b71bde1ea369db02593cfdf37731605e31144"),
     "poly_worklet.js": (HERE / "poly_worklet.js", "06d29184954b2be5dd2c56d266e5d1a139fe529f"),
     "studio_gestures.js": (HERE / "studio_gestures.js", "6a47fd77a32a93be624dd6cb0b702a0c1cecfd78"),
@@ -53,7 +53,7 @@ def main():
         (root / "START.txt").write_text(
             "Extract this archive; open Stereo Lattice.html in a browser with 24 kHz AudioWorklet support.\n"
             "Start audio, play with Z S X D C V G B H N J M , or pointer; Space toggles pedal outside form fields.\n"
-            "Stereo width controls the pan spread; contact and bridge alter the resonant sound. Focus loss or Panic / stop closes the graph.\n"
+            "Stereo width atomically resets the pan spread; spatial layouts and per-slot sliders adjust requested positions. Contact and bridge alter the resonant sound. Focus loss or Panic / stop closes the graph.\n"
             "Two native stereo reference recordings are in gallery/. No normalization. Host-only Draft/HOLD; not firmware.\n"
             "Linux source rebuild: python source/stereo_studio.py rebuilt gcc; node source/stereo_studio_test.mjs rebuilt.\n"
             "Source rebuild requires GCC, Clang with wasm32/lld, Python and Node. Windows browser use does not require those compilers.\n"

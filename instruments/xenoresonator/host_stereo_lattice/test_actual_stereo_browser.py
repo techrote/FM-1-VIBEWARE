@@ -137,6 +137,29 @@ def qualify(root):
                 assert receipt["diff"] <= 1/32768, receipt
             else:
                 assert receipt["diff"] > 1/32768, receipt
+            if width == 256:
+                # Keep the four existing held owners; change spatial controls through real DOM events.
+                page.evaluate("""()=>{
+                    const layout=document.getElementById('panPattern');
+                    layout.value='left';layout.dispatchEvent(new Event('change'));
+                    const slot=document.getElementById('pan2');
+                    slot.value='17';slot.dispatchEvent(new Event('input'));
+                }""")
+                page.wait_for_function("()=>active && owners.size===4 && pending.size===0 && !panFlight && panAck.join(',')==='0,48,17,144'")
+                # Confirm the actual worklet acknowledged each issued slot update.
+                events = page.evaluate("()=>window.stereoDiagnostic")
+                sends = [e['value'] for e in events if e['kind']=='send' and e['value']['args'][0]==10]
+                receives = {e['value']['ack'] for e in events if e['kind']=='receive' and e['value'].get('ok')}
+                for slot, position in enumerate((0,48,17,144)):
+                    # Slot zero was already at zero from the wide broadcast; no redundant write required.
+                    if slot != 0:
+                        assert any(m['args']==[10,slot,position,0,0] and m['id'] in receives for m in sends), events
+                page.locator('#width').evaluate("el=>{el.value='137';el.dispatchEvent(new Event('input'));}")
+                page.wait_for_function("()=>active && owners.size===4 && pending.size===0 && !panFlight && panAck.join(',')==='60,196,94,162'")
+                events = page.evaluate("()=>window.stereoDiagnostic")
+                sends = [e['value'] for e in events if e['kind']=='send' and e['value']['args']==[10,-1,137,0,0]]
+                assert len(sends)==1 and any(e['kind']=='receive' and e['value'].get('ack')==sends[0]['id'] and e['value'].get('ok') for e in events), events
+                print("PASS actual spatial slots and atomic width restoration with four held owners")
             for key in ("z", "x", "c", "v"):
                 page.keyboard.up(key)
             page.wait_for_function("()=>owners.size===0 && pending.size===0")
