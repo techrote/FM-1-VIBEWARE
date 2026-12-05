@@ -44,3 +44,15 @@ setupCapture.onclick=()=>{userText.value=JSON.stringify(capturePerformanceSetup(
 setupRestore.onclick=()=>{userStatus.textContent=restorePerformanceSetup(userText.value)?'Setup restored; active notes cleared. Morph position staged, current graph preserved.':'Invalid or unsupported setup; nothing changed.';};
 userControls.append(setupCapture,setupRestore);
 userHelp.textContent+=' Full setup additionally stores both graph endpoints, morph position and chord root, inversion and octave. Restore clears notes; the saved current graph is restored independently of the staged morph slider.';
+
+// Authored factory setups: complete snapshots, not live note or gesture automation.
+const factoryPerformanceSetups=[{"format":"vibeware.xeno.performance-setup","version":1,"preparation":{"name":"Amber Estuary","bodies":[[2,7,64,0,95,35,42,12],[0,12,58,3,83,35,60,88],[2,-5,72,0,100,35,50,168],[1,0,80,8,72,35,30,244]],"links":[105,0,0,92,0,116],"gain":1536,"velocity":90},"ends":[[105,0,0,92,0,116],[20,115,35,15,112,70]],"morph":0,"root":0,"inversion":1,"octave":48},{"format":"vibeware.xeno.performance-setup","version":1,"preparation":{"name":"Obsidian Bell Arcade","bodies":[[2,0,104,4,94,12,14,128],[1,-12,60,12,62,12,25,16],[0,7,68,8,70,12,32,240],[3,12,88,37,40,12,4,178]],"links":[127,94,72,0,0,0],"gain":1280,"velocity":100},"ends":[[127,94,72,0,0,0],[0,0,105,110,0,80]],"morph":0,"root":2,"inversion":0,"octave":48},{"format":"vibeware.xeno.performance-setup","version":1,"preparation":{"name":"Silver Tidal Loom","bodies":[[0,12,90,6,82,44,35,0],[2,7,80,0,96,44,42,256],[1,-5,95,18,58,44,12,60],[2,0,72,4,85,44,54,196]],"links":[82,121,29,62,104,93],"gain":1280,"velocity":96},"ends":[[82,121,29,62,104,93],[112,0,84,12,96,0]],"morph":0,"root":5,"inversion":2,"octave":48}];
+const factoryHeading=document.createElement('h3');factoryHeading.textContent='Factory performance setups';
+const factoryHelp=document.createElement('p');factoryHelp.className='small';factoryHelp.textContent='Recall clears held notes and pedal. Then hold a chord pad and drag the graph/contact field to explore the captured A/B networks.';
+const factoryRow=document.createElement('div');factoryRow.className='row';
+const factoryButtons=factoryPerformanceSetups.map(s=>{
+ const b=document.createElement('button');b.type='button';b.textContent=s.preparation.name;
+ b.onclick=()=>{const raw=JSON.stringify(s,null,2);if(restorePerformanceSetup(raw)){userText.value=raw;userStatus.textContent=s.preparation.name+' restored; active notes cleared.';}else userStatus.textContent='Invalid factory setup; nothing changed.';};
+ factoryRow.append(b);return b;
+});
+userPanel.append(factoryHeading,factoryHelp,factoryRow);
