@@ -35,3 +35,28 @@ function trial(mode,part){
  run('chordPress("test",chordShapes[1][1]);');renderTo(12000);run('applyGraphMorph();');renderTo(24000);run('chordRelease("test");');renderTo(40800);run('panic();');renderTo(48000);assert(pcm.subarray(40800*4).every(x=>x===0));assert(pcm.some(x=>x!==0));return pcm;
 }
 assert(trial('direct',113).equals(trial('restore',37)));console.log('PASS: full setup round trip, invalid import nonmutation, staged/current graph independence, active-note retirement, exact restored chord+morph PCM, panic silence');
+
+// Factory buttons must use exactly the existing validated full-setup contract.
+{
+ const elements=new Map(), messages=[];
+ function element(){return {style:{},children:[],classList:{remove(){},toggle(){}},append(...x){this.children.push(...x);x.forEach(c=>c.parentElement=this)},setAttribute(){},focus(){},blur(){}};}
+ const document={getElementById(id){if(!elements.has(id)){const e=element();element().append(e);elements.set(id,e);}return elements.get(id)},createElement:element,querySelectorAll:()=>[],addEventListener(){}};
+ const p=new ctor({processorOptions:{wasm}}),sink={port:{postMessage(m){messages.push(m);p.port.onmessage({data:m});}}};
+ const context=vm.createContext({document,window:{addEventListener(){}},atob,Uint8Array,TextEncoder,sink});
+ vm.runInContext(script+'\nnode=sink;$("octave").value=48;',context);
+ const run=s=>vm.runInContext(s,context),json=s=>JSON.parse(run('JSON.stringify('+s+')'));
+ assert.deepEqual(json('factoryButtons.map(b=>b.textContent)'),['Amber Estuary','Obsidian Bell Arcade','Silver Tidal Loom']);
+ for(let i=0;i<3;i++){
+  run('chordPress("factory-guard",chordShapes[0][1]);$("pedal").onclick();');
+  assert.equal(run('held.size'),4);assert.equal(run('pedal'),true);
+  run(`factoryButtons[${i}].onclick();`);
+  const expected=json(`factoryPerformanceSetups[${i}]`), actual=json('capturePerformanceSetup()');
+  assert.deepEqual({...actual,preparation:{...actual.preparation,name:expected.preparation.name}},expected);
+  assert.deepEqual(JSON.parse(run('userText.value')),expected);assert.equal(run('held.size'),0);assert.equal(run('pedal'),false);
+  run('chordPress("factory-audition",chordShapes[1][1]);slot=-1;graphExpressionAt(127,90);');
+  const pcm=[];for(let n=0;n<20;n++){const out=[new Float32Array(128),new Float32Array(128)];assert(p.process([], [out]));pcm.push(...out[0],...out[1]);}
+  assert(pcm.some(v=>v!==0));assert.equal(p.bad,0);run('panic();');
+  const out=[new Float32Array(128),new Float32Array(128)];assert(p.process([], [out]));assert(out.every(a=>a.every(v=>v===0)));
+ }
+ console.log('PASS: three factory recall buttons, full setup parity, held/pedal retirement, graph expression audio, panic silence');
+}

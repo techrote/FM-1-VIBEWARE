@@ -59,6 +59,25 @@ def run(page, html):
     page.wait_for_function("()=>{const a=new Float32Array(setupAnalyser.fftSize);setupAnalyser.getFloatTimeDomainData(a);return a.some(v=>Math.abs(v)>0.0001)}")
     page.keyboard.up('Enter'); page.locator('#panic').click()
     page.wait_for_function("()=>{const a=new Float32Array(setupAnalyser.fftSize);setupAnalyser.getFloatTimeDomainData(a);return a.every(v=>v===0)}")
+    # Factory recall uses the existing full-setup contract and retires active voices.
+    for i, name in enumerate(('Amber Estuary', 'Obsidian Bell Arcade', 'Silver Tidal Loom')):
+        pad.focus(); page.keyboard.down('Enter')
+        page.wait_for_function('()=>held.size===4')
+        page.evaluate('i=>factoryButtons[i].click()', i)
+        page.keyboard.up('Enter')
+        assert page.evaluate('()=>held.size===0 && !pedal')
+        raw_factory = json.loads(field.input_value())
+        assert raw_factory['preparation']['name'] == name
+        actual = page.evaluate('()=>capturePerformanceSetup()')
+        actual['preparation']['name'] = name
+        assert actual == raw_factory
+        page.wait_for_function("()=>[...document.querySelectorAll('#voices b')].length===4 && [...document.querySelectorAll('#voices b')].every(e=>e.textContent.endsWith(' / idle'))")
+    button('Amber Estuary').click()
+    pad.focus(); page.keyboard.down('Enter')
+    page.evaluate('()=>{slot=-1;graphExpressionAt(127,90)}')
+    page.wait_for_function("()=>{const a=new Float32Array(setupAnalyser.fftSize);setupAnalyser.getFloatTimeDomainData(a);return a.some(v=>Math.abs(v)>0.0001)}")
+    page.keyboard.up('Enter'); page.locator('#panic').click()
+    page.wait_for_function("()=>{const a=new Float32Array(setupAnalyser.fftSize);setupAnalyser.getFloatTimeDomainData(a);return a.every(v=>v===0)}")
     assert not errors, errors
     assert 'rejected commands 0' in page.locator('#status').inner_text()
 
