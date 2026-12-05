@@ -142,6 +142,40 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='Ecophon reopen
     assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [162,187,76,6,37,0,149,1]
     click('Stop / silence')
     page.wait_for_function("() => reopenWitness.nodes.at(-1).context.state==='closed'")
+    # Actual mouse gestures: winter A/B, relative feedback, pointer retirement.
+    click('Winter Migration')
+    page.locator('#ecoMute').uncheck()
+    page.evaluate('() => { reopenWitness.sent.length=0; reopenWitness.ack=0; }')
+    click('Start live'); metric('Target 2'); idle()
+    expression_before = snapshot()
+    assert expression_before[3:] == ['1729', '2', False]
+    field = page.locator('#eco-habitat-expression')
+    field.scroll_into_view_if_needed()
+    bounds = field.bounding_box()
+    assert bounds and bounds['width'] > 0 and bounds['height'] > 0
+    def xy(blend, trim):
+        return (bounds['x'] + bounds['width'] * blend / 100,
+                bounds['y'] + bounds['height'] * (100 - trim) / 100)
+    page.mouse.move(*xy(25, 40)); page.mouse.down(); idle()
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [83,85,168,4,40,1,100,0]
+    page.mouse.move(*xy(75, 60), steps=12); idle()
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [168,185,83,7,60,0,204,0]
+    metric('Feedback 60%')
+    page.mouse.up(); sent_after_release = snapshot()[1]
+    page.mouse.move(*xy(10, 10)); idle()
+    assert blend_percent.input_value() == '75' and snapshot()[1] == sent_after_release
+    blend_percent.fill('100'); idle(); metric('Feedback 100%')
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [210,235,40,8,100,0,256,0]
+    assert snapshot()[0] == expression_before[0] and snapshot()[2:] == expression_before[2:]
+    page.locator('#ecoMute').check(); idle()
+    # Checking mute can scroll the field; refresh the actual layout bounds.
+    field.scroll_into_view_if_needed(); bounds = field.bounding_box()
+    assert bounds and bounds['width'] > 0 and bounds['height'] > 0
+    page.mouse.click(*xy(25, 40)); idle()
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [83,85,168,4,40,1,100,1]
+    assert snapshot()[0] == expression_before[0] and snapshot()[3:] == ['1729', '2', True]
+    click('Stop / silence')
+    page.wait_for_function("() => reopenWitness.nodes.at(-1).context.state==='closed'")
     assert not errors, errors
     browser.close()
-print('PASS actual score reopen, invalid nonmutation, applied controls, mute/seed/regime continuity, deletion and edited native PCM equality')
+print('PASS actual score reopen, invalid nonmutation, applied controls, mute/seed/regime continuity, deletion, edited native PCM equality, habitat XY and pointer retirement')

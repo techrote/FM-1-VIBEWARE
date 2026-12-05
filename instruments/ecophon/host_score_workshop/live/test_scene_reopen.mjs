@@ -1,7 +1,7 @@
 // Generated standalone UI + canonical WASM; browser/port scheduling is modeled.
 import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import path from 'node:path';
 const [htmlPath,scorePath,outPath]=process.argv.slice(2),html=fs.readFileSync(htmlPath,'utf8'),wasm=fs.readFileSync(path.join(path.dirname(htmlPath),'choir.wasm')),score=fs.readFileSync(scorePath,'utf8');
-class Element{constructor(){this.children=[];this.value='';this.checked=false;this.disabled=false;this.textContent='';}append(...v){this.children.push(...v)}prepend(v){this.children.unshift(v)}setAttribute(){}}
+class Element{constructor(){this.children=[];this.value='';this.checked=false;this.disabled=false;this.textContent='';}append(...v){this.children.push(...v)}prepend(v){this.children.unshift(v)}setAttribute(){}setPointerCapture(){}getBoundingClientRect(){return {left:10,top:20,width:200,height:100};}}
 const ids=Object.fromEntries(['score','ecoSeed','ecoRegime','ecoControls','ecoScenes','ecoStart','ecoStop','ecoMute','ecoStatus','ecoMetrics'].map(id=>[id,new Element()]));ids.ecoSeed.value='991';ids.ecoRegime.value='2';ids.score.value=score;
 const root=new Element(),nodes=[],sent=[];let Processor;
 class Base{constructor(){this.port={postMessage:m=>this.messages.push(m)};this.messages=[];}}
@@ -79,3 +79,33 @@ reef.onclick();await ids.ecoStart.onclick();const un=nodes.at(-1),up=un.processo
 setupText.value=saved;restoreSetup.onclick();assert.equal(sent.length,uBefore+1);assert.equal(ids.ecoSeed.value,'2817');assert.equal(ids.ecoRegime.value,'1');assert.equal(nodes.at(-1),un);assert.equal(ids.ecoMute.checked,true);
 const u=sent.at(-1);assert.deepEqual(u.values,[162,187,76,6,37,0,149,1]);up.port.onmessage({data:u});assert(up.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));
 ids.ecoStop.onclick();console.log('PASS portable habitat setup round-trip, invalid nonmutation, live identity and mute preservation');
+
+// Two-axis performance via actual handlers: bounded queue, mute, score capture.
+const field=blend.children[7].children[1];
+const event=(x,y,id=1,button=0)=>({clientX:10+2*x,clientY:120-y,pointerId:id,button,preventDefault(){}});
+const point=(x,y)=>{field.onpointerdown(event(x,y));field.onpointerup(event(x,y));};
+ids.ecoMute.checked=false;winter.onclick();await ids.ecoStart.onclick();const en=nodes.at(-1),ep=en.processor;
+const start=sent.length;
+function ackExpression(){const m=sent.at(-1);ep.port.onmessage({data:m});const ack=ep.messages.find(x=>x.kind==='ack'&&x.seq===m.seq);assert(ack);en.port.onmessage({data:ack});}
+field.onpointerdown(event(25,40));assert.deepEqual(sent.at(-1).values,[83,85,168,4,40,1,100,0]);
+field.onpointermove(event(90,90,2));assert.equal(range.value,'25');
+for(let i=0;i<2048;i++)field.onpointermove(event(i%101,(i*3)%101));
+field.onpointermove(event(75,60));assert.equal(sent.length,start+1);ackExpression();assert.deepEqual(sent.at(-1).values,[168,185,83,7,60,0,204,0]);ackExpression();
+field.onpointercancel(event(75,60));field.onpointermove(event(10,10));assert.equal(range.value,'75');
+field.onpointerdown(event(20,20,1,2));assert.equal(range.value,'75');
+point(150,-25);assert.deepEqual(sent.at(-1).values,[210,235,40,8,0,0,256,0]);ackExpression();
+range.value='100';range.oninput();assert.equal(sent.at(-1).values[4],100);ackExpression();
+assert.equal(nodes.at(-1),en);assert.equal(ids.ecoSeed.value,'1729');assert.equal(ids.ecoRegime.value,'2');
+ids.ecoMute.checked=true;ids.ecoMute.onchange();ackExpression();point(0,10);ackExpression();assert.equal(sent.at(-1).values[7],1);assert(ep.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));
+ids.ecoStop.onclick();ids.ecoMute.checked=false;winter.onclick();point(0,100);duration.value='240';startSketch.onclick();send.onclick();const baselineExpression=ids.score.value;
+for(const [b,t,f] of [[30,20,75],[60,50,35],[90,75,0],[120,100,100],[150,80,25],[180,40,80],[210,0,100]]){point(t,f);pos.value=String(b);captureScene.onclick();}
+send.onclick();const expressiveScore=ids.score.value;assert.equal(parse(expressiveScore).events[3][5],0);
+winter.onclick();point(0,100);startSketch.onclick();
+for(const [b,t] of [[30,20],[60,50],[90,75],[120,100],[150,80],[180,40],[210,0]]){point(t,100);pos.value=String(b);captureScene.onclick();}
+send.onclick();const blendOnlyScore=ids.score.value;
+assert.deepEqual(parse(blendOnlyScore).events.map(e=>e.filter((_,i)=>i!==5)),parse(expressiveScore).events.map(e=>e.filter((_,i)=>i!==5)));
+assert.notEqual(blendOnlyScore,expressiveScore);
+for(const [name,scoreText] of [['expression',expressiveScore],['expression-fixed',baselineExpression],['expression-blend-only',blendOnlyScore]]){
+ const pcm=Buffer.from(renderScore(wasm,scoreText).buffer);assert(pcm.subarray(-9600).every(x=>x===0));fs.writeFileSync(outPath+'-'+name+'.txt',scoreText,{flag:'wx'});fs.writeFileSync(outPath+'-'+name+'.wav',pcm,{flag:'wx'});
+}
+console.log('PASS two-axis expression, pointer isolation and cancellation, 2048 rapid edits, clamp, normal slider, mute, captured actual-core performance');
