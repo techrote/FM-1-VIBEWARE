@@ -22,6 +22,7 @@ function trial(mode,part){
  run('morphSlider.value=0;morphApply.onclick();');assert.deepEqual(json('links'),A);assert.deepEqual(json('graphMorphEnds'),[A,B]);
  n=messages.length;assert.equal(run('graphMorphAt(-1)||graphMorphAt(128)||graphMorphAt(0.5)||graphMorphAt(NaN)'),false);run('morphSlider.oninput();');assert.equal(messages.length,n);
  const expression=['expression','manual','expression-static'].includes(mode);
+ const strength=['strength','strength-manual','strength-static'].includes(mode);
  if(expression){
   run('graphField.getBoundingClientRect=()=>({left:0,top:0,width:127,height:127});slot=2;');
   const initial=json('bodies'),before=json('links');n=messages.length;
@@ -33,6 +34,14 @@ function trial(mode,part){
   n=messages.length;run('graphField.onpointermove({pointerId:1,clientX:64,clientY:27});graphField.onpointerdown({pointerId:2,button:0,clientX:0,clientY:0,preventDefault(){}});graphField.onpointermove({pointerId:2,clientX:0,clientY:0});graphField.onpointercancel({pointerId:1});graphField.onpointermove({pointerId:1,clientX:127,clientY:0});');assert.equal(messages.length,n);
   run('slot=-1;applyNetworkPreset(networkBank[1]);setLinks(A);morphSlider.value=0;');
  }
+ if(strength){
+  run('graphAxis.value="strength";graphAxis.onchange();graphField.getBoundingClientRect=()=>({left:0,top:0,width:127,height:127});');
+  const before=json('links');n=messages.length;assert.equal(run('graphStrengthAt(-1,0)||graphStrengthAt(0,128)||graphStrengthAt(0,NaN)'),false);assert.equal(messages.length,n);assert.deepEqual(json('links'),before);
+  run('graphStrengthAt(0,0)');assert.deepEqual(json('links'),Array(6).fill(0));run('graphStrengthAt(0,127)');assert.deepEqual(json('links'),A);
+  n=messages.length;run('graphStrengthAt(0,127)');assert.equal(messages.length,n);
+  run('strengthSlider.value=0;strengthSlider.oninput();');assert.deepEqual(json('links'),Array(6).fill(0));run('strengthSlider.value=127;strengthSlider.oninput();');assert.deepEqual(json('links'),A);
+  n=messages.length;run('graphAxis.value="contact";graphAxis.onchange();graphAxis.value="strength";graphAxis.onchange();');assert.equal(messages.length,n);
+ }
  const body=json('bodies'),velocity=run('velocity'),gain=run('gain');
  run('on("a",0);on("d",4);on("g",7);on("j",11);$("pedal").onclick();');
  const held=json('[...held.values()]');assert.equal(held.length,4);
@@ -41,9 +50,10 @@ function trial(mode,part){
  for(let i=0;i<=50;i++){
   renderTo(1000+50*i);const t=i<=25?Math.round(i*127/25):Math.round((50-i)*127/25);context.t=t;context.expected=lerp(t);
   n=messages.length;
-  if(expression){context.c=20+Math.round(t*80/127);context.target=i<26?-1:2;run('slot=target;');if(mode==='expression')run('graphExpressionAt(t,c);');else if(mode==='manual')run('graphMorphAt(t);change("contactA",c);');if(mode!=='expression-static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12||r[1]===6));assert(messages.length-n<=10);assert(json('bodies').every((b,k)=>context.target<0||k===context.target?b.contactA===context.c:true));}}
+  if(strength){context.c=127-t;context.scaled=lerp(t).map(v=>Math.round(v*context.c/127));if(mode==='strength')run('graphField.onpointerdown({pointerId:1,button:0,clientX:t,clientY:127-c,preventDefault(){}});graphField.onpointerup({pointerId:1});');else if(mode==='strength-manual')run('if(scaled.some((x,k)=>x!==links[k]))setLinks(scaled);');if(mode!=='strength-static'){assert.deepEqual(json('links'),context.scaled);assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);} }
+  else if(expression){context.c=20+Math.round(t*80/127);context.target=i<26?-1:2;run('slot=target;');if(mode==='expression')run('graphExpressionAt(t,c);');else if(mode==='manual')run('graphMorphAt(t);change("contactA",c);');if(mode!=='expression-static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12||r[1]===6));assert(messages.length-n<=10);assert(json('bodies').every((b,k)=>context.target<0||k===context.target?b.contactA===context.c:true));}}
   else if(mode==='morph')run('morphSlider.value=t;morphSlider.oninput();');else if(mode==='explicit')run('if(expected.some((x,k)=>x!==links[k]))setLinks(expected);');
-  if(!expression&&mode!=='static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);}
+  if(!expression&&!strength&&mode!=='static'){assert.deepEqual(json('links'),lerp(t));assert(messages.slice(n).every(r=>r[1]===12));assert(messages.length-n<=6);}
   if(expression){const withoutContact=a=>a.map(({contactA,...rest})=>rest);assert.deepEqual(withoutContact(json('bodies')),withoutContact(body));}else assert.deepEqual(json('bodies'),body);assert.equal(run('velocity'),velocity);assert.equal(run('gain'),gain);assert.deepEqual(json('[...held.values()]'),held);assert.equal(run('pedal'),true);
   for(let s=0;s<4;s++)assert.equal(p.e.live_state(s),3);
  }
@@ -70,3 +80,11 @@ for(const [name,result] of [['expression',gesture],['expression-static',staticGe
  fs.writeFileSync(outDir+'/'+name+'.txt','12345 0 6000 4\n'+result.messages.filter(r=>r[0]<6000).map(r=>r.join(' ')).join('\n')+'\n');
 }
 console.log('PASS: graph/contact XY selected/all scope, pointer cancellation and competing pointer rejection, no-op and invalid input, four held owners, exact manual PCM, pedal release and panic');
+
+const strengthGesture=trial('strength',113),strengthManual=trial('strength-manual',37),strengthFixed=trial('strength-static',128);
+assert(strengthGesture.pcm.equals(strengthManual.pcm));assert.deepEqual(strengthGesture.messages,strengthManual.messages);assert(!strengthGesture.pcm.equals(strengthFixed.pcm));
+for(const [name,result] of [['network-strength',strengthGesture],['network-strength-fixed',strengthFixed]]){
+ fs.writeFileSync(outDir+'/'+name+'.pcm',result.pcm);
+ fs.writeFileSync(outDir+'/'+name+'.txt','12345 0 6000 4\n'+result.messages.filter(r=>r[0]<6000).map(r=>r.join(' ')).join('\n')+'\n');
+}
+console.log('PASS: network strength pointer gestures, zero/full restoration, invalid/no-op, untouched preparations and held/pedal state, explicit-command PCM parity and panic silence');
