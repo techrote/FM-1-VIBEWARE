@@ -19,6 +19,26 @@ def main(archive):
             page.goto((d/"Habitat Takes.html").as_uri())
             page.locator("#start").click()
             page.wait_for_function("ready && phase==='live'",timeout=20000)
+            # Exercise the actual environment-memory controls and recorded operations.
+            assert page.locator('#envRecall0').is_disabled() and page.locator('#envRecall1').is_disabled()
+            page.locator('#envF').fill('256')
+            page.locator('#envApply').click()
+            assert 'integers from 0 to 255' in page.locator('#message').inner_text()
+            for id,value in [('envF','42'),('envS','56'),('envP','200')]:
+                page.locator('#'+id).fill(value)
+            page.locator('#envApply').click()
+            page.locator('#envCapture0').click()
+            page.wait_for_function("(envValid&1)!==0 && envObserved?.join(',')==='42,56,200'")
+            for id,value in [('envF','224'),('envS','212'),('envP','36')]:
+                page.locator('#'+id).fill(value)
+            page.locator('#envApply').click()
+            page.locator('#envCapture1').click()
+            page.wait_for_function("(envValid&2)!==0 && envObserved?.join(',')==='224,212,36'")
+            page.locator('#envRecall0').click()
+            page.wait_for_function("envObserved?.[0]<224 && envObserved?.[0]>42")
+            page.wait_for_function("envObserved?.join(',')==='42,56,200'",timeout=10000)
+            page.locator('#envCopy').click()
+            assert page.locator('#envP').input_value()=='200'
             page.locator('[data-note="48"]').click()
             page.locator('[data-note="55"]').click()
             page.locator("#pedal").click()
@@ -34,6 +54,11 @@ def main(archive):
             assert t["frames"]>0 and t["events"][-1]==[t["frames"],3,0,0,0]
             assert any(e[1:]==[0,48,100,0] for e in t["events"])
             assert any(e[1:]==[12,64,0,0] for e in t["events"])
+            for cmd in [[7,42,56,200],[8,0,0,0],[7,224,212,36],[8,1,0,0],[9,0,0,0]]:
+                assert any(e[1:]==cmd for e in t['events']),cmd
+            assert not any(e[1]==7 and e[2]==256 for e in t['events'])
+            assert page.locator('#envRecall0').is_disabled() and page.locator('#envRecall1').is_disabled()
+
             assert page.evaluate("""()=>{const a=renderTake(take,wasm,37),b=renderTake(take,wasm,256);return a.length===take.frames*5&&a.some(x=>x!==0)&&a.every((x,i)=>x===b[i])}""")
             page.locator("#replay").click()
             assert page.evaluate("pcm!==null && pcm.length===take.frames*5")
