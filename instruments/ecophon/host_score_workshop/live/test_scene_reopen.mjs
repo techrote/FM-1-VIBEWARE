@@ -22,3 +22,29 @@ ids.ecoMute.checked=true;ids.ecoMute.onchange();const last=original.events.at(-1
 const before=sent.length;pos.value='0';remove.onclick();assert.match(sketch.children.at(-1).textContent,/noninitial/);pos.value=String(selected[0]);remove.onclick();remove.onclick();assert.equal(sent.length,before);send.onclick();const edited=parse(ids.score.value);assert.deepEqual(edited.events,original.events.filter(e=>e[0]!==selected[0]));assert.equal(edited.seed,original.seed);assert.equal(edited.preset,original.preset);
 const wav=Buffer.from(renderScore(wasm,ids.score.value).buffer),baseline=Buffer.from(renderScore(wasm,score).buffer);assert(!wav.equals(baseline));assert(wav.subarray(-9600).every(x=>x===0));fs.writeFileSync(outPath+'.txt',ids.score.value,{flag:'wx'});fs.writeFileSync(outPath,wav,{flag:'wx'});
 console.log('PASS imported score round-trip, invalid nonmutation, actual live application, bounded mute coalescing, initial scene protection, deletion and edited WASM score');
+// Live blend uses the existing one-outstanding control path; no reset or mute change.
+ids.ecoStop.onclick();ids.ecoMute.checked=false;ids.ecoScenes.children[0].onclick();
+const blend=root.children[0].children.at(-2),[capA,capB]=blend.children.slice(2,4),range=blend.children[5].children[1],applyBlend=blend.children[6];
+capA.onclick();ids.ecoScenes.children[1].onclick();capB.onclick();range.value='0';applyBlend.onclick();
+await ids.ecoStart.onclick();const bn=nodes.at(-1),bp=bn.processor;
+const beforeBlend=sent.length;const tick0=bp.e.metric(9);
+function pump(){const m=sent.at(-1);bp.port.onmessage({data:m});const ack=bp.messages.find(x=>x.kind==='ack'&&x.seq===m.seq);assert(ack);bn.port.onmessage({data:ack});}
+range.value='25';range.oninput();assert.equal(sent.length,beforeBlend+1);assert.deepEqual(sent.at(-1).values,[168,185,83,7,100,0,204,0]);
+for(let i=0;i<1000;i++){range.value=String(i%101);range.oninput();}range.value='50';range.oninput();assert.equal(sent.length,beforeBlend+1);
+pump();assert.equal(sent.length,beforeBlend+2);assert.deepEqual(sent.at(-1).values,[125,135,125,5,100,1,152,0]);pump();
+range.oninput();assert.equal(sent.length,beforeBlend+2);
+const audio=[new Float32Array(4800),new Float32Array(4800)];assert(bp.process([], [audio]));assert(audio.some(c=>c.some(x=>x!==0)));assert(bp.e.metric(9)>tick0);assert.equal(nodes.length,2);
+ids.ecoMute.checked=true;ids.ecoMute.onchange();pump();range.value='100';range.oninput();pump();assert.deepEqual(sent.at(-1).values,[40,35,210,2,100,1,48,1]);assert(bp.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));
+assert.equal(ids.ecoSeed.value,'991');assert.equal(ids.ecoRegime.value,'2');assert.equal(ids.ecoMute.checked,true);
+console.log('PASS live captured habitat blend, discrete contraction, rapid coalescing, actual engine continuity and mute');
+// Author performance via the actual blend and existing score capture surface.
+ids.ecoStop.onclick();ids.ecoMute.checked=false;range.value='0';applyBlend.onclick();
+const [startSketch,captureScene]=sketch.children[4].children;duration.value='240';startSketch.onclick();
+send.onclick();const fixedScore=ids.score.value;
+for(const [b,t] of [[30,15],[60,35],[90,55],[120,75],[150,100],[180,60],[210,20]]){range.value=String(t);range.oninput();pos.value=String(b);captureScene.onclick();}
+send.onclick();const movingScore=ids.score.value;
+for(const [name,scoreText] of [['blend',movingScore],['fixed',fixedScore]]){
+  const audio=Buffer.from(renderScore(wasm,scoreText).buffer);assert(audio.subarray(-9600).every(x=>x===0));
+  fs.writeFileSync(outPath+'-'+name+'.txt',scoreText,{flag:'wx'});fs.writeFileSync(outPath+'-'+name+'.wav',audio,{flag:'wx'});
+}
+assert.notEqual(movingScore,fixedScore);console.log('PASS authored 24-second captured habitat score and fixed comparison');

@@ -83,6 +83,16 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='Ecophon reopen
     assert any(actual[:-9600]) and actual[-9600:] == bytes(9600)
     assert actual == pcm(native), 'Edited browser PCM differs from native'
     assert snapshot() == before
+    # Captures do not send commands; blending keeps the same audio session and mute.
+    click('Shared garden'); idle(); click('Capture habitat A')
+    click('Sparse winter'); idle(); click('Capture habitat B')
+    before_blend = snapshot()
+    page.get_by_label('Habitat blend percent', exact=True).fill('50'); idle()
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [125,135,125,5,100,1,152,1]
+    metric('Target 5')
+    assert snapshot()[0] == before_blend[0] and snapshot()[2:] == before_blend[2:]
+    page.locator('#ecoMute').uncheck(); idle(); metric('Target 5')
+    assert page.evaluate('()=>reopenWitness.sent.at(-1).values') == [125,135,125,5,100,1,152,0]
     click('Stop / silence')
     page.wait_for_function("() => reopenWitness.nodes[0].context.state==='closed'")
     assert not errors, errors
