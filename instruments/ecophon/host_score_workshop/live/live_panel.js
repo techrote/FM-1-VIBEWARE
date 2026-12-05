@@ -26,6 +26,25 @@ get('ecoStart').onclick=async()=>{
     n.connect(c.destination);started=true;send();
   }catch(e){if(g===generation)stop('Live unavailable: '+e.message);}finally{if(url)URL.revokeObjectURL(url);}
 };
+// Morph requested ecological controls without restarting the resident engine.
+const blend=document.createElement('section'),blendTitle=document.createElement('h3');blendTitle.textContent='Live habitat blend';
+const blendHelp=document.createElement('p');blendHelp.textContent='Blend two captured control states; seed, regime and mute stay unchanged. Contraction switches at 50%. The slider describes the last applied gesture, not engine telemetry.';
+let ends=[[210,235,40,8,100,0,256],[40,35,210,2,100,1,48]];
+const blendStatus=document.createElement('output'),blendRow=document.createElement('label'),blendSlider=document.createElement('input');
+blendSlider.type='range';blendSlider.min='0';blendSlider.max='100';blendSlider.step='1';blendSlider.value='0';blendSlider.setAttribute('aria-label','Habitat blend percent');
+const blendReadout=document.createElement('output');blendReadout.textContent='Not applied';blendRow.append('Habitat blend A → B ',blendSlider,' ',blendReadout);
+function showEnds(){blendStatus.textContent='A: '+ends[0].join(' / ')+' · B: '+ends[1].join(' / ');}
+function blendAt(t){
+  if(!Number.isInteger(t)||t<0||t>100)return;
+  const v=ends[0].map((a,i)=>i===5?(t<50?a:ends[1][i]):Math.round((a*(100-t)+ends[1][i]*t)/100));
+  sliders.forEach(({s,v:out},i)=>{s.value=String(v[i]);out.textContent=s.value;});send();
+  blendSlider.value=String(t);blendReadout.textContent='Last applied: '+t+'%';
+}
+blend.append(blendTitle,blendHelp);
+for(const i of [0,1]){const b=document.createElement('button');b.textContent='Capture habitat '+(i?'B':'A');b.onclick=()=>{ends[i]=values().slice(0,7);showEnds();blendReadout.textContent='Endpoints changed; apply blend';};blend.append(b);}
+const blendApply=document.createElement('button');blendApply.textContent='Apply habitat blend';blendApply.onclick=blendSlider.oninput=()=>blendAt(Number(blendSlider.value));
+blend.append(blendStatus,blendRow,blendApply);panel.append(blend);showEnds();
+
 // Compose from the live control surface without changing the running engine.
 const sketch=document.createElement('section'), heading=document.createElement('h3');heading.textContent='Compose from live scenes';
 const help=document.createElement('p');help.textContent='Capture requested controls at explicit 100 ms score positions, not live audio or measured engine state. Mute is not part of the score. Sending replaces the offline editor only.';
