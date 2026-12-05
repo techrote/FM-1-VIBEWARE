@@ -14,7 +14,7 @@
 <script>
 'use strict';
 const $=id=>document.getElementById(id), wasm=Uint8Array.from(atob($('wasm').textContent),x=>x.charCodeAt(0));
-let ac=null,node=null,phase='idle',queue=[],flight=null,serial=0,deadline=0,generation=0;
+let ac=null,node=null,phase='idle',queue=[],flight=null,serial=0,startupDeadline=0,commandDeadline=0,generation=0,importSerial=0;
 let take=null,pcm=null,audioUrl=null,held=new Set(),sustain=false,ready=false;
 const notes=[48,49,50,51,52,53,54,55,56,57,58,59,60],keys='awsedftgyhujk';
 const controls=[['feedback','Feedback',4,127,0],['responsive','Responsive ecology',5,1,0],['bridge','Bridge',6,128,128],['contact','Contact',11,256,256],['width','Stereo width',12,256,256],['balance','Ecology monitor',13,768,256]];
@@ -33,7 +33,7 @@ function clearNotes(){held.clear();sustain=false;refresh()}
 function clearAudio(){if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null}$('audio').removeAttribute('src');$('audio').load();pcm=null}
 function setTake(t){take=t;clearAudio();$('takeInfo').textContent=t.events.length+' events · '+t.frames+' frames · '+(t.frames/24000).toFixed(3)+' s';refresh()}
 async function shutdown(s){
- generation++;clearTimeout(deadline);flight=null;queue=[];ready=false;phase='closing';
+ generation++;clearTimeout(startupDeadline);clearTimeout(commandDeadline);startupDeadline=commandDeadline=0;flight=null;queue=[];ready=false;phase='closing';
  const c=ac,n=node;ac=node=null;if(n){n.port.onmessage=null;n.disconnect()}
  clearNotes();try{if(c&&c.state!=='closed')await c.close()}catch(e){message(String(e))}
  phase='idle';status(s);refresh()
@@ -41,8 +41,8 @@ async function shutdown(s){
 function fail(s){message(s);void shutdown('Stopped: '+s)}
 function pump(){
  if(!node||flight||!queue.length)return;
- const item=queue.shift(),id=++serial;flight=id;
- deadline=setTimeout(()=>fail('Audio acknowledgment timed out'),5000);
+ const item=queue.shift(),id=++serial,g=generation;flight=id;
+ commandDeadline=setTimeout(()=>{if(g===generation&&flight===id)fail('Audio acknowledgment timed out')},5000);
  node.port.postMessage(item.finish?{id,finish:true}:{id,commands:[item.cmd]})
 }
 function finish(){
@@ -76,17 +76,17 @@ $('start').onclick=async()=>{
   try{await ac.audioWorklet.addModule(url)}finally{if(!local)URL.revokeObjectURL(url)}
   if(g!==generation)return;
   node=new AudioWorkletNode(ac,'habitat-takes',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset}});
-  node.onprocessorerror=()=>fail('Audio processor error');
+  node.onprocessorerror=()=>{if(g===generation)fail('Audio processor error')};
   node.port.onmessage=({data:m})=>{
    if(g!==generation)return;
    if(m.take){setTake(m.take);void shutdown('Take sealed');return}
    if(m.state){
     $('ecology').textContent='Resources: '+m.state.slice(0,4).join(' / ')+' · population: '+m.state.slice(4,8).join(' / ')+' · transfer: '+m.state[10];
-    if(!ready){ready=true;clearTimeout(deadline);status('Recording');refresh()}
+    if(!ready){ready=true;clearTimeout(startupDeadline);startupDeadline=0;if(phase==='live')status('Recording');refresh()}
    }
    if(m.sealed){queue=[{finish:true}];phase='finishing';refresh();pump()}
    if(m.ack!==undefined){
-    if(m.ack!==flight)return;clearTimeout(deadline);flight=null;
+    if(m.ack!==flight)return;clearTimeout(commandDeadline);commandDeadline=0;flight=null;
     if(!m.ok){if(phase==='finishing'){queue=[{finish:true}];pump()}else fail('Engine refused a command');return}
     pump()
    }
@@ -94,7 +94,7 @@ $('start').onclick=async()=>{
   node.connect(ac.destination);phase='live';clearNotes();
   // Reset sliders to the engine's documented initial state.
   for(const [id,, , ,initial] of controls){$(id).value=initial;$(id).nextElementSibling.textContent=initial}
-  deadline=setTimeout(()=>fail('No engine state received'),15000);refresh()
+  startupDeadline=setTimeout(()=>{if(g===generation&&!ready)fail('No engine state received')},15000);refresh()
  }catch(e){if(g===generation)fail(String(e))}
 };
 $('finish').onclick=finish;
@@ -102,7 +102,14 @@ function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{t
 $('save').onclick=()=>download('Habitat Take.json',JSON.stringify(take,null,2),'application/json');
 function render(t){return renderTake(t,wasm,256)}
 $('replay').onclick=()=>{try{const p=render(take);clearAudio();pcm=p;audioUrl=URL.createObjectURL(new Blob([takeWav(p,[3,4])],{type:'audio/wav'}));$('audio').src=audioUrl;message('Reconstructed '+take.frames+' frames');refresh()}catch(e){message(String(e))}};
-$('open').onchange=async()=>{const f=$('open').files[0];if(!f)return;try{if(f.size>524288)throw Error('Take exceeds 512 KiB');const t=JSON.parse(await f.text());render(t);setTake(t);message('Validated imported take')}catch(e){message('Import refused: '+e.message)}finally{$('open').value=''}};
+$('open').onchange=async()=>{
+ const input=$('open'),f=input.files[0];if(!f||phase!=='idle')return;
+ const seq=++importSerial,g=generation;input.value='';
+ const current=()=>g===generation&&seq===importSerial&&phase==='idle';
+ try{if(f.size>524288)throw Error('Take exceeds 512 KiB');const raw=await f.text();if(!current())return;
+  const t=JSON.parse(raw);render(t);setTake(t);message('Validated imported take')
+ }catch(e){if(current())message('Import refused: '+e.message)}
+};
 for(const [id,ch] of [['monitor',[3,4]],['resonators',[0,1]],['eco',[2]]])$(id).onclick=()=>download('Habitat '+id+'.wav',takeWav(pcm,ch),'audio/wav');
 refresh();
 </script></html>

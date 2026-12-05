@@ -20,10 +20,10 @@ def build(output, clang):
             (d/name).write_bytes(data)
             payload["source/"+name] = data
         (d/"string.h").write_text("#include <stddef.h>\nvoid *memset(void *,int,size_t);\n")
-        (d/"memset.c").write_text("#include <stddef.h>\nvoid *memset(void *p,int c,size_t n){unsigned char *q=p;for(size_t i=0;i<n;i++)q[i]=(unsigned char)c;return p;}\n")
+        # poly_panel.c supplies the freestanding memset via habitat_takes.c.
         subprocess.run([clang,"--target=wasm32","-std=c11","-O2","-Wall","-Wextra","-Werror",
                         "-ffreestanding","-fno-builtin","-nostdlib","-I"+str(d),
-                        "xeno.c","ecophon.c","habitat_takes.c","memset.c","-Wl,--no-entry","-Wl,--export-memory",
+                        "xeno.c","ecophon.c","habitat_takes.c","-Wl,--no-entry","-Wl,--export-memory",
                         *["-Wl,--export="+e for e in EXPORTS],"-o","takes.wasm"],cwd=d,check=True)
         wasm = (d/"takes.wasm").read_bytes()
         html = (HERE/"takes_live.html").read_text(encoding="utf-8")
@@ -37,7 +37,6 @@ def build(output, clang):
         for name in ("takes_live.html","build_takes.py","build_evaluator.py","render_score.py","test_takes_browser.py"):
             payload["source/"+name]=(HERE/name).read_bytes()
         payload["source/string.h"]=(d/"string.h").read_bytes()
-        payload["source/memset.c"]=(d/"memset.c").read_bytes()
         payload["START.txt"]=b"Extract all files; open Habitat Takes.html in Chromium. Start take, toggle notes and controls, Finish, Save JSON or Render. No hardware/firmware. Browser qualification is separate.\n"
         revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=HERE,text=True).strip()
         payload["SOURCE-REVISION.txt"]=(revision+"\n").encode()
