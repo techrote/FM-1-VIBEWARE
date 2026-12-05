@@ -75,6 +75,27 @@ with sync_playwright() as p:
     assert page.locator("#pedal").inner_text()=="Pedal on"
     log=page.evaluate("()=>morphLog")
     assert log and all("reset" not in m and len(m["events"])==6 and all(r[0]==12 for r in m["events"]) for m in log)
+    # New two-axis surface: a single bounded message per gesture, no reset or notes.
+    field=page.locator('#graph-expression')
+    page.locator('#slot').select_option('2')
+    field.scroll_into_view_if_needed()
+    box=field.bounding_box()
+    before_bodies=page.evaluate('()=>bodies.map(b=>({...b}))')
+    page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/4)
+    page.evaluate('()=>{morphLog.length=0}')
+    page.mouse.down()
+    page.mouse.up()
+    t=page.evaluate('()=>+morphSlider.value')
+    assert 62<=t<=65 and ui_links()==lerp(t)
+    after_bodies=page.evaluate('()=>bodies.map(b=>({...b}))')
+    assert 94<=after_bodies[2]['contactA']<=97
+    assert all(after_bodies[i]==before_bodies[i] for i in (0,1,3))
+    log=page.evaluate('()=>morphLog')
+    assert len(log)==1 and len(log[0]['events'])<=7 and all(r[0] in (6,12) for r in log[0]['events'])
+    state('held')
+    assert page.evaluate('()=>JSON.stringify([...held])')==held
+    assert page.locator('#pedal').inner_text()=='Pedal on'
+    audio()
     for k in "adgj":
         page.keyboard.up(k)
     state("pedal")
