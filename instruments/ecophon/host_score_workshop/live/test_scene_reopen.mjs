@@ -65,3 +65,17 @@ assert(fp.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));ids.ec
 winter.onclick();assert.equal(ids.ecoSeed.value,'1729');assert.equal(ids.ecoRegime.value,'2');
 quiet.onclick();assert.equal(ids.ecoSeed.value,'5541');assert.equal(ids.ecoRegime.value,'0');assert.equal(ids.ecoMute.checked,true);
 console.log('PASS factory habitat recall, authored stopped identity, live coalescing, endpoint B and mute preservation');
+
+// User setup JSON round-trip through actual handler and actual live WASM.
+const [setupHelp,setupText,saveSetup,restoreSetup,setupStatus]=blend.children.at(-1).children.at(-1).children;
+range.value='37';range.oninput();saveSetup.onclick();const saved=setupText.value,o=JSON.parse(saved);
+assert.equal(o.seed,5541);assert.equal(o.regime,0);assert.equal(o.blend,37);
+winter.onclick();restoreSetup.onclick();assert.equal(range.value,'37');assert.equal(ids.ecoSeed.value,'5541');assert.equal(ids.ecoRegime.value,'0');assert.equal(ids.ecoMute.checked,true);
+saveSetup.onclick();assert.equal(setupText.value,saved);
+for(const bad of ['null','[]','{}','x'.repeat(2049),JSON.stringify({...o,version:2}),JSON.stringify({...o,a:[0,0,0,0,0,2,0]}),JSON.stringify({...o,seed:-1}),JSON.stringify({...o,blend:101}),JSON.stringify({...o,b:[0,0,0,0,0,0,1.5]}),JSON.stringify({...o,extra:0})]){
+ setupText.value=bad;restoreSetup.onclick();assert.match(setupStatus.textContent,/nothing changed/);saveSetup.onclick();assert.equal(setupText.value,saved);
+}
+reef.onclick();await ids.ecoStart.onclick();const un=nodes.at(-1),up=un.processor;const uBefore=sent.length;
+setupText.value=saved;restoreSetup.onclick();assert.equal(sent.length,uBefore+1);assert.equal(ids.ecoSeed.value,'2817');assert.equal(ids.ecoRegime.value,'1');assert.equal(nodes.at(-1),un);assert.equal(ids.ecoMute.checked,true);
+const u=sent.at(-1);assert.deepEqual(u.values,[162,187,76,6,37,0,149,1]);up.port.onmessage({data:u});assert(up.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));
+ids.ecoStop.onclick();console.log('PASS portable habitat setup round-trip, invalid nonmutation, live identity and mute preservation');

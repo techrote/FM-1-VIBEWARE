@@ -59,6 +59,29 @@ for(const [name,seed,regime,a,b] of [
   };factory.append(button);
 }
 factory.append(factoryStatus);blend.append(factory);
+// Portable user preparations: explicit JSON, no storage, telemetry, or transport.
+const userSetup=document.createElement('section'),userHelp=document.createElement('p'),setupText=document.createElement('textarea'),setupStatus=document.createElement('output');
+userHelp.textContent='Save or restore both custom habitats and a blend position using JSON. Copy the text to keep it. Recall while stopped also restores seed and regime; live recall preserves the session and mute. The position describes the blend, not subsequent manual slider edits.';
+setupText.rows=5;setupText.setAttribute('aria-label','User habitat setup JSON');
+const exportSetup=document.createElement('button'),importSetup=document.createElement('button');
+exportSetup.textContent='Export habitat setup';importSetup.textContent='Import habitat setup';
+function validSetup(o){
+  const integer=(n,hi)=>Number.isInteger(n)&&n>=0&&n<=hi;
+  return o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')==='a,b,blend,regime,seed,version'&&o.version===1&&integer(o.seed,4294967295)&&integer(o.regime,2)&&integer(o.blend,100)&&[o.a,o.b].every(v=>Array.isArray(v)&&v.length===7&&v.every((n,i)=>integer(n,max[i])));
+}
+exportSetup.onclick=()=>{
+  const o={version:1,seed:Number(get('ecoSeed').value),regime:Number(get('ecoRegime').value),a:ends[0].slice(),b:ends[1].slice(),blend:Number(blendSlider.value)};
+  if(!get('ecoSeed').value||!validSetup(o)){setupStatus.textContent='Invalid setup; export refused.';return;}
+  setupText.value=JSON.stringify(o,null,2);setupStatus.textContent='Setup exported; copy JSON to retain it.';
+};
+importSetup.onclick=()=>{
+  let o;try{if(setupText.value.length>2048)throw Error();o=JSON.parse(setupText.value);if(!validSetup(o))throw Error();}
+  catch{setupStatus.textContent='Invalid setup; nothing changed.';return;}
+  ends=[o.a.slice(),o.b.slice()];if(!ctx){get('ecoSeed').value=String(o.seed);get('ecoRegime').value=String(o.regime);}
+  showEnds();blendAt(o.blend);setupStatus.textContent=ctx?'Setup restored; current session retained.':'Setup restored; seed and regime selected.';
+};
+userSetup.append(userHelp,setupText,exportSetup,importSetup,setupStatus);factory.append(userSetup);
+
 
 
 // Compose from the live control surface without changing the running engine.
