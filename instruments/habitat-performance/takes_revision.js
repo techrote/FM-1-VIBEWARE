@@ -20,17 +20,31 @@ function transposeTake(t,delta){
  if(!t||!Number.isInteger(delta)||delta< -24||delta>24)throw Error('Transpose must be an integer from -24 to +24');
  const out=cloneTake(t);for(const v of out.events)if(v[1]===0||v[1]===1){const n=v[2]+delta;if(n<36||n>84)throw Error('Transposition exceeds engine note range 36–84');v[2]=n;}return out;
 }
-if(typeof module!=='undefined')module.exports={editMacro,transposeTake};
+// Tempo is a journal-time transform, not PCM resampling. Preserve simultaneous groups.
+function tempoTake(t,percent){
+ if(!t||!Array.isArray(t.events)||!Number.isInteger(percent)||percent<50||percent>200)throw Error('Tempo must be an integer from 50 to 200 percent');
+ const scale=f=>Math.floor((f*100+Math.floor(percent/2))/percent);
+ const out=cloneTake(t);out.frames=scale(t.frames);
+ if(out.frames>2880000)throw Error('Revised take exceeds 120 seconds');
+ let prev=-1,prevScaled=-1;
+ for(const e of out.events){const f=e[0],at=scale(f);
+  if(f>prev&&at===prevScaled)throw Error('Tempo would collapse distinct event frames');
+  if(e[1]!==3&&at===2880000)throw Error('Event would reach automatic take limit');
+  e[0]=at;prev=f;prevScaled=at;
+ }
+ return out;
+}
+if(typeof module!=='undefined')module.exports={editMacro,transposeTake,tempoTake};
 /* Runs in the same lexical scope as the original instrument's script.
    The original capture, parser, DSP and worklet stay unchanged. */
 let undoTake=null;
 const editStatus=s=>{$('revisionStatus').textContent=s};
-const revisionIds=['revisionLibrarySelect','revisionLoad','revisionEvents','revisionFrame','revisionValue','revisionApply','revisionTranspose','revisionShift','revisionUndo'];
+const revisionIds=['revisionLibrarySelect','revisionLoad','revisionEvents','revisionFrame','revisionValue','revisionApply','revisionTranspose','revisionShift','revisionTempo','revisionRetime','revisionUndo'];
 const originalRefresh=refresh,originalSetTake=setTake;
 function revisionRefresh(){
  const idle=phase==='idle',has=!!take,selected=$('revisionEvents').value!=='',valid=idle&&has&&selected;
  for(const id of revisionIds)$(id).disabled=!idle;
- for(const id of ['revisionEvents','revisionTranspose','revisionShift'])$(id).disabled=!idle||!has;
+ for(const id of ['revisionEvents','revisionTranspose','revisionShift','revisionTempo','revisionRetime'])$(id).disabled=!idle||!has;
  for(const id of ['revisionFrame','revisionValue','revisionApply'])$(id).disabled=!valid;
  $('revisionUndo').disabled=!idle||!undoTake;
 }
@@ -68,5 +82,6 @@ $('revisionLoad').onclick=()=>{if(phase==='idle')action(()=>cloneTake(library[Nu
 $('revisionEvents').onchange=eventFields;
 $('revisionApply').onclick=()=>{const id=$('revisionEvents').value;action(()=>{if(id==='')throw Error('Choose a macro event');return editMacro(take,Number(id),numberField('revisionFrame'),numberField('revisionValue'))},'Macro revised',id)};
 $('revisionShift').onclick=()=>action(()=>transposeTake(take,numberField('revisionTranspose')),'Notes transposed',$('revisionEvents').value);
+$('revisionRetime').onclick=()=>action(()=>tempoTake(take,numberField('revisionTempo')),'Tempo revised',$('revisionEvents').value);
 $('revisionUndo').onclick=()=>{if(phase==='idle'&&undoTake)commitRevision(undoTake,'Previous take restored',false)};
 rebuildEvents();revisionRefresh();

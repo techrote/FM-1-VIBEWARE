@@ -145,6 +145,22 @@ def main(archive):
             with page.expect_download() as dl: page.locator('#monitor').click()
             revised=pathlib.Path(tmp)/'revised.wav';dl.value.save_as(revised)
             assert revised.stat().st_size==44+4*expected['frames']
+            # Whole-take tempo: original event order and payloads, cache, refusal and undo.
+            page.locator('#revisionTempo').fill('125')
+            page.locator('#revisionRetime').click()
+            faster=page.evaluate('take')
+            scaled=json.loads(json.dumps(expected))
+            scaled['frames']=(scaled['frames']*100+62)//125
+            for e in scaled['events']: e[0]=(e[0]*100+62)//125
+            assert faster==scaled
+            assert page.evaluate('()=>{const p=renderTake(take,wasm,37);return pcm.length===p.length && pcm.every((x,i)=>x===p[i])}')
+            page.evaluate('window.validURL=audioUrl;window.validPCM=pcm;window.validSerial=importSerial')
+            page.locator('#revisionTempo').fill('201')
+            page.locator('#revisionRetime').click()
+            assert page.evaluate('take')==faster
+            assert page.evaluate('audioUrl===validURL && pcm===validPCM && importSerial===validSerial')
+            page.locator('#revisionUndo').click()
+            assert page.evaluate('take')==expected
             # An import begun before a successful revision must not replace the new take.
             page.evaluate("""()=>{window.originalText=File.prototype.text;
                 File.prototype.text=function(){return new Promise(resolve=>{window.resolveRevisionImport=resolve})}}""")
@@ -159,7 +175,7 @@ def main(archive):
             assert page.evaluate('take')==latest
             page.locator('#start').click()
             page.wait_for_function("phase==='live' && ready")
-            assert page.locator('#revisionLoad').is_disabled()
+            assert page.locator('#revisionLoad').is_disabled() and page.locator('#revisionRetime').is_disabled()
             page.locator('#finish').click()
             page.wait_for_function("phase==='idle'")
             assert page.locator('#revisionUndo').is_disabled() and page.evaluate('pcm===null && audioUrl===null')
