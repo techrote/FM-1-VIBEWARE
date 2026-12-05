@@ -7,6 +7,7 @@
 <h1>Habitat Takes</h1><p>Perform with four resonant voices and a living ecology. Record the actual sample-indexed controls, then reconstruct the take offline.</p>
 <section><label>Seed <input id="seed" type="number" min="0" max="4294967295" value="991"></label><label>Habitat <select id="preset"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label><button id="start">Start take</button> <button id="finish" disabled>Finish / silence</button><p id="status" role="status">Idle</p><small>Fixed 24 kHz engine. A take is bounded to 120 seconds or 4,096 journal events, including terminal panic.</small></section>
 <section><h2>Performance</h2><div id="notes"></div><small>Click notes to latch/unlatch. Keys A W S E D F T G Y H U J K toggle the same notes. Finish always seals and silences the engine.</small><p><button id="release" disabled>Release all notes</button> <button id="pedal" aria-pressed="false" disabled>Sustain</button></p><div id="controls"></div><p id="ecology">Awaiting engine</p></section>
+<section id="environmentMemory"><h2>Habitat memory</h2><p>Set the environment, capture two preparations, and recall them as four-second ecological transitions. These gestures are recorded in the take.</p><p><label>Fertility <input id="envF" type="number" min="0" max="255" step="1" value="180"></label><label>Sharing <input id="envS" type="number" min="0" max="255" step="1" value="200"></label><label>Pressure <input id="envP" type="number" min="0" max="255" step="1" value="40"></label><button id="envApply" disabled>Apply environment</button> <button id="envCopy" disabled>Copy observed values</button></p><p><button id="envCapture0" disabled>Capture A</button> <button id="envRecall0" disabled>Recall A</button> <button id="envCapture1" disabled>Capture B</button> <button id="envRecall1" disabled>Recall B</button></p><p id="envObserved" role="status">Awaiting engine environment</p><small id="envSlots">A: empty · B: empty</small><p><small>Capture stores the engine's current environment when the command executes, not the editable fields. Slots belong to this live take; a new take starts with empty slots. Manual Apply cancels a transition.</small></p></section>
 <section><h2>Take and replay</h2><p id="takeInfo">No completed take</p><button id="save" disabled>Save take JSON</button> <button id="replay" disabled>Render take</button> <label>Open take <input id="open" type="file" accept=".json,application/json"></label><p><audio id="audio" controls></audio></p><button id="monitor" disabled>Monitor WAV</button> <button id="resonators" disabled>Resonators WAV</button> <button id="eco" disabled>Ecology WAV</button><p id="message" role="status"></p></section>
 <section id="revision"><h2>Take revision studio</h2><p>Load a performance or finish your own live take, then revise the recorded controls. Each accepted edit reconstructs the actual engine audio before replacing the current take. No edit is sent to a running audio worklet.</p><p><label>Library <select id="revisionLibrarySelect"></select></label><button id="revisionLoad">Load &amp; render</button></p><p><label>Recorded macro <select id="revisionEvents"></select></label></p><p><label>Exact frame <input id="revisionFrame" type="number" step="1"></label><label>Value <input id="revisionValue" type="number" step="1"></label><button id="revisionApply">Apply &amp; render</button></p><small>24,000 frames = 1 second. Timing edits stay between adjacent events; simultaneous event order is preserved.</small><p><label>Transpose semitones <input id="revisionTranspose" type="number" min="-24" max="24" step="1" value="0"></label><button id="revisionShift">Transpose &amp; render</button> <button id="revisionUndo">Undo last revision</button></p><p><label>Tempo (% of current take) <input id="revisionTempo" type="number" min="50" max="200" step="1" value="100"></label><button id="revisionRetime">Change tempo &amp; render</button></p><small>Changes event timing and duration, not pitch or the audio sample rate. 200% is twice as fast. Edits that collapse distinct event times or exceed 120 seconds are refused.</small><p id="revisionStatus" role="status">Load a library take or record your own.</p><small>Revision is offline; playback and exports use the original Take and replay controls above. One-step undo, not a persistent edit history.</small></section>
 <script id="wasm" type="application/octet-stream">__WASM__</script>
@@ -17,6 +18,26 @@
 const $=id=>document.getElementById(id), wasm=Uint8Array.from(atob($('wasm').textContent),x=>x.charCodeAt(0));
 let ac=null,node=null,phase='idle',queue=[],flight=null,serial=0,startupDeadline=0,commandDeadline=0,generation=0,importSerial=0;
 let take=null,pcm=null,audioUrl=null,held=new Set(),sustain=false,ready=false;
+let envObserved=null,envValid=0,envCaptureFlight=-1;
+const envFields=['envF','envS','envP'];
+function resetEnvironment(){envObserved=null;envValid=0;envCaptureFlight=-1;envFields.forEach(id=>$(id).value='');$('envObserved').textContent='Awaiting engine environment';}
+function refreshEnvironment(live){
+ for(const id of [...envFields,'envApply','envCapture0','envCapture1'])$(id).disabled=!live;
+ $('envCopy').disabled=!live||!envObserved;
+ for(let i=0;i<2;i++)$('envRecall'+i).disabled=!live||!(envValid&(1<<i));
+ $('envSlots').textContent='A: '+(envValid&1?'captured':'empty')+' · B: '+(envValid&2?'captured':'empty');
+}
+$('envApply').onclick=()=>{
+ if(phase!=='live'||!ready)return;
+ const values=envFields.map(id=>$(id).value.trim()===''?NaN:Number($(id).value));
+ if(!values.every(v=>Number.isInteger(v)&&v>=0&&v<=255)){message('Environment values must be integers from 0 to 255');return;}
+ if(offer([7,...values]))message('Environment requested');
+};
+$('envCopy').onclick=()=>{if(phase==='live'&&ready&&envObserved)envFields.forEach((id,i)=>$(id).value=String(envObserved[i]));};
+for(let i=0;i<2;i++){
+ $('envCapture'+i).onclick=()=>{if(offer([8,i,0,0]))message('Capture '+(i?'B':'A')+' requested');};
+ $('envRecall'+i).onclick=()=>{if((envValid&(1<<i))&&offer([9,i,0,0]))message('Recall '+(i?'B':'A')+' requested');};
+}
 const notes=[48,49,50,51,52,53,54,55,56,57,58,59,60],keys='awsedftgyhujk';
 const controls=[['feedback','Feedback',4,127,0],['responsive','Responsive ecology',5,1,0],['bridge','Bridge',6,128,128],['contact','Contact',11,256,256],['width','Stereo width',12,256,256],['balance','Ecology monitor',13,768,256]];
 function status(s){$('status').textContent=s}
@@ -29,12 +50,13 @@ function refresh(){
  $('pedal').setAttribute('aria-pressed',String(sustain));
  $('save').disabled=!take;$('replay').disabled=!take||!idle;$('open').disabled=!idle;
  for(const k of ['monitor','resonators','eco'])$(k).disabled=!pcm;
+ refreshEnvironment(live);
 }
 function clearNotes(){held.clear();sustain=false;refresh()}
 function clearAudio(){if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null}$('audio').removeAttribute('src');$('audio').load();pcm=null}
 function setTake(t){take=t;clearAudio();$('takeInfo').textContent=t.events.length+' events · '+t.frames+' frames · '+(t.frames/24000).toFixed(3)+' s';refresh()}
 async function shutdown(s){
- generation++;clearTimeout(startupDeadline);clearTimeout(commandDeadline);startupDeadline=commandDeadline=0;flight=null;queue=[];ready=false;phase='closing';
+ generation++;clearTimeout(startupDeadline);clearTimeout(commandDeadline);startupDeadline=commandDeadline=0;flight=null;queue=[];ready=false;phase='closing';resetEnvironment();
  const c=ac,n=node;ac=node=null;if(n){n.port.onmessage=null;n.disconnect()}
  clearNotes();try{if(c&&c.state!=='closed')await c.close()}catch(e){message(String(e))}
  phase='idle';status(s);refresh()
@@ -42,7 +64,7 @@ async function shutdown(s){
 function fail(s){message(s);void shutdown('Stopped: '+s)}
 function pump(){
  if(!node||flight||!queue.length)return;
- const item=queue.shift(),id=++serial,g=generation;flight=id;
+ const item=queue.shift(),id=++serial,g=generation;flight=id;envCaptureFlight=item.cmd?.[0]===8?item.cmd[1]:-1;
  commandDeadline=setTimeout(()=>{if(g===generation&&flight===id)fail('Audio acknowledgment timed out')},5000);
  node.port.postMessage(item.finish?{id,finish:true}:{id,commands:[item.cmd]})
 }
@@ -70,7 +92,7 @@ for(const [id,label,op,max,initial] of controls){const l=document.createElement(
 $('start').onclick=async()=>{
  if(phase!=='idle')return;const seed=Number($('seed').value),preset=Number($('preset').value);
  if(!$('seed').value||!Number.isInteger(seed)||seed<0||seed>4294967295){message('Invalid seed');return}
- phase='starting';message('');refresh();status('Starting audio…');const g=++generation;
+ phase='starting';resetEnvironment();message('');refresh();status('Starting audio…');const g=++generation;
  try{
   ac=new AudioContext({sampleRate:24000});if(ac.sampleRate!==24000)throw Error('24 kHz AudioContext unavailable');
   await ac.resume();const src=$('worklet').textContent,local=location.protocol==='file:',url=local?'data:text/javascript;base64,'+btoa(src):URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
@@ -82,12 +104,14 @@ $('start').onclick=async()=>{
    if(g!==generation)return;
    if(m.take){setTake(m.take);void shutdown('Take sealed');return}
    if(m.state){
+    const applied=m.state.slice(14,17);if(applied.length===3&&applied.every(v=>Number.isInteger(v)&&v>=0&&v<=255)){if(!envObserved)envFields.forEach((id,i)=>$(id).value=String(applied[i]));envObserved=applied;$('envObserved').textContent='Observed engine F/S/P: '+applied.join(' / ');$('envCopy').disabled=phase!=='live'||!ready;}
     $('ecology').textContent='Resources: '+m.state.slice(0,4).join(' / ')+' · population: '+m.state.slice(4,8).join(' / ')+' · transfer: '+m.state[10];
     if(!ready){ready=true;clearTimeout(startupDeadline);startupDeadline=0;if(phase==='live')status('Recording');refresh()}
    }
    if(m.sealed){queue=[{finish:true}];phase='finishing';refresh();pump()}
    if(m.ack!==undefined){
     if(m.ack!==flight)return;clearTimeout(commandDeadline);commandDeadline=0;flight=null;
+    const captured=envCaptureFlight;envCaptureFlight=-1;if(m.ok&&captured>=0){envValid|=1<<captured;refresh();}
     if(!m.ok){if(phase==='finishing'){queue=[{finish:true}];pump()}else fail('Engine refused a command');return}
     pump()
    }
