@@ -1,0 +1,80 @@
+name: Habitat Takes browser workshop
+on:
+  pull_request:
+    paths:
+      - 'instruments/habitat-performance/takes_*'
+      - 'instruments/habitat-performance/build_takes.py'
+      - 'instruments/habitat-performance/test_takes_browser.py'
+      - '.github/workflows/habitat-takes-host.yml'
+permissions:
+  contents: read
+jobs:
+  linux-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact-source host tools
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Build and exercise extracted workshop
+        run: |
+          set -euo pipefail
+          mkdir takes-evidence
+          python instruments/habitat-performance/build_takes.py takes-evidence/Habitat-Takes-owner.zip | tee takes-evidence/build.log
+          python instruments/habitat-performance/test_takes_browser.py takes-evidence/Habitat-Takes-owner.zip 2>&1 | tee takes-evidence/browser-linux.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: habitat-takes-owner
+          path: takes-evidence/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: habitat-takes-linux-NOT-QUALIFIED
+          path: takes-evidence/
+          if-no-files-found: ignore
+  windows-browser:
+    needs: linux-browser
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: habitat-takes-owner
+          path: takes-evidence
+      - name: Exercise identical package on Windows
+        shell: bash
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python -m pip install playwright==1.57.0
+          python -m playwright install chromium
+          python instruments/habitat-performance/test_takes_browser.py takes-evidence/Habitat-Takes-owner.zip 2>&1 | tee takes-evidence/browser-windows.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: habitat-takes-windows-receipt
+          path: takes-evidence/browser-windows.log
+          if-no-files-found: ignore
