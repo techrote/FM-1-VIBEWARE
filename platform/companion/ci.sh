@@ -24,6 +24,9 @@ EMU=736aded65c8e2e9d652cf595fca248734483a877
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 : "${CYDAUX_REF:?Set exact FM-1-CYDaux source SHA containing companion.cpp}"
 [[ "$CYDAUX_REF" =~ ^[0-9a-f]{40}$ ]]
+if [ "$INSTRUMENT" = xeno ]; then
+    python3 "$HERE/test_legacy_reply_reset.py" | tee "$RES/legacy-reply-reset.txt"
+fi
 checkout() {
     git init -q "$2"
     git -C "$2" remote add origin "$1"
