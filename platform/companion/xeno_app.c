@@ -112,16 +112,22 @@ static void app_audio(int32_t *out,uint32_t n) {
  * No waiting for a host read; no USB call from the audio ISR. */
 static int try_reply(const uint8_t *data,size_t length) {
     uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
-    if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;
+    uint32_t epoch=*(volatile uint32_t *)&usb.resets;
+    uint32_t lock=irq_save();
+    if(!usb.config||*(volatile uint32_t *)&usb.resets!=epoch||sx_open||so_w-so_r+packets>SXQ){
+        irq_restore(lock);return 0;
+    }
+    uint32_t write=so_w;
     sx_busy=1;
     while(at<length) {
         uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
         uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
-        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|
+        sx_out_q[write%SXQ]=cin|((uint32_t)data[at]<<8)|
             (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
-        RING_PUBLISH();so_w++;at+=k;
+        write++;at+=k;
     }
-    sx_busy=0;return 1;
+    RING_PUBLISH();so_w=write;
+    sx_busy=0;irq_restore(lock);return 1;
 }
 static void companion_service(void) {
     const uint8_t *body;uint32_t length;
