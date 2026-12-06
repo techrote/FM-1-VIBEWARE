@@ -12,16 +12,17 @@ static int legacy_current(void) {
         legacy_reset_epoch==*(volatile uint32_t *)&usb.resets &&
         legacy_config_epoch==cyd_config_epoch;
 }
-/* Caller holds IRQ exclusion: discard only CY1 frames from retired lifetimes.
- * Preserve the existing recovery/OTA namespace and allow a fresh Discover
- * to retry if it arrived before the foreground observed the generation. */
+/* Caller holds IRQ exclusion: disconnect the old endpoint, but retain a
+ * completed CY1 frame received in the new configured transport lifetime.
+ * Its wire session is still validated by the now-disconnected endpoint.
+ * Preserve foreign OTA ownership and never dispatch a retired RX frame. */
 static int legacy_sync(void) {
     uint32_t reset=*(volatile uint32_t *)&usb.resets, config=cyd_config_epoch;
     if(reset!=legacy_reset_epoch || config!=legacy_config_epoch || !usb.config) {
         const uint8_t *body;uint32_t length;
         cyd_endpoint_disconnect(&endpoint);queued_size=0;
-        if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y')
-            ota_frame_done();
+        if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'
+           &&!legacy_rx_current()) ota_frame_done();
         legacy_reset_epoch=reset;legacy_config_epoch=config;
     }
     return legacy_current();

@@ -10,6 +10,11 @@ static struct { uint8_t config; uint32_t resets; } usb;
 static uint32_t cyd_config_epoch,so_w,so_r,sx_out_q[SXQ],fm1_ms;
 static uint8_t sx_open,sx_busy,locked,ready,reset_at_lock,reset_at_publish,pending;
 static uint8_t rx[63];static uint32_t rx_n;
+static volatile uint32_t cyd_rx_reset_epoch, cyd_rx_config_epoch;
+static int legacy_rx_current(void) {
+    return usb.config && cyd_rx_reset_epoch==usb.resets &&
+        cyd_rx_config_epoch==cyd_config_epoch;
+}
 static CydEndpoint endpoint;
 static uint8_t queued_reply[CYD_ENDPOINT_MAX_FRAME];static size_t queued_size;
 static uint32_t target_reply_deferrals;
@@ -46,7 +51,7 @@ static void send_frame(unsigned op,unsigned session,unsigned seq,const uint8_t *
     for(unsigned i=0;i<4;i++)rx[6+i]=(uint8_t)((session>>(7*i))&127);
     rx[10]=(uint8_t)(seq&127);rx[11]=(uint8_t)(seq>>7);rx[12]=(uint8_t)n;
     if(n)memcpy(rx+13,data,n);
-    rx_n=13+n;ready=1;
+    rx_n=13+n;cyd_rx_reset_epoch=usb.resets;cyd_rx_config_epoch=cyd_config_epoch;ready=1;
 }
 static void expect_reply(unsigned op,unsigned session,unsigned seq) {
     uint8_t out[63];unsigned n=0;assert(so_w-so_r<=SXQ);
@@ -73,6 +78,19 @@ int main(void) {
         reset_bus(kind);read_ready=1;companion_service();assert(!endpoint.reply_pending&&!endpoint.session&&so_w==so_r&&closes==1);discover(p,42);cases++;
         init(p,e);discover(p,41);note(41,1);expect_reply(CYD_STATE,41,1);assert(gate);
         const uint8_t note_data[2]={48,100};send_frame(CYD_NOTE,41,2,note_data,2);reset_bus(kind);companion_service();assert(!ready&&!gate&&notes==1&&closes==1&&!endpoint.session);discover(p,42);cases++;
+        /* A completed new-generation request can precede foreground sync.
+         * Reject its stale wire session explicitly, rather than losing RX. */
+        init(p,e);discover(p,41);note(41,1);expect_reply(CYD_STATE,41,1);
+        reset_bus(kind);send_frame(CYD_GET_STATE,41,2,0,0);companion_service();
+        expect_reply(CYD_ERROR,41,2);assert(!ready&&!endpoint.session&&!gate&&closes==1&&notes==1);
+        discover(p,42);cases++;
+        /* A genuinely new Discover before foreground sync must be admitted. */
+        init(p,e);discover(p,41);reset_bus(kind);discover(p,42);
+        assert(endpoint.session==42&&closes==1&&opens==2);cases++;
+        /* An old Discover is not allowed to recreate a retired session. */
+        init(p,e);discover(p,41);send_frame(CYD_DISCOVER,41,0,&v,1);
+        reset_bus(kind);companion_service();
+        assert(!ready&&!endpoint.session&&closes==1&&opens==1&&so_w==so_r);cases++;
         init(p,e);discover(p,41);gate=local=1;rx[0]=0x22;rx[1]=0x24;rx[2]=0x35;rx_n=3;ready=1;
         reset_bus(kind);companion_service();assert(ready&&gate&&closes==1&&!endpoint.session);ready=0;discover(p,42);cases++;
         init(p,e);discover(p,41);so_w=so_r+SXQ;send_frame(CYD_GET_STATE,41,1,0,0);companion_service();assert(queued_size);so_r=so_w;companion_service();expect_reply(CYD_STATE,41,1);assert(!queued_size&&closes==0);cases++;

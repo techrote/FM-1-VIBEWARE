@@ -81,6 +81,7 @@ python3 "$HERE/prepare_platform.py" "$TMP/platform"
 # overlays, not a new Dinghy revision or a competing wire protocol.
 python3 "$HERE/prepare_config_epoch.py" "$TMP/platform"
 python3 "$HERE/prepare_ota_epoch.py" "$TMP/platform"
+python3 "$HERE/prepare_legacy_rx_epoch.py" "$TMP/platform"
 cp "$HERE/${INSTRUMENT}_app.c" "$TMP/platform/firmware/src/dinghy.c"
 cd "$TMP/platform"
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function \
