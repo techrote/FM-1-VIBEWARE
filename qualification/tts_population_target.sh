@@ -59,6 +59,9 @@ build chimeravox
 build semantic_herald
 # Only opt-in candidate images use the reviewed private OTA namespace overlay.
 python3 "$ROOT/platform/companion/prepare_platform.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_config_epoch.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_ota_epoch.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_legacy_rx_epoch.py" "$SOURCE"
 build chimeravox -companion
 build semantic_herald -companion
 echo 'Raw XIP is emulator-only, NOT installable FM-1 firmware. No flashing authorized.' > "$RES/TARGET-ARTIFACTS.txt"

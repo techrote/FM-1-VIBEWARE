@@ -99,6 +99,83 @@ fn chimera_bank_rows(m:&Machine,split:bool){
 fn expect_payload(reply:Vec<u8>,payload:&[u8]){
     assert_eq!(&reply[14..reply.len()-1],payload);
 }
+// Changed-scope actual cable lifetime: independent machine, no RAM injection.
+fn speech_cable_cycle(m:&mut Machine)->u64{
+    let start=m.soc.periph.ms();
+    m.soc.usb.cable=false;run_to(m,start+10);
+    assert!(m.soc.usb.product().is_none(),"virtual cable detach not observed");
+    m.soc.usb_plug();
+    for _ in 0..80 {
+        if m.soc.usb.product().is_some(){break;}
+        let until=m.soc.periph.ms()+10;run_to(m,until);
+    }
+    assert!(m.soc.usb.product().is_some(),"virtual USB re-enumeration failed");
+    start
+}
+fn speech_cable_play(m:&mut Machine,herald:bool,session:u32,source:u8)->u16{
+    if herald {
+        // Fresh source, SIGNAL revision 1, normal speech, note/pitch 57.
+        expect_payload(request(m,12,session,1,&[1,source,0,2,3,1,0,0,0,0,0,0,57,100,0,57],13),&[1]);
+        1
+    }else{
+        let phrase=b"AA1 IY2 UW1 OW2 AA1 IY2 UW1 OW2";
+        let mut chunk=vec![1,0,0,phrase.len() as u8];chunk.extend_from_slice(phrase);
+        expect_payload(request(m,10,session,1,&chunk,13),&[3]);
+        expect_payload(request(m,11,session,2,&[1,phrase.len() as u8,0],13),&[1]);
+        2
+    }
+}
+fn speech_cable_lifecycle(image:Vec<u8>,opts:&Options,herald:bool,out:&Path){
+    let mut m=Machine::from_image(image,0x02000120,opts);
+    let id=if herald{7}else{6};
+    run_to(&mut m,1100);
+    m.soc.usb_plug();m.soc.usb.audio_record(44100);
+    let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
+    assert!(m.soc.usb.product().is_some(),"cable witness USB enumeration");
+    let ident=[id,1,0,if herald{0}else{2},if herald{6}else{3},2];
+    expect_payload(request(&mut m,1,51,0,&[id],2),&ident);
+    let before=m.soc.periph.audio.len();
+    let mut seq=speech_cable_play(&mut m,herald,51,2);
+    if !herald{seq+=1;expect_payload(request(&mut m,10,51,seq,&[1,0,0,4,b'A',b'A',b'1',b' '],13),&[3]);}
+    let until=m.soc.periph.ms()+80;run_to(&mut m,until);
+    assert!(audible(&m.soc.periph.audio[before..])>256,"remote cable witness speech must start");
+    let start=speech_cable_cycle(&mut m);
+    expect_payload(request(&mut m,16,51,seq+1,&[0],9),&[3]);
+    expect_payload(request(&mut m,1,51,0,&[id],9),&[3]);
+    expect_payload(request(&mut m,1,52,0,&[id],2),&ident);
+    assert!(m.soc.periph.ms()-start<1500,"cable witness must precede old lease expiry");
+    let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+    let pcm=&m.soc.periph.audio;
+    assert!(pcm.len()>4410&&pcm[pcm.len()-4410..].iter().all(|v|*v==0),"retired remote cable audio tail");
+    if !herald{
+        // Staged text from the retired generation must not carry over.
+        expect_payload(request(&mut m,11,52,1,&[1,4,0],9),&[4]);
+    }
+    // Use a fresh session for the next real utterance, not a relaxed retry.
+    let start=speech_cable_cycle(&mut m);
+    expect_payload(request(&mut m,1,53,0,&[id],2),&ident);
+    assert!(m.soc.periph.ms()-start<1500);
+    let before=m.soc.periph.audio.len();
+    let seq=speech_cable_play(&mut m,herald,53,3);
+    let until=m.soc.periph.ms()+100;run_to(&mut m,until);
+    assert!(audible(&m.soc.periph.audio[before..])>256,"fresh speech after cable cycle");
+    expect_payload(request(&mut m,8,53,seq+1,&[],13),&[3]);
+    let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+    let pcm=&m.soc.periph.audio;
+    assert!(pcm[pcm.len()-4410..].iter().all(|v|*v==0),"fresh panic silence");
+    let before=m.soc.periph.audio.len();
+    panel_press(&mut m,"PLAY");
+    assert!(audible(&m.soc.periph.audio[before..])>256,"local speech before retired session replay");
+    let after_play=m.soc.periph.audio.len();
+    expect_payload(request(&mut m,8,51,seq+2,&[],9),&[3]);
+    let until=m.soc.periph.ms()+80;run_to(&mut m,until);
+    assert!(audible(&m.soc.periph.audio[after_play..])>256,"retired session panic must not cut local speech");
+    panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
+    let pcm=&m.soc.periph.audio;assert!(pcm[pcm.len()-4410..].iter().all(|v|*v==0),"local HOME silence");
+    wav(&out.join("cable-lifecycle-target.wav"),pcm);
+    println!("SPEECH_CABLE_LIFETIME_PASS: pre-expiry retirement, stale ID refusal, fresh speech, local PLAY/HOME");
+}
+
 fn main(){
     let args:Vec<String>=std::env::args().collect();
     assert_eq!(args.len(),4,"population USB INSTRUMENT XIP OUT");
@@ -228,6 +305,7 @@ fn main(){
         }
         println!("LCD_CHIMERA_BANK_MARGIN_PASS");
     }
+    speech_cable_lifecycle(fs::read(&args[2]).expect("cable witness XIP"),&opts,herald,out);
     wav(&out.join("typed-target.wav"),&voice);
     fs::write(out.join("result.txt"),"CANDIDATE_TYPED_USB_PASS: actual emulated target, no physical or independent claim\n").unwrap();
     println!("CANDIDATE_TYPED_USB_PASS instrument={} samples={}",args[1],voice.len());
