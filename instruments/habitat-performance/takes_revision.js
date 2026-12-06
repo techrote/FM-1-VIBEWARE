@@ -29,6 +29,27 @@ estuaryAdd(46800,11,0);estuaryAdd(47000,13,650);estuaryAdd(48000,3);estuaryEvent
 for(const [name,forward,reverse] of [['Duet',true,true],['No resonator-to-ecology',true,false],['No ecology-to-resonator',false,true],['Both directions off',false,false]]){
  library.push({name:'Estuary Counterpoint — '+name,take:{schema:1,engine:TAKE_ENGINE,sampleRate:24000,seed:19573,preset:2,frames:1152000,events:estuaryEvents.map(e=>e[1]===5&&!forward?[e[0],5,0,0,0]:e[1]===4&&!reverse?[e[0],4,0,0,0]:e.slice())}});
 }
+// Tidal Suite: original CYBER160 compositions and matched explicit-routing references.
+const tidalSuiteSpecs=[
+ {name:'Tidal Relay',seed:16042,preset:1,notes:[[36,48,55,72],[38,50,57,74],[41,53,60,77],[43,55,62,79],[40,52,59,76],[36,48,60,84]],route:[0,1,3,2,1,0],amount:[320,640,960,512,768,256]},
+ {name:'Abyssal Bloom',seed:16043,preset:2,notes:[[45,52,60,69],[46,53,65,74],[43,50,58,70],[48,55,63,75],[41,53,60,72],[38,50,57,69],[40,52,59,71],[45,57,64,81]],route:[3,2,0,1,3,0,2,1],amount:[128,256,512,1024,768,640,384,128]}
+];
+for(const s of tidalSuiteSpecs){
+ const events=[],duration=4000*s.notes.length,add=(ms,op,a=0,b=0,c=0)=>events.push([ms*24,op,a,b,c]);
+ add(0,5,1);add(0,4,100);add(0,6,128);add(0,7,48,60,190);add(0,8,0);add(0,7,216,208,42);add(0,8,1);add(0,7,48,60,190);
+ for(let i=0;i<s.notes.length;i++){
+  const t=i*4000,n=s.notes[i];add(t,10,s.route[i],s.amount[i]);add(t,11,i%2?160:240);add(t,12,i%2?192:256);add(t,13,260+35*i);if(i===2)add(t,9,1);if(i===s.notes.length-2)add(t,9,0);
+  if(s.preset===1){
+   for(let j=0;j<4;j++){const start=t+200+[0,420,1050,1720][j];add(start,0,n[j],[110,76,93,55][j]);add(start+[280,500,390,580][j],1,n[j]);}
+   add(t+2500,0,n[1],72);add(t+2660,0,n[2],88);add(t+2840,0,n[3],64);add(t+3100,1,n[1]);add(t+3260,1,n[2]);add(t+3410,1,n[3]);
+  }else{
+   add(t+100,2,1);for(let j=0;j<4;j++){add(t+200+j*240,0,n[j],[84,96,70,59][j]);add(t+1850+j*150,1,n[j]);}add(t+2450,11,96);add(t+2800,2,0);add(t+3200,13,480);
+  }
+  add(t+3500,10,0,0);
+ }
+ add(duration-300,11,0);add(duration,3);events.sort((a,b)=>a[0]-b[0]);
+ for(const routed of [true,false])library.push({name:s.name+(routed?' - Routed':' - Reference'),take:{schema:1,engine:TAKE_ENGINE,sampleRate:24000,seed:s.seed,preset:s.preset,frames:duration*24,events:events.map(e=>!routed&&e[1]===10?[e[0],10,0,0,0]:e.slice())}});
+}
 /* Revision surface over the admitted Habitat Takes contract. */
 const macroSpecs = Object.freeze({4:['Feedback',127],5:['Responsive ecology',1],6:['Bridge',128],11:['Contact',256],12:['Stereo width',256],13:['Ecology monitor',768]});
 const cloneTake=t=>JSON.parse(JSON.stringify(t));
