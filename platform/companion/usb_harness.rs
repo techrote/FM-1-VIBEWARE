@@ -90,7 +90,7 @@ fn main(){
     let args:Vec<String>=std::env::args().collect();assert!(args.len()==5||args.len()==6,"xip output-dir symbols strict|instruction [grimoire]");
     let grimoire=args.get(5).map(String::as_str)==Some("grimoire");assert!(args.len()==5||grimoire);
     let instrument=if grimoire{3}else{2};
-    let strict=args[4]=="strict";let start=Instant::now();
+    let strict=args[4]=="strict";let host_started=Instant::now();
     let opts=Options{strict,jit:!strict,lcd_timed:true,..Options::default()};
     let image=fs::read(&args[1]).expect("pinned raw-XIP image");
     let mut machine=Machine::from_image(image,0x02000120,&opts);
@@ -243,6 +243,6 @@ fn main(){
     let contrast=if grimoire{"XY contrast"}else{"coupling contrast"};
     let extra=if grimoire{r#","profile mismatch","late release","lease audio tail","fresh session audio recovery","standalone panel PLAY/HOME","panel ownership across stale release and expiry","actual autonomous XY over USB","remote axis takeover and panel resume""#}else{""};
     let report=format!("{{\"status\":\"PASS\",\"mode\":\"{}\",\"source\":\"actual pi32v2 firmware in fm1-emu USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_frames\":{},\"usb_audio_frames\":{},\"usb_audio_underruns\":{},\"emulated_main_stack_used\":{},\"emulated_supervisor_stack_used\":{},\"checks\":[\"USB discovery\",\"actual readback\",\"parameter and preset\",\"PCM repeat\",\"{}\",\"actual interval peaks\",\"stale session\",\"invalid range\",\"panic tail\",\"lease expiry\",\"new session recovery\",\"actual cable reset and panel custody\",\"modeled callback deadline\",\"emulated stack reserve\"{}]}}\n",
-        args[4],start.elapsed().as_secs_f64(),machine.soc.periph.ms(),machine.soc.periph.audio.len()/2,machine.soc.usb.audio.len()/2,machine.soc.usb.audio_underruns,main_stack,supervisor_stack,contrast,extra);
+        args[4],host_started.elapsed().as_secs_f64(),machine.soc.periph.ms(),machine.soc.periph.audio.len()/2,machine.soc.usb.audio.len()/2,machine.soc.usb.audio_underruns,main_stack,supervisor_stack,contrast,extra);
     fs::write(out.join("qualification.json"),&report).unwrap();println!("{metrics}{report}");
 }

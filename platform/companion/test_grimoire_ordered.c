@@ -41,7 +41,61 @@ static void legacy_compare(void) {
     }
     printf("PASS: %u exact historical CY1 stereo frames, three presets, release, coalesced panic and restart\n",frames);
 }
+/* QA172: a second close before the audio boundary must not move the first
+ * LOSS behind a local PLAY. Exercise the real queue, rate cache and Orbit
+ * against explicitly ordered LOSS/PLAY/LOSS, not a simulated gate only. */
+static void retirement_order(void) {
+    for(unsigned preset=0;preset<3;preset++)for(unsigned closes=1;closes<=4;closes++) {
+        GrCydQueue q={0},ref={0};GrCydRuntime r={0},rr={0};
+        int32_t pcm[2*N],expected[2*N];CydState state;
+        assert(gr_cyd_submit(&q,remote(CYD_SET_PRESET,preset,0)));
+        assert(gr_cyd_submit(&q,remote(CYD_NOTE,48,127)));
+        block(&q,&r,pcm);assert(r.owner==CYD_ORBIT_OWNER_REMOTE&&r.state.gate);
+        rr=r;ref.revision=q.revision=UINT32_MAX-1u;
+        gr_cyd_retire(&q);assert(gr_cyd_submit(&q,panel(GRP_PLAY,0,0)));
+        assert(gr_cyd_submit(&ref,remote(GCO_LOSS,0,0)));
+        assert(gr_cyd_submit(&ref,panel(GRP_PLAY,0,0)));
+        for(unsigned i=1;i<closes;i++) {
+            /* A new session can queue ordinary work before its own close. */
+            assert(gr_cyd_submit(&q,remote(CYD_SET_PARAMETER,0,127)));
+            assert(gr_cyd_submit(&q,remote(CYD_NOTE,59,127)));
+            gr_cyd_retire(&q);assert(gr_cyd_submit(&ref,remote(GCO_LOSS,0,0)));
+        }
+        assert(!gr_cyd_read(&q,&r,&state));
+        block(&q,&r,pcm);block(&ref,&rr,expected);
+        unsigned sounding=0;for(unsigned i=0;i<2u*N;i++)sounding+=pcm[i]!=0;
+        printf("retirement preset=%u closes=%u sounding=%u/%u gate=%u owner=%u\n",preset,closes,sounding,2u*N,r.state.gate,r.owner);
+        assert(!memcmp(pcm,expected,sizeof pcm)&&sounding>0);
+        assert(r.state.gate&&r.owner==CYD_ORBIT_OWNER_PANEL);
+        assert(gr_cyd_read(&q,&r,&state)&&state.revision==(q.revision&16383u));
+        assert(gr_cyd_submit(&q,remote(CYD_NOTE,48,127)));
+        block(&q,&r,pcm);assert(r.owner==CYD_ORBIT_OWNER_REMOTE&&r.state.gate);
+        gr_cyd_retire(&q);block(&q,&r,pcm);silent(pcm);
+    }
+    GrCydQueue q={0};GrCydRuntime r={0};int32_t pcm[2*N];
+    /* Full retained queue: the ninth slot is a LOSS or global mute, never
+     * a normal command. Repeated retirement consumes no additional slot. */
+    for(unsigned i=0;i<GCO_CAPACITY;i++)assert(gr_cyd_submit(&q,panel(GRP_KEY,i,0)));
+    gr_cyd_retire(&q);assert(q.count==GCO_CAPACITY+1u);
+    for(unsigned i=0;i<32;i++)gr_cyd_retire(&q);
+    assert(q.count==GCO_CAPACITY+1u&&q.events[GCO_CAPACITY].kind==GCO_LOSS);
+    for(unsigned i=0;i<GCO_CAPACITY;i++)assert(q.events[i].kind==GCO_PANEL&&q.events[i].panel.x==i);
+    assert(!gr_cyd_submit(&q,panel(GRP_PLAY,0,0)));
+    assert(gr_cyd_submit(&q,remote(CYD_PANIC,0,0)));gr_cyd_retire(&q);
+    assert(q.count==GCO_CAPACITY+1u&&q.events[GCO_CAPACITY].kind==CYD_PANIC);
+    block(&q,&r,pcm);silent(pcm);
+    assert(gr_cyd_submit(&q,remote(CYD_NOTE,48,127)));block(&q,&r,pcm);
+    gr_cyd_retire(&q);assert(gr_cyd_submit(&q,panel(GRP_PLAY,0,0)));
+    for(unsigned i=0;i<GCO_CAPACITY-2u;i++)assert(gr_cyd_submit(&q,panel(GRP_KEY,i,0)));
+    assert(q.count==GCO_CAPACITY);
+    assert(gr_cyd_submit(&q,panel(GRP_HOME,0,0)));gr_cyd_retire(&q);
+    assert(q.count==GCO_CAPACITY+1u&&q.events[0].kind==GCO_LOSS);
+    assert(q.events[GCO_CAPACITY].kind==GCO_PANEL&&(q.events[GCO_CAPACITY].panel.flags&GRP_HOME));
+    block(&q,&r,pcm);silent(pcm);assert(!r.state.gate);
+    puts("PASS: ordered retirement, stale remote discard, fresh remote ownership, revision wrap, bounded safety slot and global mute");
+}
 int main(void) {
+    retirement_order();
     legacy_compare();
     GrCydQueue q={0};GrCydRuntime r={0};GrPanelQueue pq={0};GrPanelRuntime ref={0};
     int32_t pcm[2*N],expected[2*N];CydState state;
