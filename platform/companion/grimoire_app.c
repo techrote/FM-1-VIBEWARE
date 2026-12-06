@@ -14,20 +14,15 @@ static CydEndpoint endpoint;
 static volatile uint32_t target_audio_blocks,target_audio_max_ticks,target_reply_deferrals;
 static uint8_t queued_reply[CYD_ENDPOINT_MAX_FRAME];
 static size_t queued_size;
-static uint8_t session_cleanup;
 static int apply(void *ctx,uint8_t op,const uint8_t *payload) {
     (void)ctx;GrCydEvent e={0};
-    e.kind=session_cleanup?GCO_LOSS:op;
+    e.kind=op;
     if(e.kind==CYD_SET_PARAMETER||e.kind==CYD_NOTE){e.a=payload[0];e.b=payload[1];}
     else if(e.kind==CYD_SET_PRESET)e.a=payload[0];
-    uint32_t lock=irq_save();
-    int accepted=gr_cyd_submit(&queue,e);
-    irq_restore(lock);return accepted;
+    return gr_cyd_submit(&queue,e); /* shared foreground service holds IRQ exclusion */
 }
 static int read_state(void *ctx,CydState *out) {
-    (void)ctx;uint32_t lock=irq_save();
-    int ready=gr_cyd_read(&queue,&runtime,out);
-    irq_restore(lock);return ready;
+    (void)ctx;return gr_cyd_read(&queue,&runtime,out); /* shared service holds IRQ exclusion */
 }
 static void app_audio(int32_t *out,uint32_t n) {
     uint32_t started=fm1_ticks();
@@ -36,57 +31,17 @@ static void app_audio(int32_t *out,uint32_t n) {
     if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;
     target_audio_blocks++;
 }
-/* Same pinned Dinghy USB queue contract as the Xenoresonator target. Bounded
- * whole-message enqueue, one deferred reply, no USB work in the audio ISR. */
-static int try_reply(const uint8_t *data,size_t length) {
-    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
-    uint32_t epoch=*(volatile uint32_t *)&usb.resets;
-    uint32_t lock=irq_save();
-    if(!usb.config||*(volatile uint32_t *)&usb.resets!=epoch||sx_open||so_w-so_r+packets>SXQ){
-        irq_restore(lock);return 0;
-    }
-    uint32_t write=so_w;
-    sx_busy=1;
-    while(at<length) {
-        uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
-        uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
-        sx_out_q[write%SXQ]=cin|((uint32_t)data[at]<<8)|
-            (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
-        write++;at+=k;
-    }
-    RING_PUBLISH();so_w=write;
-    sx_busy=0;irq_restore(lock);return 1;
+static int session_open(void *ctx,uint32_t session) {(void)ctx;(void)session;return 1;}
+static void session_close(void *ctx,uint32_t session) {
+    (void)ctx;(void)session;gr_cyd_retire(&queue);
 }
-static void companion_service(void) {
-    const uint8_t *body;uint32_t length,session=endpoint.session;
-    session_cleanup=1;
-    if(!usb.config){cyd_endpoint_disconnect(&endpoint);session_cleanup=0;queued_size=0;return;}
-    cyd_endpoint_tick(&endpoint,fm1_ms);
-    session_cleanup=0;
-    if(session&&!endpoint.session)queued_size=0;
-    if(queued_size) {
-        if(!try_reply(queued_reply,queued_size)){target_reply_deferrals++;return;}
-        queued_size=0;
-    }
-    if(ota_frame_get(&body,&length)&&length>=3&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y') {
-        if(length<=CYD_ENDPOINT_MAX_FRAME-2u) {
-            uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;
-            for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
-            message[length+1]=0xf7;
-            cyd_endpoint_receive(&endpoint,message,length+2u,fm1_ms,queued_reply,&queued_size);
-        } else endpoint.rejected++;
-        ota_frame_done();
-    }
-    if(!queued_size)queued_size=cyd_endpoint_reply(&endpoint,queued_reply);
-    if(queued_size&&try_reply(queued_reply,queued_size))queued_size=0;
-    else if(queued_size)target_reply_deferrals++;
-}
+#include "legacy_usb_service.h"
 static void app_main(void) {
     uint32_t prior=0,shown=~0u;
     unsigned overflow=0;
     static const char *const materials[]={"AMBER","IRON","ABYSS"};
     static const char *const shapes[]={"RIBBON","CROWN","PENDULUM"};
-    (void)cyd_endpoint_init_profile(&endpoint,CYD_GRIMOIRE,2,0,apply,read_state);
+    (void)cyd_endpoint_init_lifecycle(&endpoint,CYD_GRIMOIRE,2,0,apply,read_state,session_open,session_close);
     for(;;) {
         companion_service();platform_poll();
         uint32_t released,buttons=fm1_input_edges(&released);

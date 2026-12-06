@@ -8,6 +8,9 @@
 #include <string.h>
 #define SXQ 64u
 static struct { uint8_t config; uint32_t resets; } usb;
+#if EPOCH_SERVICE
+static volatile uint32_t cyd_config_epoch;
+#endif
 static volatile uint32_t so_w,so_r;
 static uint32_t sx_out_q[SXQ];
 static volatile uint8_t sx_busy,sx_open;
@@ -35,6 +38,9 @@ static void irq_restore(uint32_t lock) {
 #include "reply.inc"
 static void init(uint32_t start,unsigned used) {
     usb.config=1;usb.resets=UINT32_MAX;so_r=start;so_w=start+used;
+#if EPOCH_SERVICE
+    legacy_reset_epoch=usb.resets;legacy_config_epoch=cyd_config_epoch=UINT32_MAX;
+#endif
     memset(sx_out_q,0,sizeof sx_out_q);
     sx_busy=sx_open=0;locked=pending=calls=trigger=before_lock=0;
 }

@@ -72,6 +72,20 @@ fn panel_press(m:&mut Machine,name:&str){
     m.soc.periph.apply(&Action::Key{id,down:true});let until=m.soc.periph.ms()+80;run_to(m,until);
     m.soc.periph.apply(&Action::Key{id,down:false});let until=m.soc.periph.ms()+80;run_to(m,until);
 }
+// Exact cable-cycle mechanism already exercised by the Ecophon paired harness.
+// No target RAM/FIFO injection: this is actual CPU/USB re-enumeration.
+fn cable_cycle(m:&mut Machine)->u64{
+    let start=m.soc.periph.ms();
+    m.soc.usb.cable=false;run_to(m,start+10);
+    assert!(m.soc.usb.product().is_none(),"virtual cable detach not observed");
+    m.soc.usb_plug();
+    for _ in 0..80 {
+        if m.soc.usb.product().is_some(){break;}
+        let until=m.soc.periph.ms()+10;run_to(m,until);
+    }
+    assert!(m.soc.usb.product().is_some(),"virtual USB re-enumeration failed");
+    start
+}
 fn main(){
     let args:Vec<String>=std::env::args().collect();assert!(args.len()==5||args.len()==6,"xip output-dir symbols strict|instruction [grimoire]");
     let grimoire=args.get(5).map(String::as_str)==Some("grimoire");assert!(args.len()==5||grimoire);
@@ -171,6 +185,39 @@ fn main(){
         assert!(audio[audio.len()-4410..].iter().all(|v|*v==0),"panel HOME after reconnect");
         let local=request(&mut machine,3,44,2,&[],4);assert_eq!(local[26],0);
     }
+    // Active remote lease must be retired by a real cable reset, not by expiry.
+    let old_session=if grimoire{44}else{43};
+    let old_seq=if grimoire{3}else{2};
+    let state=request(&mut machine,7,old_session,old_seq,&[48,110],4);assert_eq!(state[26],1);
+    let start=cable_cycle(&mut machine);
+    let stale=request(&mut machine,3,old_session,old_seq+1,&[],9);assert_eq!(stale[14],3);
+    request(&mut machine,1,45,0,&[instrument],2);
+    assert!(machine.soc.periph.ms()-start<1500,"reconnect must precede old lease expiry");
+    let state=request(&mut machine,3,45,1,&[],4);assert_eq!(state[26],0);
+    let until=machine.soc.periph.ms()+150;run_to(&mut machine,until);
+    let audio=&machine.soc.periph.audio;assert!(audio[audio.len()-4410..].iter().all(|v|*v==0),"remote reset panic tail");
+    let begin=machine.soc.periph.audio.len();
+    request(&mut machine,7,45,2,&[48,127],4);
+    let until=machine.soc.periph.ms()+120;run_to(&mut machine,until);
+    assert!(machine.soc.periph.audio[begin..].iter().filter(|v|**v!=0).count()>128,"fresh session audio");
+    request(&mut machine,8,45,3,&[],4);
+    // A panel-owned gate must survive the same reset even with a live lease.
+    let local_key=key_id("N0").unwrap();
+    if grimoire {panel_press(&mut machine,"PLAY");}
+    else {
+        machine.soc.periph.apply(&Action::Key{id:local_key,down:true});
+        let until=machine.soc.periph.ms()+80;run_to(&mut machine,until);
+    }
+    let local=request(&mut machine,3,45,4,&[],4);assert_eq!(local[26],1);
+    let start=cable_cycle(&mut machine);
+    request(&mut machine,1,46,0,&[instrument],2);
+    assert!(machine.soc.periph.ms()-start<1500);
+    let local=request(&mut machine,3,46,1,&[],4);assert_eq!(local[26],1,"reset cancelled standalone gate");
+    if !grimoire {machine.soc.periph.apply(&Action::Key{id:local_key,down:false});}
+    panel_press(&mut machine,"HOME");
+    let until=machine.soc.periph.ms()+150;run_to(&mut machine,until);
+    let audio=&machine.soc.periph.audio;assert!(audio[audio.len()-4410..].iter().all(|v|*v==0));
+    println!("PASS actual virtual cable reset, pre-expiry fresh session, remote panic, panel gate custody and HOME");
     let out=Path::new(&args[2]);fs::create_dir_all(out).unwrap();
     fm1_soc::write_bmp(out.join("actual-fm1-lcd.bmp").to_str().unwrap(),&machine.soc.lcd.fb,machine.soc.lcd.inverted).unwrap();
     if grimoire {
@@ -195,7 +242,7 @@ fn main(){
     fs::write(out.join("target-metrics.txt"),&metrics).unwrap();
     let contrast=if grimoire{"XY contrast"}else{"coupling contrast"};
     let extra=if grimoire{r#","profile mismatch","late release","lease audio tail","fresh session audio recovery","standalone panel PLAY/HOME","panel ownership across stale release and expiry","actual autonomous XY over USB","remote axis takeover and panel resume""#}else{""};
-    let report=format!("{{\"status\":\"PASS\",\"mode\":\"{}\",\"source\":\"actual pi32v2 firmware in fm1-emu USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_frames\":{},\"usb_audio_frames\":{},\"usb_audio_underruns\":{},\"emulated_main_stack_used\":{},\"emulated_supervisor_stack_used\":{},\"checks\":[\"USB discovery\",\"actual readback\",\"parameter and preset\",\"PCM repeat\",\"{}\",\"actual interval peaks\",\"stale session\",\"invalid range\",\"panic tail\",\"lease expiry\",\"new session recovery\",\"modeled callback deadline\",\"emulated stack reserve\"{}]}}\n",
+    let report=format!("{{\"status\":\"PASS\",\"mode\":\"{}\",\"source\":\"actual pi32v2 firmware in fm1-emu USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_frames\":{},\"usb_audio_frames\":{},\"usb_audio_underruns\":{},\"emulated_main_stack_used\":{},\"emulated_supervisor_stack_used\":{},\"checks\":[\"USB discovery\",\"actual readback\",\"parameter and preset\",\"PCM repeat\",\"{}\",\"actual interval peaks\",\"stale session\",\"invalid range\",\"panic tail\",\"lease expiry\",\"new session recovery\",\"actual cable reset and panel custody\",\"modeled callback deadline\",\"emulated stack reserve\"{}]}}\n",
         args[4],start.elapsed().as_secs_f64(),machine.soc.periph.ms(),machine.soc.periph.audio.len()/2,machine.soc.usb.audio.len()/2,machine.soc.usb.audio_underruns,main_stack,supervisor_stack,contrast,extra);
     fs::write(out.join("qualification.json"),&report).unwrap();println!("{metrics}{report}");
 }

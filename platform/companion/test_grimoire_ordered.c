@@ -80,5 +80,22 @@ int main(void) {
     assert(gr_cyd_submit(&q,remote(GCO_LOSS,0,0)));block(&q,&r,pcm);silent(pcm);
     assert(!r.state.gate&&!r.state.output_peak&&r.owner==CYD_ORBIT_OWNER_NONE);
     assert(!gr_cyd_submit(&q,remote(CYD_SET_PARAMETER,2,1)));assert(!gr_cyd_submit(&q,remote(CYD_NOTE,60,1)));
+    /* New reset lifetime: old pending remote work cannot run after loss;
+     * local events and explicit global mute retain order. */
+    GrCydQueue retired={0};GrCydRuntime rr={0};
+    assert(gr_cyd_submit(&retired,panel(GRP_PLAY,0,0)));
+    assert(gr_cyd_submit(&retired,remote(CYD_SET_PRESET,2,0)));
+    assert(gr_cyd_submit(&retired,remote(CYD_NOTE,48,127)));
+    gr_cyd_retire(&retired);assert(retired.count==2);
+    block(&retired,&rr,pcm);assert(rr.state.gate&&rr.owner==CYD_ORBIT_OWNER_PANEL&&rr.state.preset==0);
+    assert(gr_cyd_submit(&retired,remote(CYD_NOTE,48,127)));
+    block(&retired,&rr,pcm);assert(rr.owner==CYD_ORBIT_OWNER_REMOTE);
+    for(unsigned i=0;i<GCO_CAPACITY;i++)assert(gr_cyd_submit(&retired,remote(CYD_NOTE,49,127)));
+    gr_cyd_retire(&retired);assert(retired.count==1);
+    block(&retired,&rr,pcm);silent(pcm);assert(!rr.state.gate);
+    assert(gr_cyd_submit(&retired,panel(GRP_PLAY,0,0)));
+    assert(gr_cyd_submit(&retired,remote(CYD_PANIC,0,0)));
+    gr_cyd_retire(&retired);block(&retired,&rr,pcm);silent(pcm);assert(!rr.state.gate);
+    printf("PASS: generation retirement of pending remote events preserves panel and explicit panic\n");
     printf("PASS: 77100 exact standalone stereo frames; %u sounding samples; ordered CY1 axes, panel ownership, reserved safety, readback and remote lease\n",sounding);
 }

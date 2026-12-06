@@ -42,6 +42,18 @@ static inline int gr_cyd_submit(GrCydQueue *q,GrCydEvent e) {
     }
     q->events[q->count++]=e;q->revision++;return 1;
 }
+/* Foreground generation retirement: discard pending normal remote work,
+ * preserve ordered panel/global mute events, then retire the remote owner.
+ * Caller excludes audio IRQ. Explicit PANIC remains a global safety event. */
+static inline void gr_cyd_retire(GrCydQueue *q) {
+    unsigned kept=0;
+    for(unsigned i=0;i<q->count;i++) {
+        GrCydEvent e=q->events[i];
+        if(e.kind==GCO_PANEL||e.kind==CYD_PANIC)q->events[kept++]=e;
+    }
+    q->count=(uint8_t)kept;
+    (void)gr_cyd_submit(q,(GrCydEvent){GCO_LOSS,0,0,{0}});
+}
 static inline void gr_cyd_clear_peaks(GrCydRuntime *r) {r->peak=0;r->env=0;r->energy=0;}
 static inline void gr_cyd_mute(GrCydRuntime *r) {
     gr_panel_apply(&r->panel,(GrPanelEvent){GRP_HOME,0,0});

@@ -30,6 +30,8 @@ static uint8_t held_meters[6];
 static volatile uint32_t target_audio_blocks,target_audio_max_ticks,target_reply_deferrals;
 static uint8_t queued_reply[CYD_ENDPOINT_MAX_FRAME];
 static size_t queued_size;
+/* Foreground gate custody: panel keys use NULL; endpoint uses non-NULL. */
+static uint8_t remote_owner;
 static void publish(void) {
     unsigned next=(command_slot^1u)&1u;
     desired.version++;
@@ -37,7 +39,6 @@ static void publish(void) {
     RING_PUBLISH();command_slot=next;
 }
 static int apply(void *ctx,uint8_t op,const uint8_t *p) {
-    (void)ctx;
     if(op==CYD_SET_PARAMETER) {
         if(p[0]==0)desired.excitation=p[1];
         else if(p[0]==1)desired.damping=p[1];
@@ -46,11 +47,11 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p) {
         else return 0;
     } else if(op==CYD_SET_PRESET) {
         desired.excitation=76;desired.damping=38;desired.coupling=48;
-        desired.material=desired.preset=p[0];desired.note=48;desired.gate=0;desired.panic=1;desired.reset++;
+        desired.material=desired.preset=p[0];desired.note=48;desired.gate=0;desired.panic=1;desired.reset++;remote_owner=0;
     } else if(op==CYD_NOTE) {
-        if(p[1]) {desired.note=p[0];desired.velocity=p[1];desired.gate=1;desired.panic=0;desired.strike++;}
-        else if(desired.note==p[0])desired.gate=0;
-    } else if(op==CYD_PANIC) {desired.gate=0;desired.panic=1;desired.panic_serial++;}
+        if(p[1]) {desired.note=p[0];desired.velocity=p[1];desired.gate=1;desired.panic=0;desired.strike++;remote_owner=ctx!=0;}
+        else if(desired.note==p[0] && remote_owner==(ctx!=0))desired.gate=0;
+    } else if(op==CYD_PANIC) {desired.gate=0;desired.panic=1;desired.panic_serial++;remote_owner=0;}
     else return 0;
     publish();return 1;
 }
@@ -108,50 +109,17 @@ static void app_audio(int32_t *out,uint32_t n) {
     if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;
     target_audio_blocks++;
 }
-/* A complete short reply fits or is retained as one bounded main-loop item.
- * No waiting for a host read; no USB call from the audio ISR. */
-static int try_reply(const uint8_t *data,size_t length) {
-    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
-    uint32_t epoch=*(volatile uint32_t *)&usb.resets;
-    uint32_t lock=irq_save();
-    if(!usb.config||*(volatile uint32_t *)&usb.resets!=epoch||sx_open||so_w-so_r+packets>SXQ){
-        irq_restore(lock);return 0;
-    }
-    uint32_t write=so_w;
-    sx_busy=1;
-    while(at<length) {
-        uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
-        uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
-        sx_out_q[write%SXQ]=cin|((uint32_t)data[at]<<8)|
-            (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
-        write++;at+=k;
-    }
-    RING_PUBLISH();so_w=write;
-    sx_busy=0;irq_restore(lock);return 1;
+/* Lifecycle callbacks run inside the shared service's IRQ exclusion. */
+static int session_open(void *ctx,uint32_t session) {(void)ctx;(void)session;return 1;}
+static void session_close(void *ctx,uint32_t session) {
+    (void)session;
+    if(remote_owner){const uint8_t empty[2]={0,0};(void)apply(ctx,CYD_PANIC,empty);}
 }
-static void companion_service(void) {
-    const uint8_t *body;uint32_t length;
-    cyd_endpoint_tick(&endpoint,fm1_ms);
-    if(queued_size) {
-        if(!try_reply(queued_reply,queued_size)){target_reply_deferrals++;return;}
-        queued_size=0;
-    }
-    if(ota_frame_get(&body,&length) && length>=3 && body[0]==0x7d && body[1]=='C' && body[2]=='Y') {
-        if(length+2u<=CYD_ENDPOINT_MAX_FRAME) {
-            uint8_t message[CYD_ENDPOINT_MAX_FRAME];
-            message[0]=0xf0;for(uint32_t i=0;i<length;i++)message[i+1]=body[i];message[length+1]=0xf7;
-            cyd_endpoint_receive(&endpoint,message,length+2u,fm1_ms,queued_reply,&queued_size);
-        } else endpoint.rejected++;
-        ota_frame_done();
-    }
-    if(!queued_size)queued_size=cyd_endpoint_reply(&endpoint,queued_reply);
-    if(queued_size && try_reply(queued_reply,queued_size))queued_size=0;
-    else if(queued_size)target_reply_deferrals++; /* deferred iterations, not lost engine events */
-}
+#include "legacy_usb_service.h"
 static void app_main(void) {
     uint32_t prior=0,shown=~0u;
     commands[0]=desired;commands[1]=desired;
-    cyd_endpoint_init(&endpoint,2,0,apply,read_state); /* this build is emulator-only */
+    (void)cyd_endpoint_init_lifecycle(&endpoint,CYD_XENORESONATOR,2,&endpoint,apply,read_state,session_open,session_close); /* this build is emulator-only */
     publish();
     draw_text_box(0,16,240,&FONT_L,"XENO CYDAUX",C_WHITE,1);
     draw_text_box(0,118,240,&FONT_S,"USB CY1 / STANDALONE",C_WHITE,1);
