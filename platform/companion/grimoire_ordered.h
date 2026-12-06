@@ -42,6 +42,34 @@ static inline int gr_cyd_submit(GrCydQueue *q,GrCydEvent e) {
     }
     q->events[q->count++]=e;q->revision++;return 1;
 }
+/* Foreground generation retirement: discard pending normal remote work,
+ * retain panel/global mute order and the EARLIEST queued loss barrier.
+ * Once that barrier executes, retained panel/PANIC events cannot acquire
+ * remote ownership; later losses are redundant until a new remote command
+ * survives to an audio boundary. Keep at most one loss, within the same
+ * eight normal + one safety slots; an existing terminal global mute also
+ * subsumes a new loss when the safety slot is full. Caller excludes IRQ. */
+static inline void gr_cyd_retire(GrCydQueue *q) {
+    unsigned kept=0,loss=0;
+    for(unsigned i=0;i<q->count;i++) {
+        const GrCydEvent e=q->events[i];
+        if(e.kind==GCO_LOSS) {
+            if(loss)continue;
+            loss=1;
+        } else if(e.kind!=GCO_PANEL&&e.kind!=CYD_PANIC)continue;
+        if(kept!=i) {
+            /* Explicit scalar stores: the freestanding target has no
+             * memmove; do not let aggregate compaction lower to that call. */
+            volatile GrCydEvent *d=&q->events[kept];
+            d->kind=e.kind;d->a=e.a;d->b=e.b;
+            d->panel.flags=e.panel.flags;d->panel.x=e.panel.x;d->panel.delta=e.panel.delta;
+        }
+        kept++;
+    }
+    q->count=(uint8_t)kept;
+    if(loss)q->revision++;
+    else (void)gr_cyd_submit(q,(GrCydEvent){GCO_LOSS,0,0,{0}});
+}
 static inline void gr_cyd_clear_peaks(GrCydRuntime *r) {r->peak=0;r->env=0;r->energy=0;}
 static inline void gr_cyd_mute(GrCydRuntime *r) {
     gr_panel_apply(&r->panel,(GrPanelEvent){GRP_HOME,0,0});
