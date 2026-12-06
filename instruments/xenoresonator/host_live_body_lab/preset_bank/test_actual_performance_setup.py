@@ -60,7 +60,7 @@ def run(page, html):
     page.keyboard.up('Enter'); page.locator('#panic').click()
     page.wait_for_function("()=>{const a=new Float32Array(setupAnalyser.fftSize);setupAnalyser.getFloatTimeDomainData(a);return a.every(v=>v===0)}")
     # Factory recall uses the existing full-setup contract and retires active voices.
-    for i, name in enumerate(('Amber Estuary', 'Obsidian Bell Arcade', 'Silver Tidal Loom')):
+    for i, name in enumerate(('Amber Estuary', 'Obsidian Bell Arcade', 'Silver Tidal Loom', 'Basalt Nocturne', 'Porcelain Current')):
         pad.focus(); page.keyboard.down('Enter')
         page.wait_for_function('()=>held.size===4')
         page.evaluate('i=>factoryButtons[i].click()', i)

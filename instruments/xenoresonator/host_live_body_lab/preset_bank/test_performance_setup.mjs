@@ -45,8 +45,8 @@ assert(trial('direct',113).equals(trial('restore',37)));console.log('PASS: full 
  const context=vm.createContext({document,window:{addEventListener(){}},atob,Uint8Array,TextEncoder,sink});
  vm.runInContext(script+'\nnode=sink;$("octave").value=48;',context);
  const run=s=>vm.runInContext(s,context),json=s=>JSON.parse(run('JSON.stringify('+s+')'));
- assert.deepEqual(json('factoryButtons.map(b=>b.textContent)'),['Amber Estuary','Obsidian Bell Arcade','Silver Tidal Loom']);
- for(let i=0;i<3;i++){
+ assert.deepEqual(json('factoryButtons.map(b=>b.textContent)'),['Amber Estuary','Obsidian Bell Arcade','Silver Tidal Loom','Basalt Nocturne','Porcelain Current']);
+ for(let i=0;i<5;i++){
   run('chordPress("factory-guard",chordShapes[0][1]);$("pedal").onclick();');
   assert.equal(run('held.size'),4);assert.equal(run('pedal'),true);
   run(`factoryButtons[${i}].onclick();`);
@@ -58,5 +58,5 @@ assert(trial('direct',113).equals(trial('restore',37)));console.log('PASS: full 
   assert(pcm.some(v=>v!==0));assert.equal(p.bad,0);run('panic();');
   const out=[new Float32Array(128),new Float32Array(128)];assert(p.process([], [out]));assert(out.every(a=>a.every(v=>v===0)));
  }
- console.log('PASS: three factory recall buttons, full setup parity, held/pedal retirement, graph expression audio, panic silence');
+ console.log('PASS: five factory recall buttons, full setup parity, held/pedal retirement, graph expression audio, panic silence');
 }
