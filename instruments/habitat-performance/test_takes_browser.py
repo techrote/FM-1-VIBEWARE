@@ -78,7 +78,7 @@ def main(archive):
             page.locator('[data-note="36"]').click()
             assert page.evaluate('!held.has(36)&&held.has(84)')
             page.locator('#release').click()
-            assert page.evaluate('held.size===0')
+            page.wait_for_function('held.size===0 && releaseNotes===null && flight===null')
             page.locator('#keyboardRegister').select_option('48')
             page.locator('#strikeVelocity').evaluate("e=>{e.value=100;e.dispatchEvent(new Event('input'))}")
             page.locator("#finish").click()
@@ -164,6 +164,44 @@ def main(archive):
                 await new Promise(resolve=>setTimeout(resolve,0))}""",saved.read_text())
             assert page.evaluate("take")==newer
             assert page.evaluate("document.querySelector('#status').textContent")=="Take sealed"
+            # Release all must stay live beyond the ordinary 32-entry input queue.
+            # Use real worklet acknowledgments, including a full accepted prefix and Finish.
+            for count in (33,34,49):
+                page.locator('#start').click()
+                page.wait_for_function("phase==='live' && ready")
+                for pitch in range(36,36+count):
+                    page.locator(f'[data-note="{pitch}"]').click()
+                    page.wait_for_function('flight===null && queue.length===0')
+                page.locator('#pedal').click()
+                page.wait_for_function('flight===null && sustain')
+                page.evaluate("""count=>{
+                    if(count===49){for(let i=0;i<33;i++)if(!offer([7,i,56,200]))throw Error('prefix refused');
+                        if(!flight||queue.length!==32)throw Error('prefix not full');}
+                    document.querySelector('#release').click();
+                    if(phase!=='live'||releaseNotes===null||!document.querySelector('#release').disabled)throw Error('release not active');
+                    if(offer([0,84,100,0]))throw Error('acquisition during release');
+                    if(count===49)document.querySelector('#finish').click();
+                }""",count)
+                if count!=49:
+                    page.wait_for_function('releaseNotes===null && flight===null && held.size===0')
+                    assert page.evaluate("phase==='live' && sustain && queue.length===0")
+                    page.locator('#pedal').click()
+                    page.wait_for_function('flight===null && !sustain')
+                    page.locator('[data-note="84"]').click()
+                    page.wait_for_function('flight===null && held.has(84)')
+                    page.locator('[data-note="84"]').click()
+                    page.wait_for_function('flight===null && !held.has(84)')
+                    page.locator('#finish').click()
+                page.wait_for_function("phase==='idle' && take!==null")
+                journal=page.evaluate('take')['events']
+                offs=[e[2] for e in journal if e[1]==1]
+                assert offs==list(range(36,36+count))+([84] if count!=49 else [])
+                assert [e[1] for e in journal].count(3)==1 and journal[-1][1]==3
+                if count==49:
+                    prefix=[e[1:] for e in journal if e[1]==7]
+                    assert prefix==[[7,i,56,200] for i in range(33)]
+                    assert max(i for i,e in enumerate(journal) if e[1]==7)<next(i for i,e in enumerate(journal) if e[1]==1)
+                assert page.evaluate('releaseNotes===null && releaseFlight===null && !held.size && !sustain')
             # Revision Studio: exact built-in journal, cache replacement, refusal and import fencing.
             page.locator('#revisionLibrarySelect').select_option('0')
             page.locator('#revisionLoad').click()
