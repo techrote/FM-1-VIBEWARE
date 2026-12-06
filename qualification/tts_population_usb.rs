@@ -178,7 +178,7 @@ fn speech_cable_lifecycle(image:Vec<u8>,opts:&Options,herald:bool,out:&Path){
 
 fn main(){
     let args:Vec<String>=std::env::args().collect();
-    assert_eq!(args.len(),4,"population USB INSTRUMENT XIP OUT");
+    assert!(args.len()==4||(args.len()==6&&args[4]=="--resources"),"population USB INSTRUMENT XIP OUT [--resources SYMBOLS]");
     let herald=args[1]=="semantic_herald";assert!(herald||args[1]=="chimeravox");
     // Fail before long emulator execution if the pinned panel aliases drift.
     for (name, matrix_id) in [("PLAY",12),("HOME",8),("SCL",3)] {
@@ -187,6 +187,7 @@ fn main(){
     let out=Path::new(&args[3]);fs::create_dir_all(out).unwrap();
     let id=if herald{7}else{6};
     let image=fs::read(&args[2]).expect("candidate raw XIP");
+    if args.len()==6 {speech_resources(image,herald,out,&fs::read_to_string(&args[5]).expect("ELF symbols"));return;}
     let opts=Options{strict:false,jit:true,lcd_timed:true,..Options::default()};
     let mut m=Machine::from_image(image,0x02000120,&opts);
     run_to(&mut m,1100);
@@ -309,4 +310,202 @@ fn main(){
     wav(&out.join("typed-target.wav"),&voice);
     fs::write(out.join("result.txt"),"CANDIDATE_TYPED_USB_PASS: actual emulated target, no physical or independent claim\n").unwrap();
     println!("CANDIDATE_TYPED_USB_PASS instrument={} samples={}",args[1],voice.len());
+}
+
+// Resource-only witness: no target firmware instrumentation or writes to RAM.
+// A strict-clock interpreter samples each Machine::run(1) boundary; pairs and
+// peripheral event edges can share a step, so IRQ/ack bounds include that step.
+// This is virtual timing evidence, never physical timing or a WCET proof.
+fn resource_symbol(symbols:&str,name:&str)->u32 {
+    let matches:Vec<u32>=symbols.lines().filter_map(|l|{
+        let mut w=l.split_whitespace();
+        let a=w.next()?; let _t=w.next()?;
+        if w.next()?==name {Some(u32::from_str_radix(a,16).expect("symbol address"))}else{None}
+    }).collect();
+    assert_eq!(matches.len(),1,"unique ELF symbol {name}");
+    matches[0]
+}
+fn resource_word(m:&Machine,address:u32)->u32 {
+    assert!(address>=fm1_soc::RAM_BASE && address+4<=fm1_soc::RAM_BASE+m.soc.ram.len() as u32);
+    m.soc.ram.read32(address-fm1_soc::RAM_BASE)
+}
+fn resource_guard(m:&Machine,address:u32)->Vec<u32>{
+    (0..64).map(|i|resource_word(m,address+4*i)).collect()
+}
+fn resource_global_off(m:&Machine)->bool {
+    !m.cpu.ie || m.cpu.sreg_store[0]&0x100==0
+}
+fn resource_pending(m:&mut Machine)->bool {
+    m.soc.periph.read(0x12e08).expect("pinned ALNK pending register")&0x80!=0
+}
+struct ResourceProbe {
+    user_lo:u32,user_top:u32,sup_lo:u32,sup_top:u32,
+    user_min:u32,sup_min:u32, user_seen:u64,sup_seen:u64,
+    max_step:u64,max_step_insns:u64,max_global_off:u64,max_foreground_off:u64,
+    global_start:Option<u64>,foreground_start:Option<u64>,
+    half_start:Option<u64>,max_half_ack:u64,missed_upper:u64,
+    halves:u64,steps:u64,
+}
+fn close_interval(start:&mut Option<u64>,max:&mut u64,before:bool,after:bool,t0:u64,t1:u64){
+    if before||after {
+        let begin=*start.get_or_insert(t0);
+        *max=(*max).max(t1-begin);
+    }
+    if !after {*start=None;}
+}
+impl ResourceProbe {
+    fn new(m:&mut Machine,symbols:&str)->Self {
+        let user_lo=resource_symbol(symbols,"_ustack_lo");
+        let user_top=resource_symbol(symbols,"_ustack_top");
+        let sup_lo=resource_symbol(symbols,"_sstack_lo");
+        let sup_top=resource_symbol(symbols,"_sstack_top");
+        assert_eq!(user_top-user_lo,24320);
+        assert_eq!(sup_top-sup_lo,7936);
+        assert_eq!(resource_symbol(symbols,"_guard0")+256,user_lo);
+        assert_eq!(resource_symbol(symbols,"_guard1")+256,sup_lo);
+        let mut p=Self{user_lo,user_top,sup_lo,sup_top,user_min:user_top,sup_min:sup_top,
+            user_seen:0,sup_seen:0,max_step:0,max_step_insns:0,max_global_off:0,max_foreground_off:0,
+            global_start:None,foreground_start:None,half_start:None,max_half_ack:0,missed_upper:0,
+            halves:0,steps:0};
+        // Begin at a clean foreground boundary; never truncate an already
+        // pending half or an already masked interval in the measurement.
+        for _ in 0..1000000 {
+            if !resource_global_off(m)&&m.cpu.irq_levels.is_empty()&&!resource_pending(m) {
+                p.stack(m);return p;
+            }
+            m.run(1).expect("resource observer synchronization");
+        }
+        panic!("no clean resource observation boundary")
+    }
+    fn stack(&mut self,m:&Machine){
+        let sp=m.cpu.sp;
+        if m.cpu.user {
+            assert!((self.user_lo..=self.user_top).contains(&sp),"user stack out of bounds {sp:08x}");
+            self.user_min=self.user_min.min(sp);self.user_seen+=1;
+        } else {
+            assert!((self.sup_lo..=self.sup_top).contains(&sp),"supervisor stack out of bounds {sp:08x}");
+            self.sup_min=self.sup_min.min(sp);self.sup_seen+=1;
+        }
+    }
+    fn step(&mut self,m:&mut Machine){
+        let t0=m.soc.periph.cycles;let i0=m.cpu.insn_count;let h0=m.soc.periph.audio_halves;
+        let g0=resource_global_off(m);let f0=g0&&m.cpu.irq_levels.is_empty();
+        let pend0=resource_pending(m);
+        m.run(1).expect("actual strict-clock resource execution");
+        let t1=m.soc.periph.cycles;let h1=m.soc.periph.audio_halves;
+        let g1=resource_global_off(m);let f1=g1&&m.cpu.irq_levels.is_empty();
+        let pend1=resource_pending(m);
+        assert!(t1>=t0&&h1>=h0&&h1-h0<=1,"invalid resource observation interval");
+        self.max_step=self.max_step.max(t1-t0);
+        self.max_step_insns=self.max_step_insns.max(m.cpu.insn_count-i0);
+        close_interval(&mut self.global_start,&mut self.max_global_off,g0,g1,t0,t1);
+        close_interval(&mut self.foreground_start,&mut self.max_foreground_off,f0,f1,t0,t1);
+        if h1!=h0{
+            self.halves+=1;
+            // If the old pending bit is still set at the last observation
+            // before the new half, count it conservatively as a missed deadline.
+            if pend0||self.half_start.is_some(){self.missed_upper+=1;}
+            self.half_start=Some(t0);
+        }
+        if let Some(start)=self.half_start{
+            self.max_half_ack=self.max_half_ack.max(t1-start);
+            if !pend1{self.half_start=None;}
+        }
+        self.stack(m);self.steps+=1;
+    }
+    fn run_ms(&mut self,m:&mut Machine,ms:u64){
+        let end=m.soc.periph.ms()+ms;
+        while m.soc.periph.ms()<end {self.step(m);}
+    }
+    fn request(&mut self,m:&mut Machine,op:u8,session:u32,seq:u16,payload:&[u8],expected:u8)->Vec<u8>{
+        assert!(m.soc.usb.midi_take().is_empty(),"unsolicited resource reply");
+        m.soc.usb.midi_send(&frame(op,session,seq,payload));
+        let end=m.soc.periph.ms()+500;
+        while m.soc.periph.ms()<end{
+            self.step(m);
+            for reply in m.soc.usb.midi_take(){
+                assert!(reply.len()>=15&&reply[0..4]==[0xf0,0x7d,b'C',b'Y']&&reply[reply.len()-1]==0xf7);
+                assert_eq!(reply.len(),15+reply[13] as usize);
+                assert_eq!(reply[6],expected,"resource reply op={op} seq={seq}: {reply:02x?}");
+                assert_eq!((0..4).fold(0u32,|v,i|v|((reply[7+i] as u32)<<(7*i))),session);
+                assert_eq!(reply[11] as u16|((reply[12] as u16)<<7),seq);
+                return reply;
+            }
+        }
+        panic!("resource USB deadline op={op} seq={seq}")
+    }
+}
+fn speech_resources(image:Vec<u8>,herald:bool,out:&Path,symbols:&str){
+    let opts=Options{strict:true,jit:false,skip_idle:false,lcd_timed:true,..Options::default()};
+    let mut m=Machine::from_image(image,0x02000120,&opts);
+    run_to(&mut m,1100);m.soc.usb_plug();m.soc.usb.audio_record(44100);
+    let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
+    assert!(m.soc.usb.product().is_some(),"strict resource USB enumeration");
+    assert_eq!(m.soc.periph.cycle_ticks,8);
+    let mut p=ResourceProbe::new(&mut m,symbols);
+    let g0=resource_symbol(symbols,"_guard0");let g1=resource_symbol(symbols,"_guard1");
+    let guards=(resource_guard(&m,g0),resource_guard(&m,g1));
+    let blocks=resource_symbol(symbols,"target_audio_blocks");
+    let max_ticks=resource_symbol(symbols,"target_audio_max_ticks");
+    let start_blocks=resource_word(&m,blocks);
+    let start_halves=m.soc.periph.audio_halves;
+    let start_pcm=m.soc.periph.audio.len();
+    let start_resets=m.soc.resets;let start_skips=m.soc.periph.skipped;
+    let id=if herald{7}else{6};let session=0x0abcde1u32;
+    expect_payload(p.request(&mut m,1,session,0,&[id],2),&[id,1,0,if herald{0}else{2},if herald{6}else{3},2]);
+    let mut seq=0u16;
+    if herald{
+        // Default policy is the only legal USB policy: longest expanded
+        // source/kind/unknown descriptors, every style, with active audio.
+        // A 16-byte HERALD event is the maximum accepted request payload.
+        for style in 0..5u8 {
+            seq+=1;
+            let rev=seq;let event=[1,0,2,0,0,(rev&127)as u8,(rev>>7)as u8,0,0,0,0,style,84,50,0,84];
+            expect_payload(p.request(&mut m,12,session,seq,&event,13),&[1]);
+            p.run_ms(&mut m,8);
+        }
+    }else{
+        // 384 legal bytes and 192 segments, through maximum 43-byte chunks.
+        // Exercise ASCII and diphthong planning while previous speech runs.
+        let ascii=b"B ".repeat(192);
+        let mut phonemes=b"AY ".repeat(96);phonemes.resize(384,b' ');
+        for (mode,phrase) in [(0u8,ascii),(1u8,phonemes)]{
+            assert_eq!(phrase.len(),384);
+            for (i,chunk) in phrase.chunks(43).enumerate(){
+                let offset=i*43;
+                let mut payload=vec![mode,(offset&127)as u8,(offset>>7)as u8,chunk.len()as u8];
+                payload.extend_from_slice(chunk);seq+=1;
+                expect_payload(p.request(&mut m,10,session,seq,&payload,13),&[3]);
+            }
+            seq+=1;expect_payload(p.request(&mut m,11,session,seq,&[mode,0,3],13),&[1]);
+            p.run_ms(&mut m,20);
+        }
+    }
+    p.run_ms(&mut m,40);
+    assert!(audible(&m.soc.periph.audio[start_pcm..])>256,"resource workload must render real audio");
+    seq+=1;expect_payload(p.request(&mut m,8,session,seq,&[],13),&[3]);
+    p.run_ms(&mut m,20);
+    for _ in 0..1000000 {
+        if p.half_start.is_none()&&p.global_start.is_none()&&p.foreground_start.is_none()&&!resource_pending(&mut m){break;}
+        p.step(&mut m);
+    }
+    assert!(p.half_start.is_none()&&p.global_start.is_none()&&p.foreground_start.is_none(),"incomplete final observation interval");
+    let callback_blocks=resource_word(&m,blocks).wrapping_sub(start_blocks);
+    let callback_ticks=resource_word(&m,max_ticks);
+    let callback_budget=24_000_000u64*256/44_100;
+    let period=m.soc.periph.hz*256/44_100;
+    let user_margin=p.user_min-p.user_lo;let sup_margin=p.sup_min-p.sup_lo;
+    let guard_ok=guards==(resource_guard(&m,g0),resource_guard(&m,g1));
+    let receipt=format!("clock_hz={} step_ticks_max={} step_insns_max={} steps={} global_irq_off_upper_ticks={} foreground_irq_off_upper_ticks={} half_period_ticks={} half_ack_upper_ticks={} missed_half_upper={} observed_halves={} callback_blocks={} callback_timer4_max={} callback_timer4_budget={} user_stack_used_sampled={} user_margin_sampled={} supervisor_stack_used_sampled={} supervisor_margin_sampled={} user_samples={} supervisor_samples={} guards_unchanged={} resets_delta={} idle_skips_delta={}\n",
+        m.soc.periph.hz,p.max_step,p.max_step_insns,p.steps,p.max_global_off,p.max_foreground_off,period,p.max_half_ack,p.missed_upper,p.halves,callback_blocks,callback_ticks,callback_budget,p.user_top-p.user_min,user_margin,p.sup_top-p.sup_min,sup_margin,p.user_seen,p.sup_seen,guard_ok,m.soc.resets-start_resets,m.soc.periph.skipped-start_skips);
+    fs::write(out.join("resource-receipt.txt"),&receipt).expect("resource receipt");
+    print!("{receipt}");
+    assert_eq!(m.soc.resets,start_resets);assert_eq!(m.soc.periph.skipped,start_skips);
+    assert!(p.steps>0&&p.max_step_insns<=2&&p.max_step<period/16,"observer resolution insufficient");
+    assert!(p.halves>=5&&p.halves==m.soc.periph.audio_halves-start_halves);
+    assert_eq!(p.halves,callback_blocks as u64,"DMA/callback population mismatch");
+    assert_eq!(p.missed_upper,0,"conservative virtual missed-half deadline count");
+    assert!(p.max_global_off<period&&p.max_half_ack<period&&callback_ticks>0&&(callback_ticks as u64)<callback_budget,"virtual callback/IRQ deadline");
+    assert!(p.user_seen>0&&p.sup_seen>0&&user_margin>0&&sup_margin>0&&guard_ok,"sampled stack/guard margin");
+    println!("SPEECH_RESOURCE_WITNESS_PASS: strict virtual deadline, sampled stack/guard, not physical WCET");
 }

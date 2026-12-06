@@ -98,3 +98,8 @@ for name in chimeravox semantic_herald; do
   timeout 600 "$TMP/population-usb/target/release/population-usb-qualification" "$name" "$TMP/$name-companion.xip.bin" "$RES/$name-companion" | tee "$RES/$name-companion-usb.log"
 done
 echo 'CANDIDATE_TYPED_POPULATION_USB_PASS; emulator-only, pending joint registry and independent qualification' > "$RES/candidate-usb-result.txt"
+# Resource-specific follow-up, same unmodified production build and pinned emulator.
+# Preserve the preceding mandatory functional witnesses. No manual rerun.
+for name in chimeravox semantic_herald; do
+  timeout 600 "$TMP/population-usb/target/release/population-usb-qualification" "$name" "$TMP/$name-companion.xip.bin" "$RES/$name-companion" --resources "$RES/$name-companion-symbols.txt" | tee "$RES/$name-companion-resource.log"
+done
