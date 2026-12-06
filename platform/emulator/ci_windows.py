@@ -222,9 +222,17 @@ def live_witness(name, work, results, live, image):
     panel_receipt(cwd, results, name)
 
 
+def download_compiler(url, archive, timeout=60):
+    with urllib.request.urlopen(url, timeout=timeout) as response, archive.open('wb') as output:
+        shutil.copyfileobj(response, output)
+        length = response.headers.get('Content-Length')
+        if length is not None and output.tell() != int(length):
+            raise ValueError('incomplete compiler archive download')
+
+
 def prepare(work, results):
     archive = work / 'compiler.zip'
-    urllib.request.urlretrieve(URL, archive)
+    download_compiler(URL, archive)
     require(sha(archive) == TC, 'Windows compiler archive digest mismatch')
     tcroot = work / 'compiler'; tcroot.mkdir()
     with zipfile.ZipFile(archive) as z:
@@ -275,6 +283,25 @@ CONTROLS = {
 }
 
 
+def owner_step(label, action, *args, **kwargs):
+    print(label + ' ...', flush=True)
+    try:
+        return action(*args, **kwargs)
+    except subprocess.TimeoutExpired as e:
+        print('Owner stage timed out: ' + label, file=sys.stderr, flush=True)
+        output = e.stdout or b''
+        if isinstance(output, bytes):
+            output = output[-8192:].decode('utf-8', errors='replace')
+        else:
+            output = output[-8192:]
+        print('Captured output tail (up to 8192 bytes/characters):', file=sys.stderr)
+        print(output or '[no captured output]', file=sys.stderr, flush=True)
+        raise
+    except Exception:
+        print('Owner stage failed: ' + label, file=sys.stderr, flush=True)
+        raise
+
+
 def play(name):
     require(os.name == 'nt', 'Windows native host required')
     print('Local source build only; emulator-only, NOT FLASHABLE. No MIDI or USB connection.', flush=True)
@@ -283,19 +310,84 @@ def play(name):
     with tempfile.TemporaryDirectory(prefix='VIBEWARE owner virtual ') as d:
         work = Path(d).resolve()
         results = work / 'private evidence'; results.mkdir()
-        dinghy, tc, _, live = prepare(work, results)
-        image, receipt = build_target(name, work, dinghy, tc, results)
-        live_witness(name, work, results, live, image)
+        dinghy, tc, _, live = owner_step('Prepare pinned toolchain and emulator', prepare, work, results)
+        image, receipt = owner_step('Build selected target', build_target, name, work, dinghy, tc, results)
+        owner_step('Execute local audio/panel smoke', live_witness, name, work, results, live, image)
         print('Local target smoke PASS; XIP SHA256 ' + receipt['xip_sha256'], flush=True)
         print(CONTROLS[name] + '. Space = PLAY, 7 = HOME, Esc closes emulator.', flush=True)
         print('Launching native graphical panel; owner audio-device and manual control evaluation required.', flush=True)
         # No shell, no flash/USB/update switches, no inherited FM1_* variables,
         # no --bench. Keep the locally built files alive until the window exits.
         gui = work / 'owner panel'; gui.mkdir()
-        subprocess.run(live_args(live, image), cwd=gui, env=clean_env(), check=True)
+        owner_step('Run graphical panel', subprocess.run, live_args(live, image), cwd=gui, env=clean_env(), check=True)
 
 
 class Tests(unittest.TestCase):
+    def test_compiler_download(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Event, Thread
+        payload = b'compiler archive fixture'
+        release = Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                if self.path == '/stall':
+                    self.wfile.write(payload[:1]); self.wfile.flush()
+                    release.wait(5)
+                else:
+                    self.wfile.write(payload if self.path == '/ok' else payload[:1])
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = 'http://127.0.0.1:' + str(server.server_port)
+                with tempfile.TemporaryDirectory(prefix='VIBEWARE download fixture ') as d:
+                    archive = Path(d) / 'compiler.zip'
+                    download_compiler(base + '/ok', archive, timeout=2)
+                    self.assertEqual(archive.read_bytes(), payload)
+                    with self.assertRaises(ValueError):
+                        download_compiler(base + '/short', archive, timeout=2)
+                    with self.assertRaises(TimeoutError):
+                        download_compiler(base + '/stall', archive, timeout=0.5)
+            finally:
+                release.set()
+                server.shutdown()
+                thread.join()
+
+    def test_owner_step_diagnostics(self):
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        out, err = StringIO(), StringIO()
+        with tempfile.TemporaryDirectory(prefix='VIBEWARE owner diagnostic ') as d:
+            p = Path(d)
+            with redirect_stdout(out), redirect_stderr(err):
+                sentinel = object()
+                self.assertIs(owner_step('success', lambda: sentinel), sentinel)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    owner_step('prepare', run, [sys.executable, '-c',
+                        "import time; print('X'*12000+'\\nTIMEOUT-MARKER', flush=True); time.sleep(60)"],
+                        p, p / 'cargo.txt', timeout=2)
+                self.assertIn(b'TIMEOUT-MARKER', (p / 'cargo.txt').read_bytes())
+                error = ValueError('fixture failure')
+                def fail():
+                    raise error
+                with self.assertRaises(ValueError) as caught:
+                    owner_step('build', fail)
+                self.assertIs(caught.exception, error)
+        self.assertIn('prepare ...', out.getvalue())
+        self.assertIn('Owner stage timed out: prepare', err.getvalue())
+        self.assertIn('TIMEOUT-MARKER', err.getvalue())
+        self.assertNotIn('X'*8193, err.getvalue())
+        self.assertLess(len(err.getvalue()), 8500)
+        self.assertIn('Owner stage failed: build', err.getvalue())
+
     def test_grimoire_gesture_contract(self):
         self.assertEqual(CORES['grimoire'][1], gesture.CORE_PIN)
         self.assertEqual(CASES['grimoire'][-2:], list(gesture.CASES))
