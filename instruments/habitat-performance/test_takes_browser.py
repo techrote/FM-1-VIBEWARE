@@ -59,11 +59,34 @@ def main(archive):
             page.locator('[data-note="48"]').click()
             page.locator("#release").click()
             page.locator("#pedal").click()
+            # Full pitch range and velocity use actual journal events, not a transposed display.
+            assert page.locator('#notes button').count()==49
+            page.locator('#keyboardRegister').select_option('36')
+            page.locator('#strikeVelocity').evaluate("e=>{e.value=1;e.dispatchEvent(new Event('input'))}")
+            page.locator('h1').click()
+            page.keyboard.press('a')
+            assert page.locator('[data-note="36"]').get_attribute('aria-pressed')=='true'
+            page.locator('#keyboardRegister').select_option('72')
+            assert page.locator('[data-note="36"]').get_attribute('aria-pressed')=='true'
+            page.locator('#strikeVelocity').evaluate("e=>{e.value=127;e.dispatchEvent(new Event('input'))}")
+            page.locator('h1').click()
+            page.keyboard.press('Control+a')
+            page.keyboard.press('Shift+a')
+            assert page.evaluate('held.size===1')
+            page.keyboard.press('k')
+            assert page.evaluate('held.has(36)&&held.has(84)&&held.size===2')
+            page.locator('[data-note="36"]').click()
+            assert page.evaluate('!held.has(36)&&held.has(84)')
+            page.locator('#release').click()
+            assert page.evaluate('held.size===0')
+            page.locator('#keyboardRegister').select_option('48')
+            page.locator('#strikeVelocity').evaluate("e=>{e.value=100;e.dispatchEvent(new Event('input'))}")
             page.locator("#finish").click()
             page.wait_for_function("phase==='idle' && take!==null",timeout=20000)
             t=page.evaluate("take")
             assert t["frames"]>0 and t["events"][-1]==[t["frames"],3,0,0,0]
             assert any(e[1:]==[0,48,100,0] for e in t["events"])
+            assert [e[1:] for e in t['events'] if e[1] in (0,1) and e[2] in (36,84)]==[[0,36,1,0],[0,84,127,0],[1,36,0,0],[1,84,0,0]]
             assert any(e[1:]==[12,64,0,0] for e in t["events"])
             for cmd in [[7,42,56,200],[8,0,0,0],[7,224,212,36],[8,1,0,0],[9,0,0,0]]:
                 assert any(e[1:]==cmd for e in t['events']),cmd
