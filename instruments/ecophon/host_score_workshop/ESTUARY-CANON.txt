@@ -1,0 +1,17 @@
+ESTUARY CANON — Ecophon Score Workshop (experimental / HOLD)
+
+The two 36-second scores use the same seed, event positions and stereo widths.
+Estuary Canon changes habitat controls; fixed habitat keeps those controls constant.
+Open scores/estuary-canon.txt or scores/estuary-fixed-habitat.txt in a text editor,
+paste into the offline Score Workshop score editor and render. Keep the final newline.
+With the native package, run choir-pulse-1 source/scores/estuary-canon.txt new.wav
+(or choir-pulse-1.exe on Windows) from the extracted package root.
+
+In the live workshop, stop live playback before pasting
+preparations/estuary-canon.json into User habitat setup JSON and selecting
+Import habitat setup. Start live to audition, then use the habitat blend/XY controls.
+The score can also be loaded into the scene sketch for manual scene application;
+there is no automatic live score playback implied by this preparation.
+
+Source donor: cda1ed004691fe6f9c49b94330c407eea6f2cd6b (CYBER204).
+Host-only assets; not target firmware, a release, or physical qualification.

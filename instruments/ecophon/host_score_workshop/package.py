@@ -21,7 +21,7 @@ GOLDEN = (
 )
 FILES = ('ecophon.c', 'ecophon.h', 'tending_runtime.h', 'patch_choir.h',
          'choir_wasm.c', 'choir_score.c', 'build_choir_score.py',
-         'choir_score.template.html', 'choir_score_worker.js', 'package.py')
+         'choir_score.template.html', 'choir_score_worker.js', 'package.py', 'package_estuary.py')
 SUFFIX = '.exe' if os.name == 'nt' else ''
 
 
@@ -38,6 +38,7 @@ def verify(root):
         expected, name = line.split('  ', 1)
         if digest(root / name) != expected:
             raise RuntimeError('Package hash mismatch: ' + name)
+    run(sys.executable, Path(__file__).resolve().parent / 'package_estuary.py', root / 'source', '--verify')
     with tempfile.TemporaryDirectory(prefix='Ecophon extracted scores ') as tmp:
         tmp = Path(tmp)
         for mode, score, expected in GOLDEN:
@@ -86,6 +87,7 @@ def main():
             shutil.copyfile(source / name, src / name)
         for name in sorted({score for _, score, _ in GOLDEN}):
             shutil.copyfile(source / 'scores' / (name + '.txt'), src / 'scores' / (name + '.txt'))
+        run(sys.executable, source / 'package_estuary.py', src)
         for mode in (0, 1):
             exe = root / ('choir-pulse-' + str(mode) + SUFFIX)
             run(a.cc, '-O2', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic',
@@ -103,6 +105,7 @@ def main():
         if not a.native_only:
             run(sys.executable, src / 'build_choir_score.py', root / 'web', '--compiler', a.wasm_cc)
             link = '<p><a href="web/Score%20Workshop.html">Open editable offline Score Workshop</a></p>'
+        link += '<p><a href="source/ESTUARY-CANON.txt">Estuary Canon — editable scores and live preparation</a></p>'
         (root / 'START-HERE.html').write_text('<!doctype html><meta charset="utf-8"><title>Ecophon Score Workshop</title><h1>Ecophon Score Workshop</h1>' + link + '<p>Actual-core recordings. Host only; Draft/HOLD. No normalization.</p>' + ''.join(entries), encoding='utf-8')
         (root / 'README.txt').write_text('Ecophon host score evaluator. Open START-HERE.html.\nNative command: choir-pulse-1' + SUFFIX + ' source/scores/tidal-gardens.txt new.wav\nPulse 0 retains original waveform; 1 uses centered pulse. Both use single-pass stereo.\nBuild source/package.py on the desired OS; --native-only omits the WASM editor.\nNo target, physical, companion or human audition qualification.\nSource donor 4237ec16455e811436e5b5dfa162f45231109f08.\n', encoding='utf-8')
         manifest = '\n'.join(digest(f) + '  ' + f.relative_to(root).as_posix() for f in sorted(root.rglob('*')) if f.is_file()) + '\n'

@@ -13,3 +13,6 @@ if worker.count(start)!=1 or worker.count(end)!=1 or script.count('__SCORE_PARSE
 parser=worker[worker.index(start):worker.index(end)].strip()
 script=script.replace('__SCORE_PARSER__',parser)
 path.write_text(html.replace(marker,'\n'+script+'\n'+marker),encoding='utf-8',newline='\n')
+
+# Publish the explicitly selected audition assets alongside the existing live evaluator.
+subprocess.run([sys.executable,str(r.parent/'package_estuary.py'),str(a.output/'Estuary Canon')],check=True)
