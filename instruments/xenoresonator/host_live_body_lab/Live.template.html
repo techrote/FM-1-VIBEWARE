@@ -13,7 +13,8 @@ const presets=[['Glass Estuary',[0,2,0,2],[0,7,12,-5],[0,64,192,256],80,5,70,38,
 const spec=[['material','Material',0,3],['interval','Sympathetic interval',-12,12],['excitation','Excitation',0,127],['damping','Damping',0,127],['coupling','Internal coupling',0,127],['contactA','Contact A',0,127],['contactB','Contact B',0,127],['pan','Pan',0,256],['bridge','Inter-body bridge',0,127],['gain','Output gain Q8',0,2048],['velocity','Strike velocity',1,127]];
 function send(events){if(node)node.port.postMessage({events});}function prepRows(i,b){return [[4,i,b.material,0,0],[5,i,b.interval,0,0],[7,i,b.excitation,b.damping,b.coupling],[6,i,0,b.contactA,0],[6,i,1,b.contactB,0],[10,i,b.pan,0,0]];}
 function linkRows(){return pairs.map(([i,j],k)=>[12,i,j,links[k],0]);}function sync(){send([...bodies.flatMap((b,i)=>prepRows(i,b)),...linkRows(),[11,-1,gain,0,0],...(pedal?[[2,-1,1,0,0]]:[])]);}
-function clearHeld(){xyActive=null;held.clear();document.querySelectorAll('.key').forEach(k=>k.classList.remove('active'));pedal=pedalLatch=spaceOwned=false;$('pedal').textContent='Pedal off';$('pedal').classList.remove('on');}
+let graphPointer=null;
+function clearHeld(){xyActive=graphPointer=null;held.clear();document.querySelectorAll('.key').forEach(k=>k.classList.remove('active'));pedal=pedalLatch=spaceOwned=false;$('pedal').textContent='Pedal off';$('pedal').classList.remove('on');}
 function panic(){clearHeld();send([[3,-1,0,0,0]]);}
 function reset(){clearHeld();if(node){node.port.postMessage({reset:true});sync();}}
 function preset(p){panic();bodies=Array.from({length:4},(_,i)=>({material:p[1][i],interval:p[2][i],pan:p[3][i],excitation:p[4],damping:p[5],coupling:p[6],contactA:p[7],contactB:p[8]}));bridge=p[9];links.fill(bridge);reset();refresh();}
