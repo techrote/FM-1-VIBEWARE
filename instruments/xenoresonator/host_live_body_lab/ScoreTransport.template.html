@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Xenoresonator | Antiphonal Lattice live score</title>
+<style>body{font:16px system-ui;background:#10171c;color:#e0eaed;max-width:760px;margin:40px auto;padding:0 20px}h1{font-size:2rem}button,input{font:inherit}button{padding:12px;margin:4px;background:#263b42;color:white;border:1px solid #67858b;border-radius:6px}section{padding:20px;background:#18252b;border:1px solid #395057;border-radius:10px;margin:18px 0}label{display:block}input,progress,meter{width:100%}small{color:#a7bac2}output{font-variant-numeric:tabular-nums}.links{display:grid;grid-template-columns:1fr 1fr;gap:12px}a{color:#a6dbde}</style>
+<h1>Antiphonal Lattice</h1><p>Four resonant bodies · live score transport · actual Xenoresonator core</p>
+<section><button id="start">Play / restart score</button><button id="stop">Stop / panic</button><p id="status" role="status">Ready. Audio starts only on request.</p><progress id="progress" max="1" value="0"></progress><p><output id="position">0.00 s</output> · <span id="phrase">Paired / crossing</span></p></section>
+<section><h2>Resonance strength</h2><label>Graph macro: <output id="amount">127</output><input id="strength" type="range" min="0" max="127" value="127"></label><button id="isolated">Isolated bodies</button><button id="coupled">Authored network</button><p><small>Scale the six score-defined links live; internal body coupling is unchanged. Moving the macro does not restart the notes. The link meters report the values actually sent to the local core, not device telemetry.</small></p><div id="links" class="links"></div></section><p><small>Experimental / HOLD. Browser-host score player only; no FM-1 or companion transport. Close or stop before leaving the page.</small></p>
+<script type="text/plain" id="processor">
+class ScoreTransport extends AudioWorkletProcessor {
+  constructor(options) {
+    super();const {wasm,score}=options.processorOptions;this.rate=sampleRate;
+    if(!Number.isInteger(this.rate)||this.rate<24000||this.rate>192000)throw Error('Unsupported output rate');
+    const {seed,material,duration,events}=score;
+    const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+    if(!int(seed,0,4294967295)||!int(material,0,3)||!int(duration,1,120000)||!Array.isArray(events)||events.length>1024)throw Error('Invalid score');
+    this.e=new WebAssembly.Instance(new WebAssembly.Module(wasm),{}).exports;
+    this.seed=seed;this.material=material;this.end=duration*24;this.total=this.end+7200;this.rows=[];
+    this.pairs=[[0,1],[0,2],[0,3],[1,2],[1,3],[2,3]];this.links=Array(6).fill(0);this.strength=127;
+    if(!this.e.live_reset(seed,material))throw Error('Reset failed');let last=-1,count=0;
+    for(const row of events){if(!Array.isArray(row)||row.length!==6||!row.every(v=>Number.isInteger(v))||!int(row[0],0,duration-1)||row[0]<last||!row.slice(1).every(v=>int(v,-32768,32768)))throw Error('Invalid event');count=row[0]===last?count+1:1;last=row[0];if(count>32||!this.e.live_event(...row.slice(1)))throw Error('Invalid event command');this.rows.push([row[0]*24,...row.slice(1)]);}
+    this.active=false;this.pos=0;this.j=0;this.bad=0;this.report=0;this.e.live_reset(seed,material);this.sample=new Int16Array(this.e.memory.buffer,this.e.live_pcm(),2);this.clear();
+    this.port.onmessage=({data:m})=>{if(!m||typeof m!=='object'){this.bad++;return;}if(m.cmd==='stop'){this.stop();return;}if(!int(m.strength,0,127)){this.bad++;return;}if(m.cmd==='start'){this.start(m.strength);return;}if(m.cmd==='strength'){this.strength=m.strength;if(this.active)this.applyLinks();return;}this.bad++;};
+  }
+  clear(){this.phase=this.rate;this.pl=this.pr=this.cl=this.cr=0;}
+  command(...r){if(!this.e.live_event(...r))throw Error('Rejected core command');}
+  scaled(k){return Math.round(this.links[k]*this.strength/127);}
+  applyLinks(){for(let k=0;k<6;k++)this.command(12,...this.pairs[k],this.scaled(k),0);}
+  start(s){this.e.live_reset(this.seed,this.material);this.links.fill(0);this.strength=s;this.pos=this.j=0;this.clear();this.command(11,-1,1280,0,0);this.active=true;this.status();}
+  stop(){this.command(3,-1,0,0,0);this.active=false;this.clear();this.links.fill(0);this.applyLinks();this.status();}
+  status(){this.port.postMessage({active:this.active,frame:this.pos,total:this.total,links:this.links.map((v,k)=>this.scaled(k)),bad:this.bad,rate:this.rate});}
+  next(){if(!this.active)return 0;while(this.j<this.rows.length&&this.rows[this.j][0]===this.pos){const [,op,s,a,b,c]=this.rows[this.j++];if(op===12){const k=this.pairs.findIndex(p=>p[0]===s&&p[1]===a);this.links[k]=b;this.command(op,s,a,this.scaled(k),c);}else if(op===9){this.links.fill(a);this.applyLinks();}else this.command(op,s,a,b,c);}
+    if(this.pos===this.end)this.command(3,-1,0,0,0);if(!this.e.live_render(1))throw Error('Render failure');this.pos++;if(this.pos===this.total){this.active=false;this.links.fill(0);this.applyLinks();}return 1;}
+  process(inputs,outputs){const out=outputs[0];if(!out||!out.length)return true;for(let i=0;i<out[0].length;i++){let l=0,r=0;if(this.rate===24000){const ptr=this.next();if(ptr){const s=this.sample;l=s[0];r=s[1];}}else{if(this.phase>=this.rate){this.phase-=this.rate;this.pl=this.cl;this.pr=this.cr;const ptr=this.next();if(ptr){const s=this.sample;this.cl=s[0];this.cr=s[1];}else this.cl=this.cr=0;}l=Math.trunc(this.pl+(this.cl-this.pl)*this.phase/this.rate);r=Math.trunc(this.pr+(this.cr-this.pr)*this.phase/this.rate);this.phase+=24000;}if(out.length===1)out[0][i]=(l+r)/65536;else{out[0][i]=l/32768;out[1][i]=r/32768;for(let j=2;j<out.length;j++)out[j][i]=0;}}
+    this.report+=out[0].length;if(this.report>=this.rate/20){this.report%=Math.ceil(this.rate/20);this.status();}return true;}
+}
+registerProcessor('xeno-score-transport',ScoreTransport);
+</script>
+<script>
+'use strict';const wasm=Uint8Array.from(atob('__WASM__'),c=>c.charCodeAt(0)),score=__SCORE__;
+const $=id=>document.getElementById(id),meters=[];let ctx=null,node=null,pending=false,epoch=0;
+for(const name of ['I–II','I–III','I–IV','II–III','II–IV','III–IV']){const label=document.createElement('label'),m=document.createElement('meter');label.textContent=name;m.min=0;m.max=127;m.value=0;label.append(m);$('links').append(label);meters.push(m);}
+function setStrength(v){$('strength').value=v;$('amount').textContent=v;if(node)node.port.postMessage({cmd:'strength',strength:v});}
+$('strength').oninput=()=>setStrength(+$('strength').value);$('isolated').onclick=()=>setStrength(0);$('coupled').onclick=()=>setStrength(127);
+function stop(){epoch++;if(node)node.port.postMessage({cmd:'stop'});$('status').textContent='Stopped / panic requested';}
+$('stop').onclick=stop;window.addEventListener('blur',stop);document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});window.addEventListener('keydown',e=>{if(e.code==='Escape')stop();});
+$('start').onclick=async()=>{if(pending)return;const ticket=++epoch;pending=true;$('start').disabled=true;try{if(!ctx){try{ctx=new AudioContext({sampleRate:24000});}catch{ctx=new AudioContext();}await ctx.resume();const source=$('processor').textContent;const url='data:text/javascript;base64,'+btoa(source);await ctx.audioWorklet.addModule(url);node=new AudioWorkletNode(ctx,'xeno-score-transport',{outputChannelCount:[2],processorOptions:{wasm,score}});node.onprocessorerror=()=>{stop();node.disconnect();node=null;ctx.close().catch(()=>{});ctx=null;$('status').textContent='Processor failed; start again.';};node.port.onmessage=({data:d})=>{if(!d||!Array.isArray(d.links))return;meters.forEach((m,i)=>m.value=d.links[i]);$('progress').value=d.frame/d.total;$('position').textContent=(d.frame/24000).toFixed(2)+' s';$('phrase').textContent=d.frame<144000?'Paired / crossing':d.frame<288000?'Asymmetric':d.frame<432000?'Star / mesh':'Silent tail';$('status').textContent=(d.active?'Playing':'Stopped / finished')+' · '+d.rate+' Hz · rejected '+d.bad;};node.connect(ctx.destination);}else await ctx.resume();if(ticket===epoch&&!document.hidden&&node)node.port.postMessage({cmd:'start',strength:+$('strength').value});}catch(e){if(node)node.disconnect();node=null;if(ctx)await ctx.close().catch(()=>{});ctx=null;$('status').textContent='Audio start failed: '+e.message;}finally{pending=false;$('start').disabled=false;}};
+</script></html>
