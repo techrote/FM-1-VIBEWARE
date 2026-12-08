@@ -7,11 +7,20 @@ paste into the offline Score Workshop score editor and render. Keep the final ne
 With the native package, run choir-pulse-1 source/scores/estuary-canon.txt new.wav
 (or choir-pulse-1.exe on Windows) from the extracted package root.
 
-In the live workshop, stop live playback before pasting
+For timed live playback, open the separate live Score Workshop.html; its assets
+are in the adjacent Estuary Canon directory. Stop / silence any active session,
+paste either score into the offline score editor, then select Play editor score live.
+Score feedback trim (0–100%) scales the current scene's feedback; Mute silences
+output while ecology continues. Habitat sliders and XY prepare a later manual
+session, not the running score. Stop / silence ends playback; starting again
+resets to the score seed. The native/offline-only editor does not have this transport.
+
+For manual live performance instead, stop playback before pasting
 preparations/estuary-canon.json into User habitat setup JSON and selecting
 Import habitat setup. Start live to audition, then use the habitat blend/XY controls.
-The score can also be loaded into the scene sketch for manual scene application;
-there is no automatic live score playback implied by this preparation.
+The scene sketch can also load the editor score for manual scene application.
+Importing a preparation does not start timed score playback.
 
-Source donor: cda1ed004691fe6f9c49b94330c407eea6f2cd6b (CYBER204).
+Asset donor: cda1ed004691fe6f9c49b94330c407eea6f2cd6b (CYBER204).
+Live transport donor: 9c244c817c1a6069f7ac3ec2aeb3dd648931abcd (CYBER205).
 Host-only assets; not target firmware, a release, or physical qualification.

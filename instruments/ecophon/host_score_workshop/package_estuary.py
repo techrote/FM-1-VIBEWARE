@@ -8,7 +8,7 @@ ASSETS = {
     'preparations/estuary-canon.json': '464935bdd361aac949058becc060041ef2a31200',
     'scores/estuary-canon.txt': '0249ff869c50463d066eecfcf8b2776e231169c5',
     'scores/estuary-fixed-habitat.txt': '54fee74817be7ffede1c65837ccb0c6ce135b38d',
-    'ESTUARY-CANON.txt': '668d9ed7b99ebed025c33943cb88ad36264d61ff',
+    'ESTUARY-CANON.txt': 'f3ceb8f9ffbcd153bae0f6b89193ef48ce0a936f',
 }
 
 

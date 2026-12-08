@@ -4,11 +4,12 @@ const panel=document.createElement('section');panel.innerHTML=`<h2>Live ecologic
 document.querySelector('main').prepend(panel);
 const get=id=>document.getElementById(id), labels=['Fertility','Sharing','Pressure','Target population','Feedback strength','Contraction','Stereo width'], max=[255,255,255,8,100,1,256], initial=[120,180,65,5,70,0,128];
 const sliders=labels.map((label,i)=>{const row=document.createElement('label'),v=document.createElement('output'),s=document.createElement('input');s.type='range';s.min='0';s.max=String(max[i]);s.value=String(initial[i]);s.setAttribute('aria-label',label);v.textContent=s.value;row.append(label+' ',s,' ',v);get('ecoControls').append(row);s.oninput=()=>{retireGesture();v.textContent=s.value;send();};return {s,v};});
-let ctx=null,node=null,generation=0,seq=0,inflight=0,last='',started=false;
+let ctx=null,node=null,generation=0,seq=0,inflight=0,last='',started=false,scoreSession=null;
+const parseLiveScore=text=>(__SCORE_PARSER__)(text);
 const values=()=>[...sliders.map(({s})=>Number(s.value)),Number(get('ecoMute').checked)];
-function send(){if(!node||!started||inflight)return;const v=values(),key=v.join(',');if(key===last)return;last=key;inflight=++seq;node.port.postMessage({kind:'controls',seq,values:v});}
+function send(){if(!node||!started||inflight)return;const v=scoreSession?[Number(scoreTrim.value),Number(get('ecoMute').checked)]:values(),key=v.join(',');if(key===last)return;last=key;inflight=++seq;node.port.postMessage({kind:scoreSession?'score-expression':'controls',seq,values:v});}
 function stop(message='Stopped.'){
-  retireGesture();generation++;started=false;inflight=0;last='';const n=node,c=ctx;node=null;ctx=null;
+  retireGesture();generation++;started=false;scoreSession=null;scoreStart.disabled=false;scoreTrim.disabled=true;inflight=0;last='';const n=node,c=ctx;node=null;ctx=null;
   if(n){n.port.onmessage=null;n.disconnect();}if(c)c.close().catch(()=>{});
   get('ecoStart').disabled=false;get('ecoStop').disabled=true;get('ecoSeed').disabled=false;get('ecoRegime').disabled=false;get('ecoMetrics').textContent='No live state.';get('ecoStatus').textContent=message;
 }
@@ -16,16 +17,17 @@ for(const [name,scene] of Object.entries({'Shared garden':[210,235,40,8,100,0,25
   const b=document.createElement('button');b.textContent=name;b.onclick=()=>{retireGesture();sliders.forEach(({s,v},i)=>{s.value=String(scene[i]);v.textContent=s.value;});send();};get('ecoScenes').append(b);
 }
 get('ecoMute').onchange=send;get('ecoStop').onclick=()=>stop();
-get('ecoStart').onclick=async()=>{
-  if(ctx)return;const seed=Number(get('ecoSeed').value),preset=Number(get('ecoRegime').value);if(!get('ecoSeed').value||!Number.isInteger(seed)||seed<0||seed>4294967295||!Number.isInteger(preset)||preset<0||preset>2){get('ecoStatus').textContent='Invalid seed or regime.';return;}
-  retireGesture();const g=++generation;get('ecoStart').disabled=true;get('ecoStop').disabled=false;get('ecoSeed').disabled=true;get('ecoRegime').disabled=true;get('ecoStatus').textContent='Starting audio…';let url;
+get('ecoStart').onclick=()=>startLive(null);
+async function startLive(score){
+  if(ctx)return;const seed=score?score.seed:Number(get('ecoSeed').value),preset=score?score.preset:Number(get('ecoRegime').value);if((!score&&!get('ecoSeed').value)||!Number.isInteger(seed)||seed<0||seed>4294967295||!Number.isInteger(preset)||preset<0||preset>2){get('ecoStatus').textContent='Invalid seed or regime.';return;}
+  retireGesture();scoreSession=score;scoreStart.disabled=true;scoreTrim.disabled=!score;scoreTrim.value='100';const g=++generation;get('ecoStart').disabled=true;get('ecoStop').disabled=false;get('ecoSeed').disabled=true;get('ecoRegime').disabled=true;get('ecoStatus').textContent='Starting audio…';let url;
   try{const c=new AudioContext({sampleRate:24000});ctx=c;if(c.sampleRate!==24000)throw Error('24 kHz context unavailable');await c.resume();if(g!==generation)return;
     const worklet64=__LIVE_WORKLET64__;const u=location.protocol==='file:'?'data:text/javascript;base64,'+worklet64:(url=URL.createObjectURL(new Blob([atob(worklet64)],{type:'text/javascript'})));await c.audioWorklet.addModule(u);if(g!==generation)return;
-    const controls=values();const n=new AudioWorkletNode(c,'eco-live',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset,controls}});node=n;seq=0;inflight=0;last=controls.join(',');
-    n.onprocessorerror=()=>{if(g===generation)stop('Audio processor failed.');};n.port.onmessage=({data:m})=>{if(g!==generation)return;if(m.kind==='fault'){stop('Engine fault.');return;}if(m.kind==='ack'&&m.seq===inflight){inflight=0;send();}if(m.kind==='metrics'&&Array.isArray(m.metrics)){const [pop,res,f,s,p,t,k,contract,muted,ticks,births,deaths]=m.metrics;get('ecoStatus').textContent=muted?'Live · muted':'Live · actual engine';get('ecoMetrics').textContent=`Population ${pop}/8 · Resources ${res} · Applied fertility/sharing/pressure ${f}/${s}/${p} · Target ${t} · Feedback ${k}% · Contraction ${contract} · Births ${births} · Deaths ${deaths} · Tick ${ticks}`;n.port.postMessage({kind:'metrics-ack',frames:m.frames});}};
+    const controls=score?[...score.events[0].slice(1),Number(get('ecoMute').checked)]:values();const n=new AudioWorkletNode(c,'eco-live',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset,controls,score}});node=n;seq=0;inflight=0;last=(score?[100,controls[7]]:controls).join(',');
+    n.onprocessorerror=()=>{if(g===generation)stop('Audio processor failed.');};n.port.onmessage=({data:m})=>{if(g!==generation)return;if(m.kind==='score-done'){stop('Score completed.');return;}if(m.kind==='fault'){stop('Engine fault.');return;}if(m.kind==='ack'&&m.seq===inflight){inflight=0;send();}if(m.kind==='metrics'&&Array.isArray(m.metrics)){const [pop,res,f,s,p,t,k,contract,muted,ticks,births,deaths]=m.metrics;get('ecoStatus').textContent=(score?'Score '+Math.min(score.blocks*0.1,m.frames/24000).toFixed(1)+' / '+(score.blocks*0.1).toFixed(1)+' s':'Live')+(muted?' · muted':' · actual engine');get('ecoMetrics').textContent=`Population ${pop}/8 · Resources ${res} · Applied fertility/sharing/pressure ${f}/${s}/${p} · Target ${t} · Feedback ${k}% · Contraction ${contract} · Births ${births} · Deaths ${deaths} · Tick ${ticks}`;n.port.postMessage({kind:'metrics-ack',frames:m.frames});}};
     n.connect(c.destination);started=true;send();
   }catch(e){if(g===generation)stop('Live unavailable: '+e.message);}finally{if(url)URL.revokeObjectURL(url);}
-};
+}
 // Morph requested ecological controls without restarting the resident engine.
 const blend=document.createElement('section'),blendTitle=document.createElement('h3');blendTitle.textContent='Live habitat blend';
 const blendHelp=document.createElement('p');blendHelp.textContent='Blend two captured control states; seed, regime and mute stay unchanged. Contraction switches at 50%. The slider describes the last applied gesture, not engine telemetry.';
@@ -44,7 +46,7 @@ function blendAt(t,feedback=100){
 blend.append(blendTitle,blendHelp);
 for(const i of [0,1]){const b=document.createElement('button');b.textContent='Capture habitat '+(i?'B':'A');b.onclick=()=>{retireGesture();ends[i]=values().slice(0,7);showEnds();blendReadout.textContent='Endpoints changed; apply blend';};blend.append(b);}
 const blendApply=document.createElement('button');blendApply.textContent='Apply habitat blend';blendApply.onclick=blendSlider.oninput=()=>{retireGesture();blendAt(Number(blendSlider.value));};
-blend.append(blendStatus,blendRow,blendApply);panel.append(blend);showEnds();
+blend.append(blendStatus,blendRow,blendApply);showEnds();
 // Two-axis local expression: one atomic requested-control update per gesture.
 const expression=document.createElement('div'),expressionHelp=document.createElement('p'),field=document.createElement('div'),marker=document.createElement('span');
 expressionHelp.textContent='Habitat expression: left A / right B; up restores the interpolated feedback strength, down attenuates it to zero. The marker shows the last gesture, not engine telemetry. The ordinary blend slider restores full interpolated feedback; keyboard users can use the blend and Feedback strength sliders. Setup JSON stores the blend position, not this temporary trim; score capture stores the actual requested controls.';
@@ -146,7 +148,7 @@ action('Send sketch to offline editor',()=>{
 });
 action('Load score from offline editor',()=>{
   try{
-    const parse=__SCORE_PARSER__;
+    const parse=parseLiveScore;
     const score=parse(get('score').value);
     draft={seed:score.seed,preset:score.preset,events:score.events};duration.value=String(score.blocks);position.value='0';show();
     result.textContent=`Loaded ${draft.events.length} scenes (seed ${draft.seed}, regime ${draft.preset}). Live state unchanged.`;
@@ -165,6 +167,12 @@ action('Delete scene at position',()=>{
   const e=selectedScene();if(!e||e[0]===0){result.textContent='Select an existing noninitial scene to delete.';return;}
   draft.events.splice(draft.events.indexOf(e),1);show();result.textContent='Scene deleted from sketch only.';
 });
-sketch.append(buttons,preview,result);panel.append(sketch);show();
+sketch.append(buttons,preview,result);show();
+const transport=document.createElement('section'),scoreStart=document.createElement('button'),scoreTrim=document.createElement('input'),scoreReadout=document.createElement('output'),scoreHelp=document.createElement('p');
+scoreHelp.textContent='Play the current offline score on the same live engine, with exact scene timing. Feedback trim and mute work live; habitat sliders and XY prepare the next manual session only. Stop ends playback immediately. Starting again resets to the score seed.';
+scoreStart.textContent='Play editor score live';scoreTrim.type='range';scoreTrim.min='0';scoreTrim.max='100';scoreTrim.value='100';scoreTrim.disabled=true;scoreTrim.setAttribute('aria-label','Live score feedback trim');scoreReadout.textContent='100%';
+scoreTrim.oninput=()=>{scoreReadout.textContent=scoreTrim.value+'%';send();};
+scoreStart.onclick=()=>{if(ctx)return;try{const score=parseLiveScore(get('score').value);scoreReadout.textContent='100%';return startLive(score);}catch(e){get('ecoStatus').textContent='Score not started: '+e.message;}};
+const trimRow=document.createElement('label');trimRow.append('Score feedback trim ',scoreTrim,' ',scoreReadout);transport.append(scoreHelp,scoreStart,trimRow);panel.append(transport);panel.append(blend);panel.append(sketch);
 window.addEventListener('pagehide',()=>stop());
 })();
