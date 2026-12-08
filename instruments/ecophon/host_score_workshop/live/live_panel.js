@@ -3,22 +3,22 @@
 const panel=document.createElement('section');panel.innerHTML=`<h2>Live ecological performance</h2><p>Start a resident 24 kHz stereo ecosystem. Change conditions while sound continues; feedback controls take effect on the next 100 ms ecology-control boundary. Stop disconnects the audio graph. This is host-local engine state, not FM-1 telemetry.</p><label>Seed <input id="ecoSeed" type="number" min="0" max="4294967295" value="991"></label><label>Initial regime <select id="ecoRegime"><option value="0">Shared</option><option value="1">Competition</option><option value="2">Seasonal</option></select></label><div id="ecoControls"></div><div id="ecoScenes"></div><button id="ecoStart">Start live</button><button id="ecoStop" disabled>Stop / silence</button><label><input id="ecoMute" type="checkbox"> Mute (ecology continues)</label><p id="ecoStatus" role="status">Stopped.</p><output id="ecoMetrics">No live state.</output>`;
 document.querySelector('main').prepend(panel);
 const get=id=>document.getElementById(id), labels=['Fertility','Sharing','Pressure','Target population','Feedback strength','Contraction','Stereo width'], max=[255,255,255,8,100,1,256], initial=[120,180,65,5,70,0,128];
-const sliders=labels.map((label,i)=>{const row=document.createElement('label'),v=document.createElement('output'),s=document.createElement('input');s.type='range';s.min='0';s.max=String(max[i]);s.value=String(initial[i]);s.setAttribute('aria-label',label);v.textContent=s.value;row.append(label+' ',s,' ',v);get('ecoControls').append(row);s.oninput=()=>{v.textContent=s.value;send();};return {s,v};});
+const sliders=labels.map((label,i)=>{const row=document.createElement('label'),v=document.createElement('output'),s=document.createElement('input');s.type='range';s.min='0';s.max=String(max[i]);s.value=String(initial[i]);s.setAttribute('aria-label',label);v.textContent=s.value;row.append(label+' ',s,' ',v);get('ecoControls').append(row);s.oninput=()=>{retireGesture();v.textContent=s.value;send();};return {s,v};});
 let ctx=null,node=null,generation=0,seq=0,inflight=0,last='',started=false;
 const values=()=>[...sliders.map(({s})=>Number(s.value)),Number(get('ecoMute').checked)];
 function send(){if(!node||!started||inflight)return;const v=values(),key=v.join(',');if(key===last)return;last=key;inflight=++seq;node.port.postMessage({kind:'controls',seq,values:v});}
 function stop(message='Stopped.'){
-  generation++;started=false;inflight=0;last='';const n=node,c=ctx;node=null;ctx=null;
+  retireGesture();generation++;started=false;inflight=0;last='';const n=node,c=ctx;node=null;ctx=null;
   if(n){n.port.onmessage=null;n.disconnect();}if(c)c.close().catch(()=>{});
   get('ecoStart').disabled=false;get('ecoStop').disabled=true;get('ecoSeed').disabled=false;get('ecoRegime').disabled=false;get('ecoMetrics').textContent='No live state.';get('ecoStatus').textContent=message;
 }
 for(const [name,scene] of Object.entries({'Shared garden':[210,235,40,8,100,0,256],'Sparse winter':[40,35,210,2,100,1,48],'Competitive reef':[160,75,155,4,65,0,220],'Open habitat':[130,130,100,5,0,0,128]})){
-  const b=document.createElement('button');b.textContent=name;b.onclick=()=>{sliders.forEach(({s,v},i)=>{s.value=String(scene[i]);v.textContent=s.value;});send();};get('ecoScenes').append(b);
+  const b=document.createElement('button');b.textContent=name;b.onclick=()=>{retireGesture();sliders.forEach(({s,v},i)=>{s.value=String(scene[i]);v.textContent=s.value;});send();};get('ecoScenes').append(b);
 }
 get('ecoMute').onchange=send;get('ecoStop').onclick=()=>stop();
 get('ecoStart').onclick=async()=>{
   if(ctx)return;const seed=Number(get('ecoSeed').value),preset=Number(get('ecoRegime').value);if(!get('ecoSeed').value||!Number.isInteger(seed)||seed<0||seed>4294967295||!Number.isInteger(preset)||preset<0||preset>2){get('ecoStatus').textContent='Invalid seed or regime.';return;}
-  const g=++generation;get('ecoStart').disabled=true;get('ecoStop').disabled=false;get('ecoSeed').disabled=true;get('ecoRegime').disabled=true;get('ecoStatus').textContent='Starting audio…';let url;
+  retireGesture();const g=++generation;get('ecoStart').disabled=true;get('ecoStop').disabled=false;get('ecoSeed').disabled=true;get('ecoRegime').disabled=true;get('ecoStatus').textContent='Starting audio…';let url;
   try{const c=new AudioContext({sampleRate:24000});ctx=c;if(c.sampleRate!==24000)throw Error('24 kHz context unavailable');await c.resume();if(g!==generation)return;
     const worklet64=__LIVE_WORKLET64__;const u=location.protocol==='file:'?'data:text/javascript;base64,'+worklet64:(url=URL.createObjectURL(new Blob([atob(worklet64)],{type:'text/javascript'})));await c.audioWorklet.addModule(u);if(g!==generation)return;
     const controls=values();const n=new AudioWorkletNode(c,'eco-live',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset,controls}});node=n;seq=0;inflight=0;last=controls.join(',');
@@ -42,8 +42,8 @@ function blendAt(t,feedback=100){
   blendSlider.value=String(t);blendReadout.textContent='Last applied: '+t+'%'+(feedback===100?'':' · feedback trim '+feedback+'%');
 }
 blend.append(blendTitle,blendHelp);
-for(const i of [0,1]){const b=document.createElement('button');b.textContent='Capture habitat '+(i?'B':'A');b.onclick=()=>{ends[i]=values().slice(0,7);showEnds();blendReadout.textContent='Endpoints changed; apply blend';};blend.append(b);}
-const blendApply=document.createElement('button');blendApply.textContent='Apply habitat blend';blendApply.onclick=blendSlider.oninput=()=>blendAt(Number(blendSlider.value));
+for(const i of [0,1]){const b=document.createElement('button');b.textContent='Capture habitat '+(i?'B':'A');b.onclick=()=>{retireGesture();ends[i]=values().slice(0,7);showEnds();blendReadout.textContent='Endpoints changed; apply blend';};blend.append(b);}
+const blendApply=document.createElement('button');blendApply.textContent='Apply habitat blend';blendApply.onclick=blendSlider.oninput=()=>{retireGesture();blendAt(Number(blendSlider.value));};
 blend.append(blendStatus,blendRow,blendApply);panel.append(blend);showEnds();
 // Two-axis local expression: one atomic requested-control update per gesture.
 const expression=document.createElement('div'),expressionHelp=document.createElement('p'),field=document.createElement('div'),marker=document.createElement('span');
@@ -54,15 +54,29 @@ const markerStyle='position:absolute;width:14px;height:14px;border-radius:50%;ba
 marker.setAttribute('style',markerStyle+';display:none');
 field.append(marker);expression.append(expressionHelp,field);blend.append(expression);
 let pointer=null;
-function gesture(e){
-  const b=field.getBoundingClientRect();if(!(b.width>0&&b.height>0))return;
-  const quant=x=>Math.round(Math.max(0,Math.min(1,x))*100),t=quant((e.clientX-b.left)/b.width),f=quant(1-(e.clientY-b.top)/b.height);
-  if(!Number.isFinite(t)||!Number.isFinite(f))return;
-  blendAt(t,f);marker.setAttribute('style',markerStyle+';left:'+t+'%;top:'+(100-f)+'%');
+function retireGesture(){
+  const id=pointer;pointer=null;
+  if(id!==null&&field.hasPointerCapture?.(id))field.releasePointerCapture(id);
 }
-field.onpointerdown=e=>{if(pointer!==null||e.button!==0)return;e.preventDefault();field.setPointerCapture(e.pointerId);pointer=e.pointerId;gesture(e);};
-field.onpointermove=e=>{if(e.pointerId===pointer)gesture(e);};
-field.onpointerup=field.onpointercancel=field.onlostpointercapture=e=>{if(e.pointerId===pointer)pointer=null;};
+function gesturePoint(e){
+  const b=field.getBoundingClientRect();
+  if(![b.left,b.top,b.width,b.height,e.clientX,e.clientY].every(Number.isFinite)||!(b.width>0&&b.height>0))return null;
+  const quant=x=>Math.round(Math.max(0,Math.min(1,x))*100);
+  return [quant((e.clientX-b.left)/b.width),quant(1-(e.clientY-b.top)/b.height)];
+}
+function gesture(point){
+  const [t,f]=point;blendAt(t,f);marker.setAttribute('style',markerStyle+';left:'+t+'%;top:'+(100-f)+'%');
+}
+field.onpointerdown=e=>{
+  if(pointer!==null||e.button!==0)return;
+  const point=gesturePoint(e);if(!point)return;
+  e.preventDefault();field.setPointerCapture(e.pointerId);pointer=e.pointerId;gesture(point);
+};
+field.onpointermove=e=>{if(e.pointerId===pointer){const point=gesturePoint(e);if(point)gesture(point);}};
+field.onpointerup=field.onpointercancel=e=>{if(e.pointerId===pointer)retireGesture();};
+field.onlostpointercapture=e=>{if(e.pointerId===pointer)pointer=null;};
+window.addEventListener('blur',retireGesture);
+document.addEventListener?.('visibilitychange',()=>{if(document.hidden)retireGesture();});
 
 // Factory performance preparations: local controls, never a transport or telemetry change.
 const factory=document.createElement('div'),factoryHelp=document.createElement('p'),factoryStatus=document.createElement('output');
@@ -74,7 +88,7 @@ for(const [name,seed,regime,a,b] of [
   ['Quiet Mycelium',5541,0,[145,205,65,6,0,0,96],[190,155,95,7,100,0,240]]
 ]){
   const button=document.createElement('button');button.textContent=name;button.onclick=()=>{
-    ends=[a.slice(),b.slice()];if(!ctx){get('ecoSeed').value=String(seed);get('ecoRegime').value=String(regime);}
+    retireGesture();ends=[a.slice(),b.slice()];if(!ctx){get('ecoSeed').value=String(seed);get('ecoRegime').value=String(regime);}
     showEnds();blendAt(0);factoryStatus.textContent=name+(ctx?' · current session retained':' · authored seed and regime selected');
   };factory.append(button);
 }
@@ -97,7 +111,7 @@ exportSetup.onclick=()=>{
 importSetup.onclick=()=>{
   let o;try{if(setupText.value.length>2048)throw Error();o=JSON.parse(setupText.value);if(!validSetup(o))throw Error();}
   catch{setupStatus.textContent='Invalid setup; nothing changed.';return;}
-  ends=[o.a.slice(),o.b.slice()];if(!ctx){get('ecoSeed').value=String(o.seed);get('ecoRegime').value=String(o.regime);}
+  retireGesture();ends=[o.a.slice(),o.b.slice()];if(!ctx){get('ecoSeed').value=String(o.seed);get('ecoRegime').value=String(o.regime);}
   showEnds();blendAt(o.blend);setupStatus.textContent=ctx?'Setup restored; current session retained.':'Setup restored; seed and regime selected.';
 };
 userSetup.append(userHelp,setupText,exportSetup,importSetup,setupStatus);factory.append(userSetup);
@@ -144,7 +158,7 @@ function selectedScene(){
 }
 action('Apply scene at position to live controls',()=>{
   const e=selectedScene();if(!e){result.textContent='No scene at that exact position.';return;}
-  sliders.forEach(({s,v},i)=>{s.value=String(e[i+1]);v.textContent=s.value;});send();
+  retireGesture();sliders.forEach(({s,v},i)=>{s.value=String(e[i+1]);v.textContent=s.value;});send();
   result.textContent='Scene applied to requested controls; current seed, regime and mute unchanged.';
 });
 action('Delete scene at position',()=>{
