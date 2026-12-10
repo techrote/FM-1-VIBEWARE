@@ -183,9 +183,9 @@ static void app_main(void){
     uint32_t prior=0,shown=~0u;(void)cyd_endpoint_init_profile(&endpoint,CYD_VOXFORM,2,0,apply,read_state);desired.version++;publish();
     for(;;){
         companion_service();platform_poll();uint32_t released,buttons=fm1_input_edges(&released),keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();prior=keys;
-        for(unsigned k=0;k<27;k++)if(down&(1u<<k)){desired.phoneme=key_phoneme[k];desired.midi=(uint8_t)(48u+k);wake();(void)queue_phoneme(desired.phoneme,1);}
+        for(unsigned k=0;k<27;k++)if(down&(1u<<k)){if(!event_space()){event_overflow++;continue;}desired.phoneme=key_phoneme[k];desired.midi=(uint8_t)(48u+k);wake();(void)queue_phoneme(desired.phoneme,1);}
         uint8_t mst,md1,md2;while(midi_get(&mst,&md1,&md2)){unsigned type=mst&0xf0u;
-            if(type==0x90u&&md2){desired.midi=md1<36u?36u:md1>84u?84u:md1;desired.phoneme=(uint8_t)((desired.midi-36u)%VF_PH_COUNT);wake();(void)queue_phoneme(desired.phoneme,1);}
+            if(type==0x90u&&md2){if(!event_space()){event_overflow++;continue;}desired.midi=md1<36u?36u:md1>84u?84u:md1;desired.phoneme=(uint8_t)((desired.midi-36u)%VF_PH_COUNT);wake();(void)queue_phoneme(desired.phoneme,1);}
             else if(type==0xb0u&&(md1==120u||md1==123u))panic_now();
             else if(type==0xb0u&&md1>=16u&&md1<=20u){const uint8_t p[2]={(uint8_t)(md1-16u),md2};(void)apply(0,CYD_SET_PARAMETER,p);}
             else if(type==0xc0u){const uint8_t p[2]={(uint8_t)(md1%4u),0};(void)apply(0,CYD_SET_PRESET,p);}
