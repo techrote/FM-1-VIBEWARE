@@ -67,11 +67,13 @@ static int queue_plan(const vf_plan *plan){
     VoxEvent e;if(!vf_plan_valid(plan))return 0;
     e.type=EV_PLAN;e.phoneme=0;e.stress=0;e.plan=*plan;return event_push(&e);
 }
-static int queue_bank(unsigned preset){
-    vf_plan plan;if(preset>=4u||vf_plan_text(&plan,phrase_bank[preset])<0)return 0;
-    return queue_plan(&plan);
-}
 static void wake(void){desired.panic=0;desired.version++;publish();}
+static int play_bank(void){
+    vf_plan plan;
+    if(!event_space()){event_overflow++;return 0;}
+    if(desired.preset>=4u||vf_plan_text(&plan,phrase_bank[desired.preset])!=0||!vf_plan_valid(&plan))return 0;
+    wake();return queue_plan(&plan);
+}
 static void panic_now(void){staged_len=0;staged[0]=0;desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
 static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
@@ -195,7 +197,7 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.rate+d;desired.rate=(uint8_t)(x<50?50:x>200?200:x);desired.version++;publish();}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%4u);desired.version++;publish();}
         if(buttons&(1u<<BTN_GLO)){desired.repeat^=1u;desired.version++;publish();}
-        if(buttons&(1u<<BTN_PLAY)){wake();(void)queue_bank(desired.preset);}
+        if(buttons&(1u<<BTN_PLAY))(void)play_bank();
         if(buttons&(1u<<BTN_HOME))panic_now();
         uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((uint32_t)desired.repeat<<5)|((event_overflow&127u)<<8);
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"VOXFORM",C_WHITE,1);draw_text_box(0,58,240,&FONT_S,phrase_bank[desired.preset],C_WHITE,1);
