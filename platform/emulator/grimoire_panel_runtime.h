@@ -11,7 +11,8 @@ typedef struct { GrPanelEvent events[8]; uint8_t count; } GrPanelQueue;
 typedef struct { GrTargetPerformance target; VwRate rate; uint8_t initialized,muted,shape; } GrPanelRuntime;
 static inline int gr_panel_submit(GrPanelQueue *q,GrPanelEvent e) {
     if(e.flags&GRP_HOME){q->count=1;q->events[0]=(GrPanelEvent){GRP_HOME,0,0};return 1;}
-    if(q->count==8u)return 0;
+    /* Wait for the audio owner to consume HOME before re-arming. */
+    if(q->count==8u||(q->count&&q->events[0].flags==GRP_HOME))return 0;
     q->events[q->count++]=e;return 1;
 }
 static inline void gr_panel_init(GrPanelRuntime *r) {
