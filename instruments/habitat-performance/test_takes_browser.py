@@ -113,8 +113,8 @@ def main(archive):
             page.wait_for_function("document.querySelector('#message').textContent==='Validated imported take'")
             assert page.evaluate("take")==t
             # Force Finish before first telemetry without replacing the actual engine or port.
-            # Capture the old startup callback as well as its cancellation, then challenge
-            # the next generation even if a callback was already queued at cancellation.
+            # Capture all retired startup callbacks and their cancellations, then challenge
+            # the next generation even if callbacks were already queued at cancellation.
             page.evaluate("""()=>{
                 const Native=window.AudioWorkletNode, descriptor=Object.getOwnPropertyDescriptor(MessagePort.prototype,'onmessage');
                 window.holdTelemetry=true;
@@ -135,15 +135,16 @@ def main(archive):
                 window.clearTimeout=id=>{for(const t of startupTimers)if(t.id===id)t.cleared=true;ct(id)};
             }""")
             page.locator("#start").click()
-            page.wait_for_function("phase==='live' && !ready && startupTimers.length===1")
+            page.wait_for_function("phase==='live' && !ready && startupTimers.filter(t=>!t.cleared).length===1 && startupTimers.some(t=>t.id===startupDeadline && !t.cleared)")
             page.wait_for_timeout(250)
+            page.evaluate("window.retiredStartupTimers=startupTimers.slice()")
             page.locator("#finish").click()
             page.wait_for_function("phase==='idle'")
-            assert page.evaluate("startupTimers[0].cleared")
+            assert page.evaluate("retiredStartupTimers.every(t=>t.cleared)")
             page.evaluate("window.holdTelemetry=false")
             page.locator("#start").click()
             page.wait_for_function("phase==='live' && ready")
-            page.evaluate("startupTimers[0].fn()")
+            page.evaluate("retiredStartupTimers.forEach(t=>t.fn())")
             assert page.evaluate("phase==='live' && ready && node!==null")
             page.locator("#finish").click()
             page.wait_for_function("phase==='idle'")
