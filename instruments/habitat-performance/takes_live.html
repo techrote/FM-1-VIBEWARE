@@ -157,7 +157,13 @@ $('start').onclick=async()=>{
  }catch(e){if(g===generation)fail(String(e))}
 };
 $('finish').onclick=finish;
-function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+function download(name,data,type){
+ let u=null;
+ try{
+  u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(u),1000);message('Download requested: '+name);
+ }catch(e){if(u!==null)URL.revokeObjectURL(u);message('Download failed: '+e.message)}
+}
 $('save').onclick=()=>download('Habitat Take.json',JSON.stringify(take,null,2),'application/json');
 function render(t){return renderTake(t,wasm,256)}
 $('replay').onclick=()=>{try{const p=render(take),nextUrl=URL.createObjectURL(new Blob([takeWav(p,[3,4])],{type:'audio/wav'}));clearAudio();pcm=p;audioUrl=nextUrl;$('audio').src=audioUrl;message('Reconstructed '+take.frames+' frames');refresh()}catch(e){message(String(e))}};
