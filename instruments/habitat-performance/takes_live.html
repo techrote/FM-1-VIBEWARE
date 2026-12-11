@@ -2,11 +2,11 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Habitat Takes</title>
 <style>
-*{box-sizing:border-box}body{font:16px system-ui;background:#101b20;color:#e5f1ed;max-width:960px;margin:32px auto;padding:0 20px}section{background:#1b2b30;border:1px solid #3a5357;padding:18px;border-radius:12px;margin:14px 0}h1{font-size:2rem}button,input,select{font:inherit}button{padding:10px 14px;border-radius:8px;border:1px solid #648380;background:#253e43;color:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}button[aria-pressed=true]{background:#8ad1b7;color:#101b20}label{display:inline-flex;align-items:center;gap:8px;margin:6px}input[type=number]{width:10em}#notes{display:flex;flex-wrap:wrap;gap:5px;margin:12px 0}#status,#takeInfo{font-variant-numeric:tabular-nums}pre{white-space:pre-wrap}small{color:#a5c2bf}
+*{box-sizing:border-box}body{font:16px system-ui;background:#101b20;color:#e5f1ed;max-width:960px;margin:32px auto;padding:0 20px}section{background:#1b2b30;border:1px solid #3a5357;padding:18px;border-radius:12px;margin:14px 0}h1{font-size:2rem}button,input,select{font:inherit}button{padding:10px 14px;border-radius:8px;border:1px solid #648380;background:#253e43;color:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}button[aria-pressed=true]{background:#8ad1b7;color:#101b20}label{display:inline-flex;align-items:center;gap:8px;margin:6px}input[type=number]{width:10em}#notes{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:5px;margin:12px 0}#notes button{padding:8px 2px;font-size:13px}#notes button[data-keyboard=true]{border-color:#b0e3cf;box-shadow:inset 0 -2px #8ad1b7}@media(max-width:650px){#notes{grid-template-columns:repeat(6,minmax(0,1fr))}}#status,#takeInfo{font-variant-numeric:tabular-nums}pre{white-space:pre-wrap}small{color:#a5c2bf}
 </style>
 <h1>Habitat Takes</h1><p>Perform with four resonant voices and a living ecology. Record the actual sample-indexed controls, then reconstruct the take offline.</p>
 <section><label>Seed <input id="seed" type="number" min="0" max="4294967295" value="991"></label><label>Habitat <select id="preset"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label><button id="start">Start take</button> <button id="finish" disabled>Finish / silence</button><p id="status" role="status">Idle</p><small>Fixed 24 kHz engine. A take is bounded to 120 seconds or 4,096 journal events, including terminal panic.</small></section>
-<section><h2>Performance</h2><div id="notes"></div><small>Click notes to latch/unlatch. Keys A W S E D F T G Y H U J K toggle the same notes. Finish always seals and silences the engine.</small><p><button id="release" disabled>Release all notes</button> <button id="pedal" aria-pressed="false" disabled>Sustain</button></p><div id="controls"></div><p id="ecology">Awaiting engine</p></section>
+<section><h2>Performance</h2><p><label>Keyboard register <select id="keyboardRegister"><option value="36">C2–C3</option><option value="48" selected>C3–C4</option><option value="60">C4–C5</option><option value="72">C5–C6</option></select></label><label>Strike velocity <input id="strikeVelocity" type="range" min="1" max="127" step="1" value="100"><output id="strikeValue">100</output></label></p><div id="notes"></div><small>Click any C2–C6 note to latch/unlatch. Keys A W S E D F T G Y H U J K toggle the outlined register; changing register or velocity never releases or retriggers held notes. Four sounding voices; older notes may be stolen. Release all drains acknowledged note-offs before accepting new performance controls; Finish waits for that release and then seals and silences the engine.</small><p><button id="release" disabled>Release all notes</button> <button id="pedal" aria-pressed="false" disabled>Sustain</button></p><div id="controls"></div><p id="ecology">Awaiting engine</p></section>
 <section id="environmentMemory"><h2>Habitat memory</h2><p>Set the environment, capture two preparations, and recall them as four-second ecological transitions. These gestures are recorded in the take.</p><p><label>Fertility <input id="envF" type="number" min="0" max="255" step="1" value="180"></label><label>Sharing <input id="envS" type="number" min="0" max="255" step="1" value="200"></label><label>Pressure <input id="envP" type="number" min="0" max="255" step="1" value="40"></label><button id="envApply" disabled>Apply environment</button> <button id="envCopy" disabled>Copy observed values</button></p><p><button id="envCapture0" disabled>Capture A</button> <button id="envRecall0" disabled>Recall A</button> <button id="envCapture1" disabled>Capture B</button> <button id="envRecall1" disabled>Recall B</button></p><p id="envObserved" role="status">Awaiting engine environment</p><small id="envSlots">A: empty · B: empty</small><p><small>Capture stores the engine's current environment when the command executes, not the editable fields. Slots belong to this live take; a new take starts with empty slots. Manual Apply cancels a transition.</small></p></section>
 <section id="resourceRouting"><h2>Resource routing</h2><p>Redirect existing resources toward one patch every 100 ms. Routing persists until stopped; no resources are created. Actual redistribution is limited by available resources and patch capacity.</p><p><label>Destination <select id="routePatch" disabled><option value="0">Patch 1</option><option value="1">Patch 2</option><option value="2">Patch 3</option><option value="3">Patch 4</option></select></label><label>Amount per block <input id="routeAmount" type="number" min="0" max="4096" step="1" value="256" disabled></label><button id="routeApply" disabled>Route resources</button> <button id="routeStop" disabled>Stop routing</button></p><p id="routeStatus" role="status">No acknowledged route</p><small>Requested amount, not measured transfer. Observe patch resources above. The feedback transfer readout is automatic resonator-to-ecology feedback only.</small></section>
 <section><h2>Take and replay</h2><p id="takeInfo">No completed take</p><button id="save" disabled>Save take JSON</button> <button id="replay" disabled>Render take</button> <label>Open take <input id="open" type="file" accept=".json,application/json"></label><p><audio id="audio" controls></audio></p><button id="monitor" disabled>Monitor WAV</button> <button id="resonators" disabled>Resonators WAV</button> <button id="eco" disabled>Ecology WAV</button><p id="message" role="status"></p></section>
@@ -19,6 +19,7 @@
 const $=id=>document.getElementById(id), wasm=Uint8Array.from(atob($('wasm').textContent),x=>x.charCodeAt(0));
 let ac=null,node=null,phase='idle',queue=[],flight=null,serial=0,startupDeadline=0,commandDeadline=0,generation=0,importSerial=0;
 let take=null,pcm=null,audioUrl=null,held=new Set(),sustain=false,ready=false;
+let releaseNotes=null,releaseFlight=null;
 let envObserved=null,envValid=0,envCaptureFlight=-1,routeFlight=null;
 const envFields=['envF','envS','envP'];
 function resetEnvironment(){envObserved=null;envValid=0;envCaptureFlight=-1;routeFlight=null;$('routePatch').value='0';$('routeAmount').value='256';$('routeStatus').textContent='No acknowledged route';envFields.forEach(id=>$(id).value='');$('envObserved').textContent='Awaiting engine environment';}
@@ -47,16 +48,21 @@ $('routeApply').onclick=()=>{
  if(offer([10,patch,amount,0]))message('Route requested');
 };
 $('routeStop').onclick=()=>{if(offer([10,0,0,0]))message('Stop route requested');};
-const notes=[48,49,50,51,52,53,54,55,56,57,58,59,60],keys='awsedftgyhujk';
+const notes=Array.from({length:49},(_,i)=>36+i),keys='awsedftgyhujk';
+let keyboardBase=48,strikeVelocity=100;
+function updateKeyboard(){for(const b of $('notes').children){const i=Number(b.dataset.note)-keyboardBase;const mapped=i>=0&&i<keys.length;b.setAttribute('data-keyboard',String(mapped));b.title=mapped?'Keyboard: '+keys[i].toUpperCase():'';}}
+$('keyboardRegister').onchange=()=>{const n=Number($('keyboardRegister').value);if([36,48,60,72].includes(n)){keyboardBase=n;updateKeyboard()}else $('keyboardRegister').value=String(keyboardBase);};
+$('strikeVelocity').oninput=()=>{const n=Number($('strikeVelocity').value);if(Number.isInteger(n)&&n>=1&&n<=127)strikeVelocity=n;else $('strikeVelocity').value=String(strikeVelocity);$('strikeValue').textContent=String(strikeVelocity);};
 const controls=[['feedback','Feedback',4,127,0],['responsive','Responsive ecology',5,1,0],['bridge','Bridge',6,128,128],['contact','Contact',11,256,256],['width','Stereo width',12,256,256],['balance','Ecology monitor',13,768,256]];
 function status(s){$('status').textContent=s}
 function message(s){$('message').textContent=s}
 function refresh(){
- const live=phase==='live'&&ready, idle=phase==='idle';
+ const live=phase==='live'&&ready&&releaseNotes===null, idle=phase==='idle';
  $('start').disabled=!idle;$('seed').disabled=!idle;$('preset').disabled=!idle;$('finish').disabled=phase!=='live';
  for(const b of document.querySelectorAll('#notes button,#controls input,#release,#pedal'))b.disabled=!live;
  for(const b of $('notes').children)b.setAttribute('aria-pressed',String(held.has(Number(b.dataset.note))));
  $('pedal').setAttribute('aria-pressed',String(sustain));
+ $('release').textContent=releaseNotes===null?'Release all notes':'Releasing notes…';
  $('save').disabled=!take;$('replay').disabled=!take||!idle;$('open').disabled=!idle;
  for(const k of ['monitor','resonators','eco'])$(k).disabled=!pcm;
  refreshEnvironment(live);
@@ -65,15 +71,26 @@ function clearNotes(){held.clear();sustain=false;refresh()}
 function clearAudio(){if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null}$('audio').removeAttribute('src');$('audio').load();pcm=null}
 function setTake(t){take=t;clearAudio();$('takeInfo').textContent=t.events.length+' events · '+t.frames+' frames · '+(t.frames/24000).toFixed(3)+' s';refresh()}
 async function shutdown(s){
- generation++;clearTimeout(startupDeadline);clearTimeout(commandDeadline);startupDeadline=commandDeadline=0;flight=null;queue=[];ready=false;phase='closing';resetEnvironment();
- const c=ac,n=node;ac=node=null;if(n){n.port.onmessage=null;n.disconnect()}
- clearNotes();try{if(c&&c.state!=='closed')await c.close()}catch(e){message(String(e))}
- phase='idle';status(s);refresh()
+ generation++;clearTimeout(startupDeadline);clearTimeout(commandDeadline);startupDeadline=commandDeadline=0;flight=null;queue=[];releaseNotes=releaseFlight=null;ready=false;phase='closing';resetEnvironment();
+ const c=ac,n=node;node=null;if(n){n.port.onmessage=null;n.disconnect()}
+ clearNotes();let closeDeadline=0;
+ try{if(c&&c.state!=='closed'){
+  status('Closing audio…');closeDeadline=setTimeout(()=>{status('Audio close pending; wait or save your take before reloading')},15000);
+  await c.close();
+ }}catch(e){message(($('message').textContent?$('message').textContent+'; ':'')+'Audio close failed: '+String(e))}
+ finally{clearTimeout(closeDeadline)}
+ if(c&&c.state!=='closed'){status('Audio context still open; save your take and reload');refresh();return}
+ ac=null;phase='idle';status(s);refresh()
 }
 function fail(s){message(s);void shutdown('Stopped: '+s)}
 function pump(){
- if(!node||flight||!queue.length)return;
- const item=queue.shift(),id=++serial,g=generation;flight=id;envCaptureFlight=item.cmd?.[0]===8?item.cmd[1]:-1;routeFlight=item.cmd?.[0]===10?item.cmd.slice(1,3):null;
+ if(!node||flight)return;
+ // Drain accepted commands first; a release transaction occupies no ordinary queue slots.
+ let item;
+ if(releaseNotes!==null&&releaseNotes.length&&(!queue.length||queue[0].finish)){
+  releaseFlight=releaseNotes.shift();item={cmd:[1,releaseFlight,0,0]};
+ }else if(queue.length)item=queue.shift();else return;
+ const id=++serial,g=generation;flight=id;envCaptureFlight=item.cmd?.[0]===8?item.cmd[1]:-1;routeFlight=item.cmd?.[0]===10?item.cmd.slice(1,3):null;
  commandDeadline=setTimeout(()=>{if(g===generation&&flight===id)fail('Audio acknowledgment timed out')},5000);
  node.port.postMessage(item.finish?{id,finish:true}:{id,commands:[item.cmd]})
 }
@@ -81,7 +98,7 @@ function finish(){
  if(phase!=='live')return;phase='finishing';queue.push({finish:true});refresh();pump();status('Finishing…')
 }
 function offer(cmd,coalesce=false){
- if(phase!=='live'||!ready)return false;
+ if(phase!=='live'||!ready||releaseNotes!==null)return false;
  // Coalesce only adjacent, not yet dispatched changes to the same scalar.
  const last=queue[queue.length-1];
  if(coalesce&&last&&last.cmd&&last.cmd[0]===cmd[0])last.cmd=cmd;
@@ -90,12 +107,17 @@ function offer(cmd,coalesce=false){
  pump();return true
 }
 function toggle(n){
- const on=!held.has(n);if(!offer(on?[0,n,100,0]:[1,n,0,0]))return;
+ const on=!held.has(n);if(!offer(on?[0,n,strikeVelocity,0]:[1,n,0,0]))return;
  if(on)held.add(n);else held.delete(n);refresh()
 }
 for(const n of notes){const b=document.createElement('button');b.dataset.note=n;b.textContent=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][n%12]+(Math.floor(n/12)-1);b.onclick=()=>toggle(n);$('notes').append(b)}
-document.addEventListener('keydown',e=>{if(e.repeat||e.altKey||e.ctrlKey||e.metaKey||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName))return;const i=keys.indexOf(e.key.toLowerCase());if(i>=0&&phase==='live'){e.preventDefault();toggle(notes[i])}});
-$('release').onclick=()=>{for(const n of [...held])if(offer([1,n,0,0]))held.delete(n);refresh()};
+updateKeyboard();
+document.addEventListener('keydown',e=>{if(e.repeat||e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target?.isContentEditable||/INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target?.tagName||'')||typeof e.key!=='string'||e.key.length!==1)return;const i=keys.indexOf(e.key.toLowerCase());if(i>=0&&phase==='live'&&ready&&releaseNotes===null){e.preventDefault();toggle(keyboardBase+i)}});
+$('release').onclick=()=>{
+ if(phase!=='live'||!ready||releaseNotes!==null||!held.size)return;
+ // Snapshot at most 49 distinct pitch latches. Pause command acquisition until acknowledged.
+ releaseNotes=[...held];refresh();pump();
+};
 $('pedal').onclick=()=>{if(offer([2,sustain?0:1,0,0]))sustain=!sustain;refresh()};
 for(const [id,label,op,max,initial] of controls){const l=document.createElement('label'),x=document.createElement('input'),v=document.createElement('output');l.textContent=label+' ';x.id=id;x.type='range';x.min=0;x.max=max;x.value=initial;v.textContent=initial;x.oninput=()=>{v.textContent=x.value;offer([op,Number(x.value),0,0],true)};l.append(x,v);$('controls').append(l)}
 $('start').onclick=async()=>{
@@ -103,9 +125,10 @@ $('start').onclick=async()=>{
  if(!$('seed').value||!Number.isInteger(seed)||seed<0||seed>4294967295){message('Invalid seed');return}
  phase='starting';resetEnvironment();message('');refresh();status('Starting audio…');const g=++generation;
  try{
-  ac=new AudioContext({sampleRate:24000});if(ac.sampleRate!==24000)throw Error('24 kHz AudioContext unavailable');
-  await ac.resume();const src=$('worklet').textContent,local=location.protocol==='file:',url=local?'data:text/javascript;base64,'+btoa(src):URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
-  try{await ac.audioWorklet.addModule(url)}finally{if(!local)URL.revokeObjectURL(url)}
+  const c=ac=new AudioContext({sampleRate:24000});if(c.sampleRate!==24000)throw Error('24 kHz AudioContext unavailable');
+  startupDeadline=setTimeout(()=>{if(g===generation&&!ready)fail('Audio startup timed out')},15000);
+  await c.resume();if(g!==generation)return;const src=$('worklet').textContent,local=location.protocol==='file:',url=local?'data:text/javascript;base64,'+btoa(src):URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+  try{await c.audioWorklet.addModule(url)}finally{if(!local)URL.revokeObjectURL(url)}
   if(g!==generation)return;
   node=new AudioWorkletNode(ac,'habitat-takes',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset}});
   node.onprocessorerror=()=>{if(g===generation)fail('Audio processor error')};
@@ -113,30 +136,37 @@ $('start').onclick=async()=>{
    if(g!==generation)return;
    if(m.take){setTake(m.take);void shutdown('Take sealed');return}
    if(m.state){
-    const applied=m.state.slice(14,17);if(applied.length===3&&applied.every(v=>Number.isInteger(v)&&v>=0&&v<=255)){if(!envObserved)envFields.forEach((id,i)=>$(id).value=String(applied[i]));envObserved=applied;$('envObserved').textContent='Observed engine F/S/P: '+applied.join(' / ');$('envCopy').disabled=phase!=='live'||!ready;}
+    const applied=m.state.slice(14,17);if(applied.length===3&&applied.every(v=>Number.isInteger(v)&&v>=0&&v<=255)){if(!envObserved)envFields.forEach((id,i)=>$(id).value=String(applied[i]));envObserved=applied;$('envObserved').textContent='Observed engine F/S/P: '+applied.join(' / ');$('envCopy').disabled=phase!=='live'||!ready||releaseNotes!==null;}
     $('ecology').textContent='Resources: '+m.state.slice(0,4).join(' / ')+' · population: '+m.state.slice(4,8).join(' / ')+' · automatic feedback transfer: '+m.state[10];
     if(!ready){ready=true;clearTimeout(startupDeadline);startupDeadline=0;if(phase==='live')status('Recording');refresh()}
    }
-   if(m.sealed){queue=[{finish:true}];phase='finishing';refresh();pump()}
+   if(m.sealed){releaseNotes=releaseFlight=null;queue=[{finish:true}];phase='finishing';refresh();pump()}
    if(m.ack!==undefined){
     if(m.ack!==flight)return;clearTimeout(commandDeadline);commandDeadline=0;flight=null;
     const route=routeFlight;routeFlight=null;if(m.ok&&route)$('routeStatus').textContent=route[1]?'Acknowledged request: Patch '+(route[0]+1)+' / '+route[1]+' per block':'Routing stopped';
     const captured=envCaptureFlight;envCaptureFlight=-1;if(m.ok&&captured>=0){envValid|=1<<captured;refresh();}
-    if(!m.ok){if(phase==='finishing'){queue=[{finish:true}];pump()}else fail('Engine refused a command');return}
+    if(!m.ok){releaseNotes=releaseFlight=null;if(phase==='finishing'){queue=[{finish:true}];pump()}else fail('Engine refused a command');return}
+    if(releaseFlight!==null){held.delete(releaseFlight);releaseFlight=null;if(!releaseNotes.length)releaseNotes=null;refresh()}
     pump()
    }
   };
   node.connect(ac.destination);phase='live';clearNotes();
   // Reset sliders to the engine's documented initial state.
   for(const [id,, , ,initial] of controls){$(id).value=initial;$(id).nextElementSibling.textContent=initial}
-  startupDeadline=setTimeout(()=>{if(g===generation&&!ready)fail('No engine state received')},15000);refresh()
+  clearTimeout(startupDeadline);startupDeadline=setTimeout(()=>{if(g===generation&&!ready)fail('No engine state received')},15000);refresh()
  }catch(e){if(g===generation)fail(String(e))}
 };
 $('finish').onclick=finish;
-function download(name,data,type){const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+function download(name,data,type){
+ let u=null;
+ try{
+  u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(u),1000);message('Download requested: '+name);
+ }catch(e){if(u!==null)URL.revokeObjectURL(u);message('Download failed: '+e.message)}
+}
 $('save').onclick=()=>download('Habitat Take.json',JSON.stringify(take,null,2),'application/json');
 function render(t){return renderTake(t,wasm,256)}
-$('replay').onclick=()=>{try{const p=render(take);clearAudio();pcm=p;audioUrl=URL.createObjectURL(new Blob([takeWav(p,[3,4])],{type:'audio/wav'}));$('audio').src=audioUrl;message('Reconstructed '+take.frames+' frames');refresh()}catch(e){message(String(e))}};
+$('replay').onclick=()=>{try{const p=render(take),nextUrl=URL.createObjectURL(new Blob([takeWav(p,[3,4])],{type:'audio/wav'}));clearAudio();pcm=p;audioUrl=nextUrl;$('audio').src=audioUrl;message('Reconstructed '+take.frames+' frames');refresh()}catch(e){message(String(e))}};
 $('open').onchange=async()=>{
  const input=$('open'),f=input.files[0];if(!f||phase!=='idle')return;
  const seq=++importSerial,g=generation;input.value='';
