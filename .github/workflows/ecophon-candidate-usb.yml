@@ -1,15 +1,15 @@
-name: Habitat Windows sandbox capability only
-# Qualification-only branch; never merge this workflow or repin production.
+name: AQ298 original Habitat graphical witness
+# Qualification-only branch; never merge this workflow.
 on:
   push:
-    branches: ['platform/issue-2-ecophon-selected-execution-296']
+    branches: ['qualification/issue-34-aq298-original-habitat']
     paths: ['.github/workflows/ecophon-candidate-usb.yml']
 permissions:
   contents: read
 jobs:
-  habitat-windows-sandbox-capability:
+  original-habitat:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -17,40 +17,101 @@ jobs:
       - name: Install original browser toolchain
         run: |
           python -m pip install playwright==1.57.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m playwright install chromium
-      - name: Check sandboxed file-origin AudioWorklet capability only
+          exit $LASTEXITCODE
+      - name: Authenticate and execute original witness
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           @'
-          import importlib.metadata, pathlib, sys, tempfile
+          #!/usr/bin/env python3
+          """Supplemental actual-browser test for the corrected official extracted HTML.
+          Run in an authorized sandbox-capable environment, with Playwright Chromium installed.
+          Does not install software, modify source, or dispatch CI."
+          """
+          import argparse, json, pathlib
           from playwright.sync_api import sync_playwright
-          print(sys.version, importlib.metadata.version("playwright"))
-          with tempfile.TemporaryDirectory(prefix="habitat capability ") as d:
-              html=pathlib.Path(d)/"capability.html"
-              html.write_text("<!doctype html><title>Capability probe only</title>", encoding="utf-8")
-              with sync_playwright() as p:
-                  b=p.chromium.launch(headless=True, chromium_sandbox=True, args=["--autoplay-policy=no-user-gesture-required"])
-                  print("Chromium", b.version)
-                  page=b.new_page()
-                  page.goto(html.as_uri())
-                  result=page.evaluate("""async () => {
-                    const a=new AudioContext();
-                    const code="class Probe extends AudioWorkletProcessor { process(i,o){ for(const c of o[0]) c.fill(0.125); if(!this.sent){this.port.postMessage({sample:o[0][0][0],frames:o[0][0].length});this.sent=true;} return true; } } registerProcessor('probe', Probe);";
-                    await a.resume(); const url='data:text/javascript;base64,'+btoa(code);
-                    await a.audioWorklet.addModule(url);
-                    const n=new AudioWorkletNode(a,'probe',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]}); const receipt=new Promise((resolve,reject)=>{n.port.onmessage=e=>resolve(e.data);setTimeout(()=>reject(new Error('processor callback timed out')),5000);});
-                    const analyser=a.createAnalyser(); analyser.fftSize=256;
-                    n.connect(analyser); analyser.connect(a.destination);
-                    const processed=await receipt;
-                    await new Promise(r=>setTimeout(r,300));
-                    const data=new Float32Array(256); analyser.getFloatTimeDomainData(data);
-                    const peak=Math.max(...data.map(Math.abs));
-                    const result={protocol:location.protocol,secure:isSecureContext,state:a.state,peak,processed};
-                    await a.close(); return result;
-                  }""")
-                  print(result)
-                  assert result["protocol"]=="file:" and result["secure"] and result["state"]=="running" and result["processed"]["sample"]==0.125 and result["processed"]["frames"]>0
-                  b.close()
-          print("CAPABILITY PASS; original QA fixture NOT RUN")
-          '@ | Set-Content -Encoding utf8 capability.py
-          python -E capability.py
+          p=argparse.ArgumentParser();p.add_argument('html',type=pathlib.Path);p.add_argument('--executable');args=p.parse_args()
+          results=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch(headless=True,chromium_sandbox=True,**({'executable_path':args.executable} if args.executable else {}))
+              page=browser.new_page();page.set_default_timeout(15000)
+              errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+              page.goto(args.html.resolve().as_uri())
+              for count in (20,21,33):
+                  page.locator('#start').click();page.wait_for_function("phase==='live' && ready")
+                  for pitch in range(48,61):
+                      page.locator(f'[data-note="{pitch}"]').click();page.wait_for_function('flight===null && queue.length===0')
+                  page.locator('#pedal').click();page.wait_for_function('flight===null && sustain')
+                  # Synchronous browser task prevents ACK handling until the burst and release have been queued.
+                  page.evaluate('''n=>{
+                    for(let i=0;i<n;i++) {document.querySelector('#routePatch').value=String(i%4);document.querySelector('#routeAmount').value=String(100+i);document.querySelector('#routeApply').click()}
+                    if(!flight||queue.length!==n-1)throw Error('unexpected accepted prefix');
+                    document.querySelector('#release').click();
+                    if(phase!=='live'||releaseNotes===null||!document.querySelector('#release').disabled)throw Error('release not active');
+                    if(offer([0,84,100,0]))throw Error('acquisition during release');
+                  }''',count)
+                  page.wait_for_function('releaseNotes===null && flight===null && held.size===0')
+                  assert page.evaluate("phase==='live' && sustain && queue.length===0")
+                  page.locator('#pedal').click();page.wait_for_function('flight===null && !sustain')
+                  page.locator('#finish').click();page.wait_for_function("phase==='idle' && take!==null")
+                  journal=page.evaluate('take')['events'];commands=[e[1:] for e in journal]
+                  assert commands==[[0,n,100,0] for n in range(48,61)]+[[2,1,0,0]]+[[10,i%4,100+i,0] for i in range(count)]+[[1,n,0,0] for n in range(48,61)]+[[2,0,0,0],[3,0,0,0]],commands
+                  assert page.evaluate('releaseNotes===null && releaseFlight===null && !held.size && !sustain')
+                  results.append({'route_prefix':count,'released':13,'phase':'live until explicit Finish','journal_events':len(journal)})
+              assert not errors,errors
+              browser.close()
+          print(json.dumps(results,indent=2))
+          '@ | Set-Content -Encoding utf8NoBOM browser_route.py
+          python -c "from pathlib import Path; p=Path('browser_route.py'); p.write_bytes(p.read_bytes().replace(bytes([13,10]),bytes([10])))"
+          @'
+          import hashlib, io, json, os, pathlib, subprocess, sys, zipfile, importlib.metadata
+          from playwright.sync_api import sync_playwright
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'AQ298 original Habitat'
+          root.mkdir(exist_ok=False)
+          def guard(data,digest):
+              h=hashlib.sha256(data).hexdigest()
+              print('SHA256',h,flush=True)
+              if h!=digest: raise RuntimeError('exact input hash mismatch')
+              return data
+          fixture=pathlib.Path('browser_route.py').read_bytes()
+          assert len(fixture)==2778
+          guard(fixture,'e3ba4ca5616899568dda467af0e7b6b8a26ebd170c25919b0b43c81631187260')
+          outer=root/'original.zip'
+          url='https://api.github.com/repos/techrote/FM-1-VIBEWARE/actions/artifacts/15967005626/zip'
+          token=os.environ.pop('GH_TOKEN')
+          # Existing contents:read token only. curl strips Authorization on cross-host redirects.
+          download=subprocess.run(['curl.exe','--fail','--silent','--show-error','--location','--max-time','90','-H','Authorization: Bearer '+token,'-H','Accept: application/vnd.github+json','-o',str(outer),url])
+          del token
+          if download.returncode:
+              print('ORIGINAL_ARTIFACT_TRANSPORT_BLOCKED',download.returncode,flush=True)
+              sys.exit(download.returncode)
+          guard(outer.read_bytes(),'d799296fe01a177d041923eb6fa6e2ea042135f249d8e7cbd6cdceeef60c3e2d')
+          with zipfile.ZipFile(outer) as z:
+              assert z.testzip() is None
+              inner=guard(z.read('Habitat-Takes-owner.zip'),'c297118c1d596c55a95ccc861c3a614207ec23013693a3f86f8a2039e460bb09')
+          with zipfile.ZipFile(io.BytesIO(inner)) as z:
+              assert z.testzip() is None
+              guard(z.read('Habitat Takes.html'),'9774e8c0bde3e8f09dce95386eef97588b3d3960cb833339fb1483b73399924b')
+              z.extractall(root)
+          (root/'browser_route.py').write_bytes(fixture)
+          print('Python',sys.version,'Playwright',importlib.metadata.version('playwright'),flush=True)
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True,chromium_sandbox=True)
+              print('Chromium',browser.version,flush=True)
+              browser.close()
+          p=subprocess.run([sys.executable,'-E','browser_route.py','Habitat Takes.html'],cwd=root,capture_output=True)
+          (root/'stdout.txt').write_bytes(p.stdout)
+          (root/'stderr.txt').write_bytes(p.stderr)
+          print('ORIGINAL_WITNESS_STDOUT',p.stdout.decode(errors='replace'),flush=True)
+          print('ORIGINAL_WITNESS_STDERR',p.stderr.decode(errors='replace'),flush=True)
+          print('ORIGINAL_WITNESS_EXIT',p.returncode,flush=True)
+          if p.returncode: sys.exit(p.returncode)
+          expected=[dict(route_prefix=n,released=13,phase='live until explicit Finish',journal_events=m) for n,m in [(20,49),(21,50),(33,62)]]
+          assert json.loads(p.stdout)==expected
+          print('ORIGINAL_WITNESS_PASS',flush=True)
+          '@ | Set-Content -Encoding utf8NoBOM execute_original.py
+          python -E execute_original.py
+          exit $LASTEXITCODE
