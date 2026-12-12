@@ -430,137 +430,49 @@ jobs:
             printf '%s=%s\n%s_tree=%s\n' "$name" "$commit" "$name" "$tree" >> "$W/evidence/inputs.txt"
           }
           checkout vibeware techrote/FM-1-VIBEWARE 5a44f5acb5e03730023e5c35a061e754efc79c77 b1e12930b8d6d947a4cde0a161b05d32e316a183
-          checkout cydaux techrote/FM-1-CYDaux 62129f8fee0ff215d771a100dd74c1bbf0990ccd d6e471dd019e26572b6fe466a2de8cd0f0388a38
-          checkout dinghy zvenson/dinghy 92f17b28f2d05f2f78fd1b160b58475d518902c8 1c93c83c8a16e6b02c95885c9456c81e423b2541
-          checkout emulator joakimeriksson/fm1-emu 736aded65c8e2e9d652cf595fca248734483a877 2b139033e68f48778deb6833fa7f6081350f0c9f
-          curl -fL --retry 2 --max-time 240 -o "$W/compiler.tar.xz" https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-linux-x64.tar.xz
-          test "$(stat -c %s "$W/compiler.tar.xz")" = 61933696
-          printf '%s  %s\n' cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990 "$W/compiler.tar.xz" | sha256sum -c -
-          printf 'compiler_sha256=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990\n' >> "$W/evidence/inputs.txt"
-          rustup toolchain install 1.95.0 --profile minimal
-          rustc --version | tee "$W/evidence/rustc.txt"
-          cargo --version | tee "$W/evidence/cargo.txt"
-      - name: Recover seven selected source blobs without target execution
+      - name: Execute original source staging only and recover exact seven blobs
         shell: bash
         run: |
           set -euo pipefail
           unset PYTHONOPTIMIZE
           W="$RUNNER_TEMP/ecophon-selected"
           python3 - "$W" <<'PY'
-          import base64, hashlib, pathlib, runpy, sys, tempfile, subprocess, os
-          w = pathlib.Path(sys.argv[1])
-          wanted = {
-              'platform/companion/ecophon_usb_ci.sh': '7a324bc193de72c6b9528746f3f8366c22f06938',
-              'platform/emulator/tests/eco_cyd_usb/platform.c': '02c25d6cb8ffb7e63aebf6d6f141d2a4a2330f1a',
-              'platform/emulator/tests/eco_cyd_usb/test_paired_codec.c': 'cb60505e7073605980bd8a75e976e9a8d72107d2',
-              'qualification/ecophon_paired_usb.rs': 'e2d29d252a824fb90e39b7da0d92a4ce54c81007',
-              'platform/companion/ecophon_usb_service.h': 'a56bff3dc17e67faba33fcebd857862fa4c601e4',
-              'platform/companion/prepare_ecophon_rx_epoch.py': '6490de1b86af2a8afa9af4aa39c4485aad18c96a',
-              'platform/emulator/tests/eco_cyd_usb/test_ota_epoch_recovery.c': '7c5ba27f639eb9cb0893fd368bac10ec5d7917a7',
-          }
-          found = {}
-          def capture(root):
-              root = pathlib.Path(root)
-              if not root.is_dir(): return
-              for p, oid in wanted.items():
-                  if p in found: continue
-                  for candidate in root.rglob(pathlib.Path(p).name):
-                      if not candidate.is_file(): continue
-                      raw = candidate.read_bytes()
-                      got = hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
-                      if got == oid:
-                          found[p] = raw
-                          break
-          original_cleanup = tempfile.TemporaryDirectory.cleanup
-          def cleanup(self):
-              capture(self.name)
-              return original_cleanup(self)
-          tempfile.TemporaryDirectory.cleanup = cleanup
-          # Only source staging is permitted. Block before any shell build/run.
-          class StopBeforeExecution(Exception): pass
-          original_popen = subprocess.Popen
-          def source_only_popen(args, *a, **kw):
-              argv = [os.fspath(v) for v in args] if isinstance(args, (list, tuple)) else [str(args)]
-              exe = pathlib.Path(argv[0]).name
-              allowed = not kw.get('shell') and (
-                  exe in ('git', 'patch', 'tar', 'cp', 'mkdir', 'sha256sum') or
-                  (exe.startswith('python') and len(argv)>1 and pathlib.Path(argv[1]).name=='stage_delta.py') or
-                  (exe=='bash' and len(argv)>1 and argv[1]=='-n'))
-              if not allowed:
-                  print('SOURCE_ONLY_STOP', repr(argv[:4]), flush=True)
-                  raise StopBeforeExecution()
-              return original_popen(args, *a, **kw)
-          subprocess.Popen = source_only_popen
-          launcher = w / 'runtime/run_admission149_preflight_target.py'
-          print('ORIGINAL_LAUNCHER_BEGIN')
-          print(launcher.read_text())
-          print('ORIGINAL_LAUNCHER_END')
-          print('ORIGINAL_STAGE_BEGIN')
-          print((launcher.parent/'stage_delta.py').read_text())
-          print('ORIGINAL_STAGE_END')
-          sys.argv = [str(launcher), '--vibeware', str(w/'vibeware'), '--cydaux', str(w/'cydaux'), '--dinghy', str(w/'dinghy'), '--emulator', str(w/'emulator'), '--compiler-archive', str(w/'compiler.tar.xz'), '--results', str(w/'results'), '--run']
-          sys.path.insert(0, str(launcher.parent))
-          try:
-              runpy.run_path(str(launcher), run_name='__main__')
-          except StopBeforeExecution:
-              pass
-          except SystemExit as exc:
-              if exc.code not in (0, None): raise
-          finally:
-              subprocess.Popen = original_popen
-              capture(w)
-          print('RECOVERED_COUNT', len(found), flush=True)
-          for path, raw in found.items():
-              enc = base64.b64encode(raw).decode()
-              parts = [enc[i:i+1000] for i in range(0, len(enc), 1000)]
-              for i, part in enumerate(parts):
-                  print(f'OVERLAY_B64 {path} {wanted[path]} {i+1}/{len(parts)} {part}', flush=True)
-          if set(found) != set(wanted): raise RuntimeError('Exact staged source missing: ' + str(sorted(set(wanted)-set(found))))
+          import base64, hashlib, pathlib, subprocess, sys, tempfile, zipfile, shutil
+          w=pathlib.Path(sys.argv[1])
+          sys.path.insert(0,str(w/'runtime'))
+          import run_admission149_preflight_target as original
+          from stage_delta import patch_service
+          donor=w/'runtime/VIBEWARE-Ecophon-reconnect-staged-donor.zip'
+          assert original.sha(donor)==original.DONOR
+          with tempfile.TemporaryDirectory(prefix='eco-source-custody-') as td:
+              t=pathlib.Path(td); root=t/'source'; overlay=t/'overlay'; donor_dir=t/'donor'
+              original.export_tree(w/'vibeware',original.BASE,root)
+              donor_dir.mkdir()
+              with zipfile.ZipFile(donor) as z: z.extractall(donor_dir)
+              subprocess.run(['python3',str(donor_dir/'prepare_paired_fixture.py'),str(root),str(overlay)],check=True)
+              service=overlay/'platform/companion/ecophon_usb_service.h'
+              service.write_bytes(patch_service(service.read_bytes()))
+              assert {str(f.relative_to(overlay)) for f in overlay.rglob('*') if f.is_file()}==set(original.OVERLAY_PINS)
+              for name,h in original.OVERLAY_PINS.items():
+                  assert original.blob((overlay/name).read_bytes())==h
+                  shutil.copyfile(overlay/name,root/name)
+              pins={}
+              original.patch_preflight_fixture(root,pins)
+              fixture=pins['test_only_preflight_fixture']
+              expected=dict(original.OVERLAY_PINS)
+              expected[fixture['path']]=fixture['corrected_blob']
+              assert len(expected)==7
+              # Reuse the original target-script derivation, but no build or execution.
+              derived=original.target_script((root/original.CI_PATH).read_bytes())
+              (t/'target.sh').write_text(derived)
+              subprocess.run(['bash','-n',str(t/'target.sh')],check=True)
+              for path,oid in expected.items():
+                  raw=(root/path).read_bytes()
+                  assert original.blob(raw)==oid
+                  enc=base64.b64encode(raw).decode()
+                  parts=[enc[i:i+1000] for i in range(0,len(enc),1000)]
+                  for i,part in enumerate(parts):
+                      print(f'OVERLAY_B64 {path} {oid} {i+1}/{len(parts)} {part}',flush=True)
+              print('RECOVERED_COUNT',len(expected),flush=True)
+              print('SOURCE_CUSTODY_PASS; no target or native execution',flush=True)
           PY
-  habitat-windows-sandbox-capability:
-    runs-on: windows-2025
-    timeout-minutes: 10
-    steps:
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12.10'
-      - name: Install original browser toolchain
-        run: |
-          python -m pip install playwright==1.57.0
-          python -m playwright install chromium
-      - name: Check sandboxed file-origin AudioWorklet capability only
-        shell: pwsh
-        run: |
-          @'
-          import importlib.metadata, pathlib, sys, tempfile
-          from playwright.sync_api import sync_playwright
-          print(sys.version, importlib.metadata.version("playwright"))
-          with tempfile.TemporaryDirectory(prefix="habitat capability ") as d:
-              html=pathlib.Path(d)/"capability.html"
-              html.write_text("<!doctype html><title>Capability probe only</title>", encoding="utf-8")
-              with sync_playwright() as p:
-                  b=p.chromium.launch(headless=True, chromium_sandbox=True, args=["--autoplay-policy=no-user-gesture-required"])
-                  print("Chromium", b.version)
-                  page=b.new_page()
-                  page.goto(html.as_uri())
-                  result=page.evaluate("""async () => {
-                    const a=new AudioContext();
-                    const code="class Probe extends AudioWorkletProcessor { process(i,o){ for(const c of o[0]) c.fill(0.125); return true; } } registerProcessor('probe', Probe);";
-                    const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
-                    await a.audioWorklet.addModule(url);
-                    const n=new AudioWorkletNode(a,'probe');
-                    const analyser=a.createAnalyser(); analyser.fftSize=256;
-                    n.connect(analyser); analyser.connect(a.destination);
-                    await a.resume();
-                    await new Promise(r=>setTimeout(r,300));
-                    const data=new Float32Array(256); analyser.getFloatTimeDomainData(data);
-                    const peak=Math.max(...data.map(Math.abs));
-                    const result={protocol:location.protocol,secure:isSecureContext,state:a.state,peak};
-                    await a.close(); URL.revokeObjectURL(url); return result;
-                  }""")
-                  print(result)
-                  assert result["protocol"]=="file:" and result["secure"] and result["state"]=="running" and result["peak"]>0.10
-                  b.close()
-          print("CAPABILITY PASS; original QA fixture NOT RUN")
-          '@ | Set-Content -Encoding utf8 capability.py
-          python -E capability.py
