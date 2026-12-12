@@ -18,6 +18,33 @@
 #include "../../platform/companion/population_wire.h"
 #include "../../platform/companion/population_origin.h"
 #include "rate.h"
+#ifdef POP_TYPED_USB_CANDIDATE
+/* USB foreground epoch and audio lease epoch are deliberately separate.
+ * A foreground sync must not reauthorize an old audio command. */
+static uint32_t pop_tx_reset_epoch, pop_tx_config_epoch;
+static volatile uint32_t pop_audio_reset_epoch,pop_audio_config_epoch,pop_audio_token;
+static int pop_tx_current(void){
+    return *(volatile uint8_t *)&usb.config &&
+        pop_tx_reset_epoch==*(volatile uint32_t *)&usb.resets &&
+        pop_tx_config_epoch==cyd_config_epoch;
+}
+static int population_usb_commit_begin(uint32_t *lock){
+    *lock=irq_save();
+    if(pop_tx_current())return 1;
+    irq_restore(*lock);return 0;
+}
+/* Caller owns the single non-nestable IRQ region. */
+static void population_usb_bind_audio(uint32_t token){
+    pop_audio_reset_epoch=pop_tx_reset_epoch;pop_audio_config_epoch=pop_tx_config_epoch;
+    RING_PUBLISH();pop_audio_token=token;
+}
+/* Audio samples transport ownership independently of foreground progress. */
+static int population_usb_audio_current(uint32_t token){
+    return token&&token==pop_audio_token&&*(volatile uint8_t *)&usb.config&&
+        pop_audio_reset_epoch==*(volatile uint32_t *)&usb.resets&&
+        pop_audio_config_epoch==cyd_config_epoch;
+}
+#endif
 #if BOARD_SMK37 || FS != 44100u || VF_RATE != 24000u
 #error Wrong target audio contract
 #endif
@@ -113,9 +140,34 @@ static int enqueue(void *opaque,const vf_plan *p,CvControls controls,uint8_t not
     wanted.controls=controls;wanted.mute=0;wanted.version++;publish();return 1;
 }
 #ifdef POP_HERALD
+#ifdef POP_TYPED_USB_CANDIDATE
+/* Speech planning can be expensive. Commit only the bounded trial and event
+ * after rechecking the RX generation, with no IRQ lock during sh_plan. */
+static PopAdmission population_usb_herald_commit(uint32_t origin,const ShEvent *e,const ShPolicy *p,uint8_t note){
+    ShContext trial=context;
+    vf_plan plan;CvControls controls;
+    int result=sh_plan(&trial,e,p,&plan,&controls);
+    if(result!=SH_PLANNED&&result!=SH_SUPPRESSED)return POP_REFUSED;
+    uint32_t lock;
+    if(!population_usb_commit_begin(&lock))return POP_REFUSED;
+    if(origin!=companion_origin.live){irq_restore(lock);return POP_REFUSED;}
+    if(!space()){irq_restore(lock);return POP_BUSY;}
+    if(result==SH_PLANNED&&!enqueue(&origin,&plan,controls,note,*e)){
+        irq_restore(lock);return POP_BUSY;
+    }
+    context=trial;
+    PopCanonicalReceipt receipt;
+    if(pop_canonical_read(&context,e->source,&receipt))canonical_receipts[e->source]=receipt;
+    irq_restore(lock);
+    return result==SH_SUPPRESSED?POP_SUPPRESSED:POP_QUEUED;
+}
+#endif
 static PopAdmission population_submit_herald(uint32_t origin,const ShEvent *e,const ShPolicy *p,uint8_t note){
     if(!pop_origin_matches(companion_origin.live,origin)||(origin&&(note<36||note>84)))return POP_REFUSED;
     if(!space()){overflow++;return POP_BUSY;}
+#ifdef POP_TYPED_USB_CANDIDATE
+    if(origin)return population_usb_herald_commit(origin,e,p,note);
+#endif
     PopAdmission result=pop_herald_submit(&context,e,p,note,1,enqueue,&origin);
     if(result==POP_QUEUED||result==POP_SUPPRESSED){
         PopCanonicalReceipt receipt;
@@ -124,9 +176,20 @@ static PopAdmission population_submit_herald(uint32_t origin,const ShEvent *e,co
     return result;
 }
 #else
+#ifdef POP_TYPED_USB_CANDIDATE
+static int population_usb_guarded_enqueue(void *opaque,const vf_plan *p,CvControls controls,uint8_t note,ShEvent event_context){
+    uint32_t lock;
+    if(!population_usb_commit_begin(&lock))return 0;
+    int queued=enqueue(opaque,p,controls,note,event_context);
+    irq_restore(lock);return queued;
+}
+#endif
 static PopAdmission population_submit_chimera(uint32_t origin,const vf_plan *p,CvControls c,uint8_t note){
     if(!pop_origin_matches(companion_origin.live,origin)||(origin&&(note<36||note>84)))return POP_REFUSED;
     if(!space()){overflow++;return POP_BUSY;}
+#ifdef POP_TYPED_USB_CANDIDATE
+    if(origin)return pop_chimera_submit(p,c,note,1,population_usb_guarded_enqueue,&origin);
+#endif
     return pop_chimera_submit(p,c,note,1,enqueue,&origin);
 }
 #endif
@@ -219,6 +282,9 @@ static PopAdmission trigger(unsigned note){
 static int16_t next(void *p){return cv_next((Chimera *)p);}
 static void app_audio(int32_t *out,uint32_t n){
     uint32_t started=fm1_ticks();Command c=slots[slot];
+#ifdef POP_TYPED_USB_CANDIDATE
+    if(c.companion_epoch&&!population_usb_audio_current(c.companion_epoch))c.companion_epoch=0;
+#endif
     if(!engine.carrier.sample_rate){cv_init(&engine,0x531247u);vw_rate_clear(&rate);}
     if(seen_serial!=c.serial){
         cv_panic(&engine);vw_rate_clear(&rate);seen_serial=c.serial;audio_origin=0;owner=0;active=0;
@@ -371,12 +437,25 @@ typedef struct { uint32_t session, token; PopSessionHistory used; } PopFrameLeas
 static int population_frame_open(void *context,uint32_t session){
     PopFrameLease *lease=context;
     if(lease->token||!pop_session_claim(&lease->used,session,0))return 0;
+#ifdef POP_TYPED_USB_CANDIDATE
+    uint32_t lock;
+    if(!population_usb_commit_begin(&lock))return 0;
+#endif
     uint32_t token=population_companion_begin();
-    if(!token)return 0;
+    if(!token){
+#ifdef POP_TYPED_USB_CANDIDATE
+        irq_restore(lock);
+#endif
+        return 0;
+    }
     /* Single foreground writer: no change to the ledger between preflight
      * and commit. Active same-ID discovery retries bypass this open hook. */
     (void)pop_session_claim(&lease->used,session,1);
-    lease->session=session;lease->token=token;return 1;
+    lease->session=session;lease->token=token;
+#ifdef POP_TYPED_USB_CANDIDATE
+    population_usb_bind_audio(token);irq_restore(lock);
+#endif
+    return 1;
 }
 static void population_frame_close(void *context,uint32_t session){
     PopFrameLease *lease=context;
@@ -387,7 +466,20 @@ static void population_frame_close(void *context,uint32_t session){
 static int population_frame_dispatch(void *context,uint8_t op,const uint8_t *p,size_t n,
         uint8_t *reply_op,uint8_t *out,size_t *out_n){
     PopFrameLease *lease=context;
+#ifdef POP_TYPED_USB_CANDIDATE
+#ifdef POP_HERALD
+    if(op==POP_WIRE_HERALD)
+#else
+    if(op==POP_WIRE_COMMIT)
+#endif
+        return population_wire_dispatch(lease->token,op,p,n,reply_op,out,out_n);
+    uint32_t lock;
+    if(!population_usb_commit_begin(&lock))return 3;
+    int result=population_wire_dispatch(lease->token,op,p,n,reply_op,out,out_n);
+    irq_restore(lock);return result;
+#else
     return population_wire_dispatch(lease->token,op,p,n,reply_op,out,out_n);
+#endif
 }
 static int population_frame_init(CydEndpoint *endpoint,PopFrameLease *lease,uint8_t source){
     return cyd_endpoint_init_typed_candidate(endpoint,POP_CANDIDATE_PROFILE,source,lease,
@@ -449,36 +541,64 @@ static uint8_t population_usb_reply[CYD_ENDPOINT_MAX_FRAME];
 static size_t population_usb_reply_size;
 static int population_usb_send(const uint8_t *data,size_t length){
     uint32_t packets=(uint32_t)((length+2u)/3u),at=0;
-    if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;
+    uint32_t lock=irq_save();
+    if(!pop_tx_current()||sx_open||so_w-so_r+packets>SXQ){
+        irq_restore(lock);return 0;
+    }
+    uint32_t write=so_w;
     sx_busy=1;
     while(at<length){
         uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;
         uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
-        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|
+        sx_out_q[write%SXQ]=cin|((uint32_t)data[at]<<8)|
             (k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);
-        RING_PUBLISH();so_w++;at+=k;
+        write++;at+=k;
     }
-    sx_busy=0;return 1;
+    RING_PUBLISH();so_w=write;
+    sx_busy=0;irq_restore(lock);return 1;
+}
+/* Foreground only; never invoke endpoint callbacks from a locked region.
+ * A new reset after the snapshot cannot authorize old replies: send checks
+ * the sampled generation again under IRQ exclusion. */
+static int population_usb_sync(void){
+    uint32_t lock=irq_save();
+    uint32_t reset=*(volatile uint32_t *)&usb.resets, config=cyd_config_epoch;
+    int changed=reset!=pop_tx_reset_epoch||config!=pop_tx_config_epoch||!usb.config;
+    pop_tx_reset_epoch=reset;pop_tx_config_epoch=config;
+    irq_restore(lock);
+    if(changed){cyd_endpoint_disconnect(&population_usb_endpoint);population_usb_reply_size=0;}
+    return pop_tx_current();
 }
 static void population_usb_service(void){
-    const uint8_t *body;uint32_t length,session=population_usb_endpoint.session;
-    if(!usb.config){cyd_endpoint_disconnect(&population_usb_endpoint);population_usb_reply_size=0;return;}
+    const uint8_t *body;uint32_t length;
+    uint8_t message[CYD_ENDPOINT_MAX_FRAME];size_t message_size=0;
+    if(!population_usb_sync())return;
+    uint32_t session=population_usb_endpoint.session;
     cyd_endpoint_tick(&population_usb_endpoint,fm1_ms);
     if(session&&!population_usb_endpoint.session)population_usb_reply_size=0;
     if(population_usb_reply_size){
         if(!population_usb_send(population_usb_reply,population_usb_reply_size))return;
         population_usb_reply_size=0;
     }
+    uint32_t lock=irq_save();
     if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'){
-        if(length<=CYD_ENDPOINT_MAX_FRAME-2u){
-            uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;
-            for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
-            message[length+1]=0xf7;
-            cyd_endpoint_receive(&population_usb_endpoint,message,length+2u,fm1_ms,
-                population_usb_reply,&population_usb_reply_size);
-        }else population_usb_endpoint.rejected++;
-        ota_frame_done();
+        if(!legacy_rx_current())ota_frame_done();
+        else if(pop_tx_current()){
+            if(length<=CYD_ENDPOINT_MAX_FRAME-2u){
+                message[0]=0xf0;
+                for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
+                message[length+1]=0xf7;message_size=length+2u;
+            }else population_usb_endpoint.rejected++;
+            ota_frame_done();
+        }
+        /* Current-generation frame received after our snapshot remains
+         * owned by the assembler for next service; foreign OTA untouched. */
     }
+    irq_restore(lock);
+    if(message_size&&pop_tx_current())
+        cyd_endpoint_receive(&population_usb_endpoint,message,message_size,fm1_ms,
+            population_usb_reply,&population_usb_reply_size);
+    if(!population_usb_sync())return;
     if(population_usb_reply_size&&population_usb_send(population_usb_reply,population_usb_reply_size))
         population_usb_reply_size=0;
 }

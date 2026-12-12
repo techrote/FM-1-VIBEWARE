@@ -59,6 +59,9 @@ build chimeravox
 build semantic_herald
 # Only opt-in candidate images use the reviewed private OTA namespace overlay.
 python3 "$ROOT/platform/companion/prepare_platform.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_config_epoch.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_ota_epoch.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_legacy_rx_epoch.py" "$SOURCE"
 build chimeravox -companion
 build semantic_herald -companion
 echo 'Raw XIP is emulator-only, NOT installable FM-1 firmware. No flashing authorized.' > "$RES/TARGET-ARTIFACTS.txt"
@@ -95,3 +98,8 @@ for name in chimeravox semantic_herald; do
   timeout 600 "$TMP/population-usb/target/release/population-usb-qualification" "$name" "$TMP/$name-companion.xip.bin" "$RES/$name-companion" | tee "$RES/$name-companion-usb.log"
 done
 echo 'CANDIDATE_TYPED_POPULATION_USB_PASS; emulator-only, pending joint registry and independent qualification' > "$RES/candidate-usb-result.txt"
+# Resource-specific follow-up, same unmodified production build and pinned emulator.
+# Preserve the preceding mandatory functional witnesses. No manual rerun.
+for name in chimeravox semantic_herald; do
+  timeout 600 "$TMP/population-usb/target/release/population-usb-qualification" "$name" "$TMP/$name-companion.xip.bin" "$RES/$name-companion" --resources "$RES/$name-companion-symbols.txt" | tee "$RES/$name-companion-resource.log"
+done

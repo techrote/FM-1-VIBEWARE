@@ -24,6 +24,14 @@ EMU=736aded65c8e2e9d652cf595fca248734483a877
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 : "${CYDAUX_REF:?Set exact FM-1-CYDaux source SHA containing companion.cpp}"
 [[ "$CYDAUX_REF" =~ ^[0-9a-f]{40}$ ]]
+if [ "$INSTRUMENT" = xeno ]; then
+    python3 "$HERE/test_legacy_reply_reset.py" | tee "$RES/legacy-reply-reset.txt"
+    for CC in gcc clang; do
+        "$CC" -std=c11 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all \
+            "$HERE/test_legacy_usb_lifecycle.c" "$HERE/cyd_endpoint.c" -o "$TMP/lifecycle-$CC"
+        "$TMP/lifecycle-$CC" | tee "$RES/legacy-lifecycle-$CC.txt"
+    done
+fi
 checkout() {
     git init -q "$2"
     git -C "$2" remote add origin "$1"
@@ -69,6 +77,11 @@ TC="$TMP/tc/bin"
 "$TC/clang" --version > "$RES/compiler.txt"
 git -C "$TMP/dinghy" archive "$DINGHY" | tar -x -C "$TMP/platform"
 python3 "$HERE/prepare_platform.py" "$TMP/platform"
+# Reuse the exact already-reviewed disposable configuration and OTA fencing
+# overlays, not a new Dinghy revision or a competing wire protocol.
+python3 "$HERE/prepare_config_epoch.py" "$TMP/platform"
+python3 "$HERE/prepare_ota_epoch.py" "$TMP/platform"
+python3 "$HERE/prepare_legacy_rx_epoch.py" "$TMP/platform"
 cp "$HERE/${INSTRUMENT}_app.c" "$TMP/platform/firmware/src/dinghy.c"
 cd "$TMP/platform"
 "$TC/clang" -target pi32v2 -mcpu=ac791n -Os -ffunction-sections -fno-builtin -Wall -Wno-unused-function \

@@ -67,11 +67,13 @@ static int queue_plan(const vf_plan *plan){
     VoxEvent e;if(!vf_plan_valid(plan))return 0;
     e.type=EV_PLAN;e.phoneme=0;e.stress=0;e.plan=*plan;return event_push(&e);
 }
-static int queue_bank(unsigned preset){
-    vf_plan plan;if(preset>=4u||vf_plan_text(&plan,phrase_bank[preset])<0)return 0;
-    return queue_plan(&plan);
-}
 static void wake(void){desired.panic=0;desired.version++;publish();}
+static int play_bank(void){
+    vf_plan plan;
+    if(!event_space()){event_overflow++;return 0;}
+    if(desired.preset>=4u||vf_plan_text(&plan,phrase_bank[desired.preset])!=0||!vf_plan_valid(&plan))return 0;
+    wake();return queue_plan(&plan);
+}
 static void panic_now(void){staged_len=0;staged[0]=0;desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
 static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
@@ -183,9 +185,9 @@ static void app_main(void){
     uint32_t prior=0,shown=~0u;(void)cyd_endpoint_init_profile(&endpoint,CYD_VOXFORM,2,0,apply,read_state);desired.version++;publish();
     for(;;){
         companion_service();platform_poll();uint32_t released,buttons=fm1_input_edges(&released),keys=fm1_in.notes,down=(keys&~prior)|fm1_input_note_edges();prior=keys;
-        for(unsigned k=0;k<27;k++)if(down&(1u<<k)){desired.phoneme=key_phoneme[k];desired.midi=(uint8_t)(48u+k);wake();(void)queue_phoneme(desired.phoneme,1);}
+        for(unsigned k=0;k<27;k++)if(down&(1u<<k)){if(!event_space()){event_overflow++;continue;}desired.phoneme=key_phoneme[k];desired.midi=(uint8_t)(48u+k);wake();(void)queue_phoneme(desired.phoneme,1);}
         uint8_t mst,md1,md2;while(midi_get(&mst,&md1,&md2)){unsigned type=mst&0xf0u;
-            if(type==0x90u&&md2){desired.midi=md1<36u?36u:md1>84u?84u:md1;desired.phoneme=(uint8_t)((desired.midi-36u)%VF_PH_COUNT);wake();(void)queue_phoneme(desired.phoneme,1);}
+            if(type==0x90u&&md2){if(!event_space()){event_overflow++;continue;}desired.midi=md1<36u?36u:md1>84u?84u:md1;desired.phoneme=(uint8_t)((desired.midi-36u)%VF_PH_COUNT);wake();(void)queue_phoneme(desired.phoneme,1);}
             else if(type==0xb0u&&(md1==120u||md1==123u))panic_now();
             else if(type==0xb0u&&md1>=16u&&md1<=20u){const uint8_t p[2]={(uint8_t)(md1-16u),md2};(void)apply(0,CYD_SET_PARAMETER,p);}
             else if(type==0xc0u){const uint8_t p[2]={(uint8_t)(md1%4u),0};(void)apply(0,CYD_SET_PRESET,p);}
@@ -195,7 +197,7 @@ static void app_main(void){
         d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.rate+d;desired.rate=(uint8_t)(x<50?50:x>200?200:x);desired.version++;publish();}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%4u);desired.version++;publish();}
         if(buttons&(1u<<BTN_GLO)){desired.repeat^=1u;desired.version++;publish();}
-        if(buttons&(1u<<BTN_PLAY)){wake();(void)queue_bank(desired.preset);}
+        if(buttons&(1u<<BTN_PLAY))(void)play_bank();
         if(buttons&(1u<<BTN_HOME))panic_now();
         uint32_t display=desired.preset|((uint32_t)desired.panic<<4)|((uint32_t)desired.repeat<<5)|((event_overflow&127u)<<8);
         if(display!=shown){draw_text_box(0,10,240,&FONT_L,"VOXFORM",C_WHITE,1);draw_text_box(0,58,240,&FONT_S,phrase_bank[desired.preset],C_WHITE,1);
