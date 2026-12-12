@@ -59,7 +59,7 @@ jobs:
             n.disconnect=(...args)=>{rec.disconnects++;return disconnect(...args)};
             return rec;
           }"""
-          STALE=r"""n=>n.port.dispatchEvent(new MessageEvent('message',{data:{voices:Array.from({length:4},()=>({note:60,state:3,levels:[1,2,3,4,5,6]})),rate:11111,rejected:0}}))"""
+          STALE=r"""n=>n.port.onmessage(new MessageEvent('message',{data:{voices:Array.from({length:4},()=>({note:60,state:3,levels:[1,2,3,4,5,6]})),rate:11111,rejected:0}}))"""
           def fresh(browser,path):
               page=browser.new_page(); page.set_default_timeout(15000)
               errors=[]; page.on("pageerror",lambda e:errors.append(str(e)))
@@ -84,7 +84,7 @@ jobs:
               page.wait_for_function("held.size===1")
               fault=page.evaluate("""()=>{
                 const old=watch(node);
-                old.node.dispatchEvent(new Event('processorerror'));
+                old.node.onprocessorerror(new Event('processorerror'));
                 const first={retired:node===null,disconnects:old.disconnects,panic:old.sent.filter(m=>m.events?.some(e=>e[0]===3)).length,held:held.size,status:document.querySelector('#status').textContent};
                 const before=old.sent.length;
                 document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyS',bubbles:true}));
@@ -96,7 +96,8 @@ jobs:
               }""")
               page.keyboard.up("a")
               assert not errors,errors
-              assert fault["disconnects"]==1 and fault["panic"]==1 and fault["held"]==0 and fault["status"].startswith("Audio processor error")
+              print("FAULT_OBSERVED",corrected,json.dumps(fault),flush=True)
+              assert fault["disconnects"]==1 and fault["panic"]==1 and fault["held"]==0 and fault["status"].startswith("Audio processor error"),fault
               assert fault["startDisabled"],fault
               if corrected:
                   assert fault["retired"] and fault["falseHeld"]==0 and fault["deadSends"]==0 and fault["lateStatus"]==fault["status"],fault
@@ -118,15 +119,17 @@ jobs:
                 stale(failed.node);
                 return {before,after:document.querySelector('#status').textContent,retired:node===null,closed:ctx===null};
               }""")
+              print("FAILED_START_OBSERVED",corrected,json.dumps(failed),flush=True)
               assert failed["retired"] and failed["closed"],failed
               assert (failed["before"]==failed["after"])==corrected,failed
               start(page);play(page,"a",60)
               retry=page.evaluate("""()=>{
                 const current=watch(node);
-                failed.node.dispatchEvent(new Event('processorerror'));
+                failed.node.onprocessorerror(new Event('processorerror'));
                 stale(failed.node);
                 return {same:node===current.node,disconnects:current.disconnects,sent:current.sent,status:document.querySelector('#status').textContent};
               }""")
+              print("RETRY_OBSERVED",corrected,json.dumps(retry),flush=True)
               assert retry["same"],retry
               if corrected:
                   assert retry["disconnects"]==0 and not retry["sent"] and retry["status"].startsWith("Running") and "11111" not in retry["status"],retry
