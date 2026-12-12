@@ -17,7 +17,7 @@
 <script>
 'use strict';
 const $=id=>document.getElementById(id), wasm=Uint8Array.from(atob($('wasm').textContent),x=>x.charCodeAt(0));
-let ac=null,node=null,phase='idle',queue=[],flight=null,serial=0,startupDeadline=0,commandDeadline=0,generation=0,importSerial=0;
+let ac=null,node=null,phase='idle',queue=[],flight=null,serial=0,startupDeadline=0,commandDeadline=0,generation=0,importSerial=0,pendingModuleURL=null;
 let take=null,pcm=null,audioUrl=null,held=new Set(),sustain=false,ready=false;
 let releaseNotes=null,releaseFlight=null;
 let envObserved=null,envValid=0,envCaptureFlight=-1,routeFlight=null;
@@ -72,7 +72,7 @@ function clearAudio(){if(audioUrl){URL.revokeObjectURL(audioUrl);audioUrl=null}$
 function setTake(t){take=t;clearAudio();$('takeInfo').textContent=t.events.length+' events · '+t.frames+' frames · '+(t.frames/24000).toFixed(3)+' s';refresh()}
 async function shutdown(s){
  generation++;clearTimeout(startupDeadline);clearTimeout(commandDeadline);startupDeadline=commandDeadline=0;flight=null;queue=[];releaseNotes=releaseFlight=null;ready=false;phase='closing';resetEnvironment();
- const c=ac,n=node;node=null;if(n){n.port.onmessage=null;n.disconnect()}
+ const c=ac,n=node;node=null;if(pendingModuleURL!==null){URL.revokeObjectURL(pendingModuleURL);pendingModuleURL=null}if(n){n.port.onmessage=null;n.disconnect()}
  clearNotes();let closeDeadline=0;
  try{if(c&&c.state!=='closed'){
   status('Closing audio…');closeDeadline=setTimeout(()=>{status('Audio close pending; wait or save your take before reloading')},15000);
@@ -127,8 +127,8 @@ $('start').onclick=async()=>{
  try{
   const c=ac=new AudioContext({sampleRate:24000});if(c.sampleRate!==24000)throw Error('24 kHz AudioContext unavailable');
   startupDeadline=setTimeout(()=>{if(g===generation&&!ready)fail('Audio startup timed out')},15000);
-  await c.resume();if(g!==generation)return;const src=$('worklet').textContent,local=location.protocol==='file:',url=local?'data:text/javascript;base64,'+btoa(src):URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
-  try{await c.audioWorklet.addModule(url)}finally{if(!local)URL.revokeObjectURL(url)}
+  await c.resume();if(g!==generation)return;const src=$('worklet').textContent,local=location.protocol==='file:',url=local?'data:text/javascript;base64,'+btoa(src):(pendingModuleURL=URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+  try{await c.audioWorklet.addModule(url)}finally{if(!local&&pendingModuleURL===url){pendingModuleURL=null;URL.revokeObjectURL(url)}}
   if(g!==generation)return;
   node=new AudioWorkletNode(ac,'habitat-takes',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset}});
   node.onprocessorerror=()=>{if(g===generation)fail('Audio processor error')};
@@ -157,14 +157,14 @@ $('start').onclick=async()=>{
  }catch(e){if(g===generation)fail(String(e))}
 };
 $('finish').onclick=finish;
-function download(name,data,type){
+function download(name,makeData,type){
  let u=null;
  try{
-  u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();
+  u=URL.createObjectURL(new Blob([makeData()],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(u),1000);message('Download requested: '+name);
  }catch(e){if(u!==null)URL.revokeObjectURL(u);message('Download failed: '+e.message)}
 }
-$('save').onclick=()=>download('Habitat Take.json',JSON.stringify(take,null,2),'application/json');
+$('save').onclick=()=>download('Habitat Take.json',()=>JSON.stringify(take,null,2),'application/json');
 function render(t){return renderTake(t,wasm,256)}
 $('replay').onclick=()=>{try{const p=render(take),nextUrl=URL.createObjectURL(new Blob([takeWav(p,[3,4])],{type:'audio/wav'}));clearAudio();pcm=p;audioUrl=nextUrl;$('audio').src=audioUrl;message('Reconstructed '+take.frames+' frames');refresh()}catch(e){message(String(e))}};
 $('open').onchange=async()=>{
@@ -175,7 +175,7 @@ $('open').onchange=async()=>{
   const t=JSON.parse(raw);render(t);setTake(t);message('Validated imported take')
  }catch(e){if(current())message('Import refused: '+e.message)}
 };
-for(const [id,ch] of [['monitor',[3,4]],['resonators',[0,1]],['eco',[2]]])$(id).onclick=()=>download('Habitat '+id+'.wav',takeWav(pcm,ch),'audio/wav');
+for(const [id,ch] of [['monitor',[3,4]],['resonators',[0,1]],['eco',[2]]])$(id).onclick=()=>download('Habitat '+id+'.wav',()=>takeWav(pcm,ch),'audio/wav');
 refresh();
 </script>
 <script>__REVISION__</script></html>
