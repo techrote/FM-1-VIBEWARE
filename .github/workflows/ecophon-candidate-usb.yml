@@ -1,117 +1,153 @@
-name: AQ298 original Habitat graphical witness
-# Qualification-only branch; never merge this workflow.
+name: QA305 Body Lab actual graphical fault witness
+# Qualification-only; never merge this workflow.
 on:
   push:
-    branches: ['qualification/issue-34-aq298-original-habitat']
+    branches: ['qualification/issue-7-qa305-body-lab']
     paths: ['.github/workflows/ecophon-candidate-usb.yml']
 permissions:
   contents: read
 jobs:
-  original-habitat:
+  body-lab:
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12.10'
-      - name: Install original browser toolchain
+      - name: Install existing browser toolchain
         run: |
           python -m pip install playwright==1.57.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m playwright install chromium
           exit $LASTEXITCODE
-      - name: Authenticate and execute original witness
+      - name: Authenticate both packages and execute actual graphical fault witness
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           @'
-          #!/usr/bin/env python3
-          """Supplemental actual-browser test for the corrected official extracted HTML.
-          Run in an authorized sandbox-capable environment, with Playwright Chromium installed.
-          Does not install software, modify source, or dispatch CI."
-          """
-          import argparse, json, pathlib
+          import hashlib, io, json, os, pathlib, subprocess, tempfile, zipfile
           from playwright.sync_api import sync_playwright
-          p=argparse.ArgumentParser();p.add_argument('html',type=pathlib.Path);p.add_argument('--executable');args=p.parse_args()
-          results=[]
-          with sync_playwright() as pw:
-              browser=pw.chromium.launch(headless=True,chromium_sandbox=True,**({'executable_path':args.executable} if args.executable else {}))
-              page=browser.new_page();page.set_default_timeout(15000)
-              errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-              page.goto(args.html.resolve().as_uri())
-              for count in (20,21,33):
-                  page.locator('#start').click();page.wait_for_function("phase==='live' && ready")
-                  for pitch in range(48,61):
-                      page.locator(f'[data-note="{pitch}"]').click();page.wait_for_function('flight===null && queue.length===0')
-                  page.locator('#pedal').click();page.wait_for_function('flight===null && sustain')
-                  # Synchronous browser task prevents ACK handling until the burst and release have been queued.
-                  page.evaluate('''n=>{
-                    for(let i=0;i<n;i++) {document.querySelector('#routePatch').value=String(i%4);document.querySelector('#routeAmount').value=String(100+i);document.querySelector('#routeApply').click()}
-                    if(!flight||queue.length!==n-1)throw Error('unexpected accepted prefix');
-                    document.querySelector('#release').click();
-                    if(phase!=='live'||releaseNotes===null||!document.querySelector('#release').disabled)throw Error('release not active');
-                    if(offer([0,84,100,0]))throw Error('acquisition during release');
-                  }''',count)
-                  page.wait_for_function('releaseNotes===null && flight===null && held.size===0')
-                  assert page.evaluate("phase==='live' && sustain && queue.length===0")
-                  page.locator('#pedal').click();page.wait_for_function('flight===null && !sustain')
-                  page.locator('#finish').click();page.wait_for_function("phase==='idle' && take!==null")
-                  journal=page.evaluate('take')['events'];commands=[e[1:] for e in journal]
-                  assert commands==[[0,n,100,0] for n in range(48,61)]+[[2,1,0,0]]+[[10,i%4,100+i,0] for i in range(count)]+[[1,n,0,0] for n in range(48,61)]+[[2,0,0,0],[3,0,0,0]],commands
-                  assert page.evaluate('releaseNotes===null && releaseFlight===null && !held.size && !sustain')
-                  results.append({'route_prefix':count,'released':13,'phase':'live until explicit Finish','journal_events':len(journal)})
+          
+          SPECS=[
+          (16638266050,"18d296b1759ece67066d1867645ec2068077d579","d6abf5ca7dbcb2ea34372df59f731bbc8a93503aaee6f0627d93a5c542a4129d","ec80085a83c9379291a40c7de3a8d7d72c3714ed"),
+          (16640472459,"ad2f42c2efe7ec582623114d2ed8f10d7997cf01","ca94aa443432da2a2c0b2b4e9dac1f0ae1eb5748e755adbc0b4164b57953126c","1cb803fe9b977498bcb9f2d193c6d363dc06b5f9")]
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def intake(root,spec,token):
+              aid,revision,digest,blob=spec
+              f=root/(str(aid)+".zip")
+              subprocess.run(["curl.exe","--fail","--silent","--show-error","--location","--max-time","90","-H","Authorization: Bearer "+token,"-H","Accept: application/vnd.github+json","-o",str(f),"https://api.github.com/repos/techrote/FM-1-VIBEWARE/actions/artifacts/"+str(aid)+"/zip"],check=True)
+              assert sha(f.read_bytes())==digest
+              with zipfile.ZipFile(f) as z:
+                  assert z.testzip() is None
+                  assert z.read("SOURCE-REVISION.txt").decode().strip()==revision
+                  for line in z.read("SHA256SUMS.txt").decode().splitlines():
+                      h,n=line.split("  ",1); assert sha(z.read(n))==h
+                  with zipfile.ZipFile(io.BytesIO(z.read("source.zip"))) as src:
+                      assert src.testzip() is None
+                      files={n:src.read(n) for n in src.namelist() if not n.endswith("/")}
+                      template=files["instruments/xenoresonator/host_live_body_lab/Live.template.html"]
+                      assert hashlib.sha1(b"blob "+str(len(template)).encode()+b"\0"+template).hexdigest()==blob
+                  html=z.read("Body Lab.html")
+              d=root/("owner package "+str(aid));d.mkdir(); h=d/"Body Lab.html";h.write_bytes(html)
+              print("AUTHENTICATED",aid,revision,digest,blob,sha(html),flush=True)
+              return h,files
+          WATCH=r"""n=>{
+            const rec={node:n,sent:[],disconnects:0};
+            const post=n.port.postMessage.bind(n.port), disconnect=n.disconnect.bind(n);
+            n.port.postMessage=(...args)=>{rec.sent.push(structuredClone(args[0]));return post(...args)};
+            n.disconnect=(...args)=>{rec.disconnects++;return disconnect(...args)};
+            return rec;
+          }"""
+          STALE=r"""n=>n.port.dispatchEvent(new MessageEvent('message',{data:{voices:Array.from({length:4},()=>({note:60,state:3,levels:[1,2,3,4,5,6]})),rate:11111,rejected:0}}))"""
+          def fresh(browser,path):
+              page=browser.new_page(); page.set_default_timeout(15000)
+              errors=[]; page.on("pageerror",lambda e:errors.append(str(e)))
+              page.goto(path.resolve().as_uri())
+              assert page.evaluate("location.protocol==='file:' && isSecureContext")
+              page.evaluate("window.watch="+WATCH+";window.stale="+STALE)
+              return page,errors
+          def start(page):
+              page.locator("#start").click()
+              page.wait_for_function("node!==null && document.querySelector('#status').textContent.startsWith('Running')")
+              assert page.evaluate("ctx.state==='running' && node instanceof AudioWorkletNode")
+          def play(page,key,pitch):
+              page.keyboard.down(key)
+              page.wait_for_function("held.size===1 && Array.from(document.querySelectorAll('#voices .voice b')).some(x=>x.textContent.includes('MIDI "+str(pitch)+" / held'))")
+              page.wait_for_function("Array.from(document.querySelectorAll('#voices .meter i')).some(x=>parseFloat(x.style.height)>0)")
+              page.keyboard.up(key)
+              page.wait_for_function("held.size===0 && !Array.from(document.querySelectorAll('#voices .voice b')).some(x=>x.textContent.endsWith('/ held'))")
+          def run(browser,path,corrected):
+              page,errors=fresh(browser,path)
+              start(page); play(page,"a",60)
+              page.keyboard.down("a")
+              page.wait_for_function("held.size===1")
+              fault=page.evaluate("""()=>{
+                const old=watch(node);
+                old.node.dispatchEvent(new Event('processorerror'));
+                const first={retired:node===null,disconnects:old.disconnects,panic:old.sent.filter(m=>m.events?.some(e=>e[0]===3)).length,held:held.size,status:document.querySelector('#status').textContent};
+                const before=old.sent.length;
+                document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyS',bubbles:true}));
+                const falseHeld=held.size;
+                document.querySelector('#reset').click();
+                const deadSends=old.sent.length-before;
+                stale(old.node);
+                return {...first,falseHeld,deadSends,lateStatus:document.querySelector('#status').textContent,startDisabled:document.querySelector('#start').disabled};
+              }""")
+              page.keyboard.up("a")
               assert not errors,errors
-              browser.close()
-          print(json.dumps(results,indent=2))
-          '@ | Set-Content -Encoding utf8NoBOM browser_route.py
-          python -c "from pathlib import Path; p=Path('browser_route.py'); p.write_bytes(p.read_bytes().replace(bytes([13,10]),bytes([10])))"
-          @'
-          import hashlib, io, json, os, pathlib, subprocess, sys, zipfile, importlib.metadata
-          from playwright.sync_api import sync_playwright
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'AQ298 original Habitat'
-          root.mkdir(exist_ok=False)
-          def guard(data,digest):
-              h=hashlib.sha256(data).hexdigest()
-              print('SHA256',h,flush=True)
-              if h!=digest: raise RuntimeError('exact input hash mismatch')
-              return data
-          fixture=pathlib.Path('browser_route.py').read_bytes()
-          assert len(fixture)==2778
-          guard(fixture,'e3ba4ca5616899568dda467af0e7b6b8a26ebd170c25919b0b43c81631187260')
-          outer=root/'original.zip'
-          url='https://api.github.com/repos/techrote/FM-1-VIBEWARE/actions/artifacts/15967005626/zip'
-          token=os.environ.pop('GH_TOKEN')
-          # Existing contents:read token only. curl strips Authorization on cross-host redirects.
-          download=subprocess.run(['curl.exe','--fail','--silent','--show-error','--location','--max-time','90','-H','Authorization: Bearer '+token,'-H','Accept: application/vnd.github+json','-o',str(outer),url])
-          del token
-          if download.returncode:
-              print('ORIGINAL_ARTIFACT_TRANSPORT_BLOCKED',download.returncode,flush=True)
-              sys.exit(download.returncode)
-          guard(outer.read_bytes(),'d799296fe01a177d041923eb6fa6e2ea042135f249d8e7cbd6cdceeef60c3e2d')
-          with zipfile.ZipFile(outer) as z:
-              assert z.testzip() is None
-              inner=guard(z.read('Habitat-Takes-owner.zip'),'c297118c1d596c55a95ccc861c3a614207ec23013693a3f86f8a2039e460bb09')
-          with zipfile.ZipFile(io.BytesIO(inner)) as z:
-              assert z.testzip() is None
-              guard(z.read('Habitat Takes.html'),'9774e8c0bde3e8f09dce95386eef97588b3d3960cb833339fb1483b73399924b')
-              z.extractall(root)
-          (root/'browser_route.py').write_bytes(fixture)
-          print('Python',sys.version,'Playwright',importlib.metadata.version('playwright'),flush=True)
-          with sync_playwright() as p:
-              browser=p.chromium.launch(headless=True,chromium_sandbox=True)
-              print('Chromium',browser.version,flush=True)
-              browser.close()
-          p=subprocess.run([sys.executable,'-E','browser_route.py','Habitat Takes.html'],cwd=root,capture_output=True)
-          (root/'stdout.txt').write_bytes(p.stdout)
-          (root/'stderr.txt').write_bytes(p.stderr)
-          print('ORIGINAL_WITNESS_STDOUT',p.stdout.decode(errors='replace'),flush=True)
-          print('ORIGINAL_WITNESS_STDERR',p.stderr.decode(errors='replace'),flush=True)
-          print('ORIGINAL_WITNESS_EXIT',p.returncode,flush=True)
-          if p.returncode: sys.exit(p.returncode)
-          expected=[dict(route_prefix=n,released=13,phase='live until explicit Finish',journal_events=m) for n,m in [(20,49),(21,50),(33,62)]]
-          assert json.loads(p.stdout)==expected
-          print('ORIGINAL_WITNESS_PASS',flush=True)
-          '@ | Set-Content -Encoding utf8NoBOM execute_original.py
-          python -E execute_original.py
+              assert fault["disconnects"]==1 and fault["panic"]==1 and fault["held"]==0 and fault["status"].startswith("Audio processor error")
+              assert fault["startDisabled"],fault
+              if corrected:
+                  assert fault["retired"] and fault["falseHeld"]==0 and fault["deadSends"]==0 and fault["lateStatus"]==fault["status"],fault
+              else:
+                  assert not fault["retired"] and fault["falseHeld"]==1 and fault["deadSends"]>0 and fault["lateStatus"].startswith("Running"),fault
+              page.close()
+              page,errors=fresh(browser,path)
+              page.evaluate("""()=>{
+                const connect=AudioWorkletNode.prototype.connect;
+                AudioWorkletNode.prototype.connect=function(...args){
+                  AudioWorkletNode.prototype.connect=connect;
+                  window.failed=watch(this);throw new Error('QA injected connect failure');
+                };
+              }""")
+              page.locator("#start").click()
+              page.wait_for_function("!starting && document.querySelector('#status').textContent.startsWith('Audio start failed:')")
+              failed=page.evaluate("""()=>{
+                const before=document.querySelector('#status').textContent;
+                stale(failed.node);
+                return {before,after:document.querySelector('#status').textContent,retired:node===null,closed:ctx===null};
+              }""")
+              assert failed["retired"] and failed["closed"],failed
+              assert (failed["before"]==failed["after"])==corrected,failed
+              start(page);play(page,"a",60)
+              retry=page.evaluate("""()=>{
+                const current=watch(node);
+                failed.node.dispatchEvent(new Event('processorerror'));
+                stale(failed.node);
+                return {same:node===current.node,disconnects:current.disconnects,sent:current.sent,status:document.querySelector('#status').textContent};
+              }""")
+              assert retry["same"],retry
+              if corrected:
+                  assert retry["disconnects"]==0 and not retry["sent"] and retry["status"].startsWith("Running") and "11111" not in retry["status"],retry
+                  play(page,"s",62)
+              else:
+                  assert retry["disconnects"]==1 and any(e[0]==3 for m in retry["sent"] for e in m.get("events",[])) and "11111" in retry["status"],retry
+              assert not errors,errors
+              page.close()
+              return {"fault":fault,"failed_start":failed,"retry":retry,"normal_real_worklet_note_release":True,"corrected_retry_note_release":corrected,"page_errors":errors}
+          with tempfile.TemporaryDirectory(prefix="QA305 Body Lab ") as td:
+              root=pathlib.Path(td);token=os.environ.pop("GH_TOKEN")
+              orig,old=intake(root,SPECS[0],token); fixed,new=intake(root,SPECS[1],token);del token
+              assert old.keys()==new.keys()
+              assert [n for n in old if old[n]!=new[n]]==["instruments/xenoresonator/host_live_body_lab/Live.template.html"]
+              with sync_playwright() as p:
+                  browser=p.chromium.launch(headless=True,chromium_sandbox=True)
+                  print("Chromium",browser.version,"sandbox requested true",flush=True)
+                  result={"original":run(browser,orig,False),"corrected":run(browser,fixed,True)}
+                  browser.close()
+              print("QA305_GRAPHICAL_RECEIPT",json.dumps(result,sort_keys=True),flush=True)
+              print("QA305_GRAPHICAL_PASS",flush=True)
+          '@ | Set-Content -Encoding utf8NoBOM witness.py
+          python -E witness.py
           exit $LASTEXITCODE
