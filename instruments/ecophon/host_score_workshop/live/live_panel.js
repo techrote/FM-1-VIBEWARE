@@ -4,13 +4,14 @@ const panel=document.createElement('section');panel.innerHTML=`<h2>Live ecologic
 document.querySelector('main').prepend(panel);
 const get=id=>document.getElementById(id), labels=['Fertility','Sharing','Pressure','Target population','Feedback strength','Contraction','Stereo width'], max=[255,255,255,8,100,1,256], initial=[120,180,65,5,70,0,128];
 const sliders=labels.map((label,i)=>{const row=document.createElement('label'),v=document.createElement('output'),s=document.createElement('input');s.type='range';s.min='0';s.max=String(max[i]);s.value=String(initial[i]);s.setAttribute('aria-label',label);v.textContent=s.value;row.append(label+' ',s,' ',v);get('ecoControls').append(row);s.oninput=()=>{retireGesture();v.textContent=s.value;send();};return {s,v};});
-let ctx=null,node=null,generation=0,seq=0,inflight=0,last='',started=false;
+let ctx=null,node=null,generation=0,seq=0,inflight=0,last='',started=false,pendingModuleURL=null;
 const values=()=>[...sliders.map(({s})=>Number(s.value)),Number(get('ecoMute').checked)];
 function send(){if(!node||!started||inflight)return;const v=values(),key=v.join(',');if(key===last)return;last=key;inflight=++seq;node.port.postMessage({kind:'controls',seq,values:v});}
 let closing=false;
 async function stop(message='Stopped.'){
   if(closing)return;
   retireGesture();generation++;started=false;inflight=0;last='';const n=node,c=ctx;node=null;
+  if(pendingModuleURL!==null){URL.revokeObjectURL(pendingModuleURL);pendingModuleURL=null;}
   if(n){n.port.onmessage=null;n.disconnect();}
   get('ecoStart').disabled=!!c;get('ecoStop').disabled=true;get('ecoSeed').disabled=!!c;get('ecoRegime').disabled=!!c;get('ecoMetrics').textContent='No live state.';
   if(c&&c.state!=='closed'){
@@ -29,11 +30,11 @@ get('ecoStart').onclick=async()=>{
   if(ctx)return;const seed=Number(get('ecoSeed').value),preset=Number(get('ecoRegime').value);if(!get('ecoSeed').value||!Number.isInteger(seed)||seed<0||seed>4294967295||!Number.isInteger(preset)||preset<0||preset>2){get('ecoStatus').textContent='Invalid seed or regime.';return;}
   retireGesture();const g=++generation;get('ecoStart').disabled=true;get('ecoStop').disabled=false;get('ecoSeed').disabled=true;get('ecoRegime').disabled=true;get('ecoStatus').textContent='Starting audio…';let url;
   try{const c=new AudioContext({sampleRate:24000});ctx=c;if(c.sampleRate!==24000)throw Error('24 kHz context unavailable');await c.resume();if(g!==generation)return;
-    const worklet64=__LIVE_WORKLET64__;const u=location.protocol==='file:'?'data:text/javascript;base64,'+worklet64:(url=URL.createObjectURL(new Blob([atob(worklet64)],{type:'text/javascript'})));await c.audioWorklet.addModule(u);if(g!==generation)return;
+    const worklet64=__LIVE_WORKLET64__;const u=location.protocol==='file:'?'data:text/javascript;base64,'+worklet64:(pendingModuleURL=url=URL.createObjectURL(new Blob([atob(worklet64)],{type:'text/javascript'})));await c.audioWorklet.addModule(u);if(g!==generation)return;
     const controls=values();const n=new AudioWorkletNode(c,'eco-live',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2],processorOptions:{wasm,seed,preset,controls}});node=n;seq=0;inflight=0;last=controls.join(',');
     n.onprocessorerror=()=>{if(g===generation)stop('Audio processor failed.');};n.port.onmessage=({data:m})=>{if(g!==generation)return;if(m.kind==='fault'){stop('Engine fault.');return;}if(m.kind==='ack'&&m.seq===inflight){inflight=0;send();}if(m.kind==='metrics'&&Array.isArray(m.metrics)){const [pop,res,f,s,p,t,k,contract,muted,ticks,births,deaths]=m.metrics;get('ecoStatus').textContent=muted?'Live · muted':'Live · actual engine';get('ecoMetrics').textContent=`Population ${pop}/8 · Resources ${res} · Applied fertility/sharing/pressure ${f}/${s}/${p} · Target ${t} · Feedback ${k}% · Contraction ${contract} · Births ${births} · Deaths ${deaths} · Tick ${ticks}`;n.port.postMessage({kind:'metrics-ack',frames:m.frames});}};
     n.connect(c.destination);started=true;send();
-  }catch(e){if(g===generation)stop('Live unavailable: '+e.message);}finally{if(url)URL.revokeObjectURL(url);}
+  }catch(e){if(g===generation)stop('Live unavailable: '+e.message);}finally{if(url&&pendingModuleURL===url){pendingModuleURL=null;URL.revokeObjectURL(url);}}
 };
 // Morph requested ecological controls without restarting the resident engine.
 const blend=document.createElement('section'),blendTitle=document.createElement('h3');blendTitle.textContent='Live habitat blend';
