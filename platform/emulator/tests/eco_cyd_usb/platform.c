@@ -15,6 +15,7 @@ static uint32_t mock_buttons,mock_edges,fm1_ms;
 static uint32_t sx_open,sx_busy,so_w,so_r,sx_out_q[SXQ];
 static const int FONT_L=0,FONT_S=0,C_WHITE=0;
 static const uint8_t *mock_body;
+static uint32_t mock_rx_reset_epoch,mock_rx_config_epoch;
 static uint32_t mock_length,irq_depth,irq_entries;
 static unsigned frames_done;
 /* Deterministic model of the pinned Dinghy USB timer ISR bus-reset path. */
@@ -33,6 +34,7 @@ static uint32_t fm1_input_note_edges(void) { return mock_edges; }
 static int32_t fm1_enc_take(unsigned k) { (void)k; return 0; }
 static uint32_t irq_save(void) { assert(!irq_depth);irq_depth=1;irq_entries++;return 0; }
 static void irq_restore(uint32_t v) { assert(!v&&irq_depth==1);irq_depth=0; if(reset_on_restore){reset_on_restore=0;mock_usb_reset();} if(reset_pending){reset_pending=0;mock_usb_reset();} }
+static int eco_usb_rx_current(void) {return usb.config&&mock_rx_reset_epoch==usb.resets&&mock_rx_config_epoch==cyd_config_epoch;}
 static int ota_frame_get(const uint8_t **body,uint32_t *len) {assert(!irq_depth);*body=mock_body;*len=mock_length;if(reset_on_get&&mock_body){reset_on_get=0;mock_usb_reset();}return mock_body!=0;}
 static void ota_frame_done(void) {assert(!irq_depth&&mock_body);mock_body=0;frames_done++;}
 static void draw_text_box(int x,int y,int w,const int *font,const char *s,int color,int align) {

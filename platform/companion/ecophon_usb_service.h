@@ -70,15 +70,17 @@ static inline int eco_usb_try_reply(const uint8_t *data,size_t length) {
     return eco_usb_try_reply_epoch(data,length,eco_usb_epoch(),eco_usb_config_epoch());
 }
 /* The pinned ISR clears the TX ring on reset but leaves a completed RX frame
- * ready. A foreground stall can miss config=0 entirely. Drop any pending CY1
- * frame on observed generation change (a fresh first request may retry).
+ * ready. A foreground stall can miss config=0 entirely. Retire only a CY1
+ * frame completed in an old transport lifetime. A current first discovery
+ * must survive synchronization: the companion never implicitly resends it.
  * Do not consume unrelated OTA messages. */
 static int eco_usb_sync(EcoUsbService *s) {
     uint32_t epoch=eco_usb_epoch(),config_epoch=eco_usb_config_epoch();
     if(s->reset_epoch!=epoch||s->config_epoch!=config_epoch) {
         const uint8_t *body;uint32_t length;
         cyd_endpoint_disconnect(&s->endpoint);s->reply_size=0;
-        if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y')ota_frame_done();
+        if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'
+           &&!eco_usb_rx_current())ota_frame_done();
         s->reset_epoch=epoch;s->config_epoch=config_epoch;
     }
     if(!eco_usb_current(s)){cyd_endpoint_disconnect(&s->endpoint);s->reply_size=0;return 0;}
@@ -94,6 +96,10 @@ static void eco_usb_service(EcoUsbService *s,uint32_t now) {
         s->reply_size=0;
     }
     if(ota_frame_get(&body,&length)&&length>=3u&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y') {
+        /* A new completion may arrive after the entry synchronization.
+         * Preserve it until the endpoint has retired the older lifetime. */
+        if(!eco_usb_current(s)) {(void)eco_usb_sync(s);return;}
+        if(!eco_usb_rx_current()) {ota_frame_done();(void)eco_usb_sync(s);return;}
         if(length<=CYD_ENDPOINT_MAX_FRAME-2u) {
             uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;
             for(uint32_t i=0;i<length;i++)message[i+1]=body[i];
