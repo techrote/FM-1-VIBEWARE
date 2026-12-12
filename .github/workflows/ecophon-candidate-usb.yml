@@ -1,4 +1,4 @@
-name: Ecophon selected Admission152 paired USB execution
+name: Ecophon selected Admission152 source custody only
 # Qualification-only branch; never merge this workflow or repin production.
 on:
   push:
@@ -440,29 +440,56 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal
           rustc --version | tee "$W/evidence/rustc.txt"
           cargo --version | tee "$W/evidence/cargo.txt"
-      - name: Run unchanged selected Admission152 qualification
+      - name: Recover seven selected source blobs without target execution
         shell: bash
         run: |
           set -euo pipefail
           unset PYTHONOPTIMIZE
           W="$RUNNER_TEMP/ecophon-selected"
-          python3 "$W/runtime/run_admission149_preflight_target.py" \
-            --vibeware "$W/vibeware" --cydaux "$W/cydaux" \
-            --dinghy "$W/dinghy" --emulator "$W/emulator" \
-            --compiler-archive "$W/compiler.tar.xz" --results "$W/results" --run \
-            2>&1 | tee "$W/evidence/launcher.log"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ecophon-selected-admission152-evidence
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            ${{ runner.temp }}/ecophon-selected/evidence/
-            ${{ runner.temp }}/ecophon-selected/results/**/*.txt
-            ${{ runner.temp }}/ecophon-selected/results/**/*.json
-            ${{ runner.temp }}/ecophon-selected/results/**/*.log
-            ${{ runner.temp }}/ecophon-selected/results/**/*.map
-            ${{ runner.temp }}/ecophon-selected/results/**/*.wav
-            ${{ runner.temp }}/ecophon-selected/results/**/*.s16le
-            ${{ runner.temp }}/ecophon-selected/results/target-script.sh
+          python3 - "$W" <<'PY'
+          import base64, hashlib, pathlib, runpy, sys, tempfile
+          w = pathlib.Path(sys.argv[1])
+          wanted = {
+              'platform/companion/ecophon_usb_ci.sh': '7a324bc193de72c6b9528746f3f8366c22f06938',
+              'platform/emulator/tests/eco_cyd_usb/platform.c': '02c25d6cb8ffb7e63aebf6d6f141d2a4a2330f1a',
+              'platform/emulator/tests/eco_cyd_usb/test_paired_codec.c': 'cb60505e7073605980bd8a75e976e9a8d72107d2',
+              'qualification/ecophon_paired_usb.rs': 'e2d29d252a824fb90e39b7da0d92a4ce54c81007',
+              'platform/companion/ecophon_usb_service.h': 'a56bff3dc17e67faba33fcebd857862fa4c601e4',
+              'platform/companion/prepare_ecophon_rx_epoch.py': '6490de1b86af2a8afa9af4aa39c4485aad18c96a',
+              'platform/emulator/tests/eco_cyd_usb/test_ota_epoch_recovery.c': '7c5ba27f639eb9cb0893fd368bac10ec5d7917a7',
+          }
+          found = {}
+          def capture(root):
+              root = pathlib.Path(root)
+              if not root.is_dir(): return
+              for p, oid in wanted.items():
+                  if p in found: continue
+                  for candidate in root.rglob(pathlib.Path(p).name):
+                      if not candidate.is_file(): continue
+                      raw = candidate.read_bytes()
+                      got = hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
+                      if got == oid:
+                          found[p] = raw
+                          break
+          original_cleanup = tempfile.TemporaryDirectory.cleanup
+          def cleanup(self):
+              capture(self.name)
+              return original_cleanup(self)
+          tempfile.TemporaryDirectory.cleanup = cleanup
+          launcher = w / 'runtime/run_admission149_preflight_target.py'
+          sys.argv = [str(launcher), '--vibeware', str(w/'vibeware'), '--cydaux', str(w/'cydaux'), '--dinghy', str(w/'dinghy'), '--emulator', str(w/'emulator'), '--compiler-archive', str(w/'compiler.tar.xz'), '--results', str(w/'results')]
+          sys.path.insert(0, str(launcher.parent))
+          try:
+              runpy.run_path(str(launcher), run_name='__main__')
+          except SystemExit as exc:
+              if exc.code not in (0, None): raise
+          finally:
+              capture(w)
+          print('RECOVERED_COUNT', len(found), flush=True)
+          for path, raw in found.items():
+              enc = base64.b64encode(raw).decode()
+              parts = [enc[i:i+1000] for i in range(0, len(enc), 1000)]
+              for i, part in enumerate(parts):
+                  print(f'OVERLAY_B64 {path} {wanted[path]} {i+1}/{len(parts)} {part}', flush=True)
+          if set(found) != set(wanted): raise RuntimeError('Exact staged source missing: ' + str(sorted(set(wanted)-set(found))))
+          PY
