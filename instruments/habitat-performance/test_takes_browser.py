@@ -105,6 +105,24 @@ def main(archive):
             with page.expect_download() as dl: page.locator("#monitor").click()
             wav=pathlib.Path(tmp)/"monitor.wav";dl.value.save_as(wav)
             assert wav.stat().st_size==44+4*t["frames"]
+            # A serializer failure must be reported without invalidating the rendered take.
+            page.evaluate("""()=>{
+                window.exportCustody={take,pcm,audioUrl,serial:importSerial,stringify:JSON.stringify};
+                JSON.stringify=function(value,...args){
+                    if(value===exportCustody.take)throw Error('injected take serialization failure');
+                    return exportCustody.stringify.call(this,value,...args);
+                };
+            }""")
+            try:
+                page.locator('#save').click()
+                assert page.locator('#message').inner_text()=='Download failed: injected take serialization failure'
+                assert page.evaluate('take===exportCustody.take && pcm===exportCustody.pcm && audioUrl===exportCustody.audioUrl && importSerial===exportCustody.serial')
+            finally:
+                page.evaluate('JSON.stringify=exportCustody.stringify')
+            with page.expect_download() as dl: page.locator('#save').click()
+            retried=pathlib.Path(tmp)/'retry-take.json';dl.value.save_as(retried)
+            assert retried.read_bytes()==saved.read_bytes()
+            page.evaluate('delete window.exportCustody')
             bad=pathlib.Path(tmp)/"bad.json";bad.write_text("{}")
             page.locator("#open").set_input_files(bad)
             page.wait_for_function("document.querySelector('#message').textContent.startsWith('Import refused')")
