@@ -1,4 +1,4 @@
-name: AQ301 deferred Habitat actual HTTP module retirement
+name: AQ303 Habitat real WAV export refusal and retry
 # Isolated qualification only; never merge or repin.
 on:
   push:
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  module-retirement:
+  wav-export:
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
@@ -20,17 +20,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m playwright install chromium
           exit $LASTEXITCODE
-      - name: Authenticate exact donor packages and execute actual HTTP-origin browser witness
+      - name: Authenticate exact donor packages and execute actual WAV export browser witness
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           @'
-          import hashlib, io, json, os, pathlib, subprocess, tempfile, threading, zipfile
-          from functools import partial
-          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          import hashlib, io, json, os, pathlib, subprocess, tempfile, wave, zipfile
           from playwright.sync_api import sync_playwright
-          root=pathlib.Path(tempfile.mkdtemp(prefix="AQ301 Habitat "))
+          root=pathlib.Path(tempfile.mkdtemp(prefix="AQ303 Habitat "))
           inputs=[
            ("baseline",16584640115,"cf5100dc58f98bdbe81a9e0c0225fda5c465e377fd65ef413b39bae463014019","9bd83677f91495a0b7be0573e50018788af01a1f"),
            ("corrected",16627337210,"0912f8d60545e4ad8a6f0c8d4ed6156d5cb06121d494afef57b2b633bfa9c88c","18d296b1759ece67066d1867645ec2068077d579")]
@@ -46,76 +44,91 @@ jobs:
                   inner=z.read("Habitat-Takes-owner.zip")
               with zipfile.ZipFile(io.BytesIO(inner)) as z:
                   assert z.testzip() is None
+                  assert z.read("SOURCE-REVISION.txt").decode().strip()==rev
+                  for line in z.read("SHA256SUMS.txt").decode().splitlines():
+                      sha,file=line.split("  ",1)
+                      assert hashlib.sha256(z.read(file)).hexdigest()==sha,file
                   html=z.read("Habitat Takes.html")
                   (dst/"Habitat Takes.html").write_bytes(html)
               print("AUTHENTICATED",name,rev,digest,hashlib.sha256(html).hexdigest(),flush=True)
           del token
-          class Quiet(SimpleHTTPRequestHandler):
-              def log_message(self,*args): pass
-          server=ThreadingHTTPServer(("127.0.0.1",0),partial(Quiet,directory=str(root)))
-          threading.Thread(target=server.serve_forever,daemon=True).start()
-          hook="""()=>{
-              const native=AudioWorklet.prototype.addModule;
-              window.moduleGates=[];
-              AudioWorklet.prototype.addModule=function(url,...args){
-                const self=this;
-                return new Promise((resolve,reject)=>moduleGates.push({url,
-                  run:()=>native.call(self,url,...args).then(resolve,reject),
-                  reject:()=>reject(new Error('retired module operation'))}));
-              };
-          }"""
-          probe="""async i=>{try{let r=await fetch(moduleGates[i].url);return r.ok&&(await r.text()).includes('registerProcessor')}catch(e){return false}}"""
           results=[]
-          try:
-              with sync_playwright() as p:
-                  b=p.chromium.launch(headless=True,chromium_sandbox=True)
-                  print("Chromium",b.version,flush=True)
-                  for name,aid,digest,rev in inputs:
-                      page=b.new_page()
-                      errors=[]
-                      page.on("pageerror",lambda e:errors.append(str(e)))
-                      page.goto(f"http://127.0.0.1:{server.server_port}/{name}/Habitat%20Takes.html")
-                      assert page.evaluate("isSecureContext && location.protocol==='http:'")
-                      page.evaluate(hook)
-                      page.locator("#start").click()
-                      page.wait_for_function("moduleGates.length===1 && phase==='starting'")
-                      assert page.evaluate(probe,0)
-                      # Let the unchanged real application deadline expire.
-                      page.wait_for_function("phase==='idle' && document.querySelector('#status').textContent.includes('Audio startup timed out')",timeout=25000)
-                      old_after_timeout=page.evaluate(probe,0)
-                      print("AFTER_TIMEOUT",name,old_after_timeout,flush=True)
-                      assert old_after_timeout==(name=="baseline")
-                      page.locator("#start").click()
-                      page.wait_for_function("moduleGates.length===2 && phase==='starting'")
-                      assert page.evaluate(probe,1)
-                      page.evaluate("moduleGates[0].reject()")
-                      page.wait_for_function("phase==='starting'")
-                      page.wait_for_timeout(100)
-                      assert not page.evaluate(probe,0)
-                      assert page.evaluate(probe,1)
-                      page.evaluate("()=>{moduleGates[1].run()}")
-                      page.wait_for_function("phase==='live' && ready",timeout=20000)
-                      assert not page.evaluate(probe,1)
-                      page.locator('[data-note="48"]').click()
-                      page.wait_for_function("flight===null && held.has(48)")
-                      page.wait_for_timeout(250)
-                      page.locator('[data-note="48"]').click()
-                      page.wait_for_function("flight===null && !held.has(48)")
-                      page.locator("#finish").click()
-                      page.wait_for_function("phase==='idle' && take!==null")
-                      t=page.evaluate("take")
-                      assert [e[1:] for e in t["events"]]==[[0,48,100,0],[1,48,0,0],[3,0,0,0]]
-                      assert page.evaluate("()=>{let a=renderTake(take,wasm,37),b=renderTake(take,wasm,256);return a.length===take.frames*5&&a.some(x=>x!==0)&&a.every((x,i)=>x===b[i])}")
-                      assert not errors,errors
-                      row=dict(name=name,revision=rev,old_url_fetchable_after_timeout=old_after_timeout,old_url_retired_after_late_rejection=True,successor_url_preserved_until_native_load=True,successor_url_retired_after_load=True,events=len(t["events"]),frames=t["frames"],actual_replay_partition_exact=True)
+          all_hashes={}
+          with sync_playwright() as p:
+              b=p.chromium.launch(headless=True,chromium_sandbox=True)
+              print("Chromium",b.version,flush=True)
+              for name,aid,digest,rev in inputs:
+                  page=b.new_page(accept_downloads=True)
+                  errors=[]
+                  downloads=[]
+                  page.on("pageerror",lambda e:errors.append(str(e)))
+                  page.on("download",lambda d:downloads.append(d.suggested_filename))
+                  page.goto((root/name/"Habitat Takes.html").as_uri())
+                  assert page.evaluate("isSecureContext && location.protocol==='file:'")
+                  page.locator("#revisionLibrarySelect").select_option("0")
+                  page.locator("#revisionLoad").click()
+                  original=page.evaluate("take")
+                  assert original["frames"]==576000 and original["seed"]==41027
+                  page.locator("#revisionTranspose").fill("5")
+                  page.locator("#revisionShift").click()
+                  assert page.evaluate("!!undoTake && pcm.length===take.frames*5 && !!audioUrl && take!==undoTake")
+                  assert page.evaluate("take.events.some(e=>e[1]===0)")
+                  page.evaluate("""()=>{window.custody={take,pcm,audioUrl,undoTake,serial:importSerial};}""")
+                  hashes={}
+                  for control,ch in [("monitor",[3,4]),("resonators",[0,1]),("eco",[2])]:
+                      oracle=page.evaluate("""async channels=>{
+                        const n=pcm.length/5, buf=new ArrayBuffer(n*channels.length*2),v=new DataView(buf);
+                        let k=0, nonzero=0;
+                        for(let i=0;i<n;i++)for(const c of channels){let x=pcm[5*i+c];v.setInt16(k,x,true);k+=2;if(x!==0)nonzero++;}
+                        const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buf)),x=>x.toString(16).padStart(2,'0')).join('');
+                        return {n,hash,nonzero};
+                      }""",ch)
+                      assert oracle["nonzero"]>0
+                      before_errors=len(errors)
+                      before_downloads=len(downloads)
+                      page.evaluate("""size=>{
+                        const Native=window.ArrayBuffer;
+                        window.refusal={Native,size,hits:0};
+                        window.ArrayBuffer=new Proxy(Native,{construct(t,args,newTarget){
+                          if(args[0]===size && refusal.hits===0){refusal.hits++;throw new RangeError('AQ303 injected WAV allocation refusal');}
+                          return Reflect.construct(t,args,newTarget);
+                        }});
+                      }""",44+original["frames"]*len(ch)*2)
+                      try:
+                          page.locator("#"+control).click()
+                          page.wait_for_timeout(200)
+                          assert page.evaluate("refusal.hits") == 1
+                          assert len(downloads)==before_downloads
+                          if name=="baseline":
+                              assert len(errors)==before_errors+1 and "AQ303 injected WAV allocation refusal" in errors[-1],errors
+                          else:
+                              assert len(errors)==before_errors,errors
+                              assert page.locator("#message").inner_text()=="Download failed: AQ303 injected WAV allocation refusal"
+                          assert page.evaluate("take===custody.take && pcm===custody.pcm && audioUrl===custody.audioUrl && undoTake===custody.undoTake && importSerial===custody.serial")
+                          assert page.evaluate("async()=>{let r=await fetch(audioUrl);return r.ok&&(await r.arrayBuffer()).byteLength>44}")
+                      finally:
+                          page.evaluate("window.ArrayBuffer=refusal.Native;delete window.refusal")
+                      with page.expect_download() as dl:
+                          page.locator("#"+control).click()
+                      wav=root/name/(control+".wav")
+                      dl.value.save_as(wav)
+                      assert len(downloads)==before_downloads+1
+                      with wave.open(str(wav),"rb") as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate(),w.getnframes())==(len(ch),2,24000,oracle["n"])
+                          raw=w.readframes(w.getnframes())
+                      assert hashlib.sha256(raw).hexdigest()==oracle["hash"]
+                      hashes[control]=hashlib.sha256(wav.read_bytes()).hexdigest()
+                      row=dict(name=name,revision=rev,handler=control,refusal_reported=name!="baseline",uncaught_errors=len(errors)-before_errors,frames=oracle["n"],channels=len(ch),nonzero=oracle["nonzero"],pcm_sha256=oracle["hash"],wav_sha256=hashes[control],custody=True,retry=True)
                       results.append(row)
                       print("RESULT",json.dumps(row),flush=True)
-                      page.close()
-                  b.close()
-          finally:
-              server.shutdown()
-          assert len(results)==2
-          print("AQ301_MODULE_RETIREMENT_PASS",json.dumps(results),flush=True)
-          '@ | Set-Content -Encoding utf8NoBOM aq301.py
-          python -E aq301.py
+                  page.locator("#revisionUndo").click()
+                  assert page.evaluate("take")==original and page.locator("#revisionUndo").is_disabled()
+                  assert len(errors)==(3 if name=="baseline" else 0),errors
+                  all_hashes[name]=hashes
+                  page.close()
+              b.close()
+          assert len(results)==6 and all_hashes["baseline"]==all_hashes["corrected"]
+          print("AQ303_REAL_WAV_REFUSAL_RETRY_PASS",json.dumps(results),flush=True)
+          '@ | Set-Content -Encoding utf8NoBOM aq303.py
+          python -E aq303.py
           exit $LASTEXITCODE
