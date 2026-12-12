@@ -157,14 +157,14 @@ $('start').onclick=async()=>{
  }catch(e){if(g===generation)fail(String(e))}
 };
 $('finish').onclick=finish;
-function download(name,data,type){
+function download(name,makeData,type){
  let u=null;
  try{
-  u=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();
+  u=URL.createObjectURL(new Blob([makeData()],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(u),1000);message('Download requested: '+name);
  }catch(e){if(u!==null)URL.revokeObjectURL(u);message('Download failed: '+e.message)}
 }
-$('save').onclick=()=>download('Habitat Take.json',JSON.stringify(take,null,2),'application/json');
+$('save').onclick=()=>download('Habitat Take.json',()=>JSON.stringify(take,null,2),'application/json');
 function render(t){return renderTake(t,wasm,256)}
 $('replay').onclick=()=>{try{const p=render(take),nextUrl=URL.createObjectURL(new Blob([takeWav(p,[3,4])],{type:'audio/wav'}));clearAudio();pcm=p;audioUrl=nextUrl;$('audio').src=audioUrl;message('Reconstructed '+take.frames+' frames');refresh()}catch(e){message(String(e))}};
 $('open').onchange=async()=>{
@@ -175,7 +175,7 @@ $('open').onchange=async()=>{
   const t=JSON.parse(raw);render(t);setTake(t);message('Validated imported take')
  }catch(e){if(current())message('Import refused: '+e.message)}
 };
-for(const [id,ch] of [['monitor',[3,4]],['resonators',[0,1]],['eco',[2]]])$(id).onclick=()=>download('Habitat '+id+'.wav',takeWav(pcm,ch),'audio/wav');
+for(const [id,ch] of [['monitor',[3,4]],['resonators',[0,1]],['eco',[2]]])$(id).onclick=()=>download('Habitat '+id+'.wav',()=>takeWav(pcm,ch),'audio/wav');
 refresh();
 </script>
 <script>__REVISION__</script></html>
