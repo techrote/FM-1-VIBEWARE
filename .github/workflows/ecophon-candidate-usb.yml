@@ -114,3 +114,5 @@ jobs:
             ${{ runner.temp }}/ecophon-selected/results/**/*.log
             ${{ runner.temp }}/ecophon-selected/results/**/*.map
             ${{ runner.temp }}/ecophon-selected/results/**/*.wav
+            ${{ runner.temp }}/ecophon-selected/results/**/*.s16le
+            ${{ runner.temp }}/ecophon-selected/results/target-script.sh
