@@ -7,10 +7,19 @@ const sliders=labels.map((label,i)=>{const row=document.createElement('label'),v
 let ctx=null,node=null,generation=0,seq=0,inflight=0,last='',started=false;
 const values=()=>[...sliders.map(({s})=>Number(s.value)),Number(get('ecoMute').checked)];
 function send(){if(!node||!started||inflight)return;const v=values(),key=v.join(',');if(key===last)return;last=key;inflight=++seq;node.port.postMessage({kind:'controls',seq,values:v});}
-function stop(message='Stopped.'){
-  retireGesture();generation++;started=false;inflight=0;last='';const n=node,c=ctx;node=null;ctx=null;
-  if(n){n.port.onmessage=null;n.disconnect();}if(c)c.close().catch(()=>{});
-  get('ecoStart').disabled=false;get('ecoStop').disabled=true;get('ecoSeed').disabled=false;get('ecoRegime').disabled=false;get('ecoMetrics').textContent='No live state.';get('ecoStatus').textContent=message;
+let closing=false;
+async function stop(message='Stopped.'){
+  if(closing)return;
+  retireGesture();generation++;started=false;inflight=0;last='';const n=node,c=ctx;node=null;
+  if(n){n.port.onmessage=null;n.disconnect();}
+  get('ecoStart').disabled=!!c;get('ecoStop').disabled=true;get('ecoSeed').disabled=!!c;get('ecoRegime').disabled=!!c;get('ecoMetrics').textContent='No live state.';
+  if(c&&c.state!=='closed'){
+    closing=true;get('ecoStatus').textContent=message+' Closing audio…';
+    try{await c.close();}catch(e){
+      if(c.state!=='closed'){get('ecoStop').disabled=false;get('ecoStatus').textContent=message+' Audio close failed; retry Stop or reload.';return;}
+    }finally{closing=false;}
+  }
+  ctx=null;get('ecoStart').disabled=false;get('ecoStop').disabled=true;get('ecoSeed').disabled=false;get('ecoRegime').disabled=false;get('ecoStatus').textContent=message;
 }
 for(const [name,scene] of Object.entries({'Shared garden':[210,235,40,8,100,0,256],'Sparse winter':[40,35,210,2,100,1,48],'Competitive reef':[160,75,155,4,65,0,220],'Open habitat':[130,130,100,5,0,0,128]})){
   const b=document.createElement('button');b.textContent=name;b.onclick=()=>{retireGesture();sliders.forEach(({s,v},i)=>{s.value=String(scene[i]);v.textContent=s.value;});send();};get('ecoScenes').append(b);
