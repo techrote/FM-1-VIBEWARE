@@ -91,9 +91,9 @@ setTake=function(t){undoTake=null;originalSetTake(t);rebuildEvents();editStatus(
 function commitRevision(candidate,label,remember,preferred=''){
  if(phase!=='idle')return false;
  // Canonical engine validates and renders before state changes. No mutation on a refused edit.
- let p,wav;try{p=render(candidate);wav=takeWav(p,[3,4]);}catch(e){editStatus('Revision refused: '+e.message);return false;}
+ let p,wav,nextUrl;try{p=render(candidate);wav=takeWav(p,[3,4]);nextUrl=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));}catch(e){editStatus('Revision refused: '+e.message);return false;}
  const old=take;importSerial++;originalSetTake(candidate);undoTake=remember?old:null;
- pcm=p;audioUrl=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));$('audio').src=audioUrl;
+ pcm=p;audioUrl=nextUrl;$('audio').src=audioUrl;
  rebuildEvents(preferred);editStatus(label+' · '+candidate.frames+' frames rendered. Press Play or export WAV/JSON.');revisionRefresh();originalRefresh();return true;
 }
 function action(fn,label,preferred=''){

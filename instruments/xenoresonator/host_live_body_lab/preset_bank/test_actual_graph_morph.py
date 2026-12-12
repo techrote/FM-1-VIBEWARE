@@ -119,6 +119,26 @@ with sync_playwright() as p:
     assert page.evaluate('()=>morphLog.length===1 && morphLog[0].events.length===6 && morphLog[0].events.every(r=>r[0]===12)')
     state('held')
     audio()
+    # Damping is a separate optional axis, with bounded preparation and graph commands.
+    page.get_by_label('Graph expression vertical axis').select_option('damping')
+    before_bodies=page.evaluate('()=>bodies.map(b=>({...b}))')
+    field.scroll_into_view_if_needed()
+    box=field.bounding_box()
+    page.evaluate('()=>{morphLog.length=0}')
+    page.mouse.move(box['x']+box['width']/3,box['y']+box['height']/5)
+    page.mouse.down()
+    page.mouse.up()
+    t=page.evaluate('()=>+morphSlider.value')
+    assert 40<=t<=44 and ui_links()==lerp(t)
+    after_bodies=page.evaluate('()=>bodies.map(b=>({...b}))')
+    assert 100<=after_bodies[2]['damping']<=103
+    assert all(after_bodies[i]==before_bodies[i] for i in (0,1,3))
+    assert all(after_bodies[2][k]==before_bodies[2][k] for k in before_bodies[2] if k!='damping')
+    assert page.evaluate('()=>morphLog.length===1 && morphLog[0].events.length<=7 && morphLog[0].events.every(r=>r[0]===7||r[0]===12)')
+    state('held')
+    assert page.evaluate('()=>JSON.stringify([...held])')==held
+    assert page.locator('#pedal').inner_text()=='Pedal on'
+    audio()
     for k in "adgj":
         page.keyboard.up(k)
     state("pedal")
