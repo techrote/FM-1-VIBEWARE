@@ -107,9 +107,12 @@ fn main(){
     m.soc.usb.cable=false;advance(&mut m,10);
     assert!(m.soc.usb.product().is_none(),"virtual cable detach not observed");
     m.soc.usb_plug();
-    for _ in 0..80 {
-        if m.soc.usb.product().is_some(){break;}
-        advance(&mut m,10);
+    // Observe host configuration at a finer CPU-step boundary, without
+    // injecting target RAM or sending before the host reports readiness.
+    let enum_deadline=m.soc.periph.ms()+800;
+    for _ in 0..2_000_000 {
+        if m.soc.usb.product().is_some()||m.soc.periph.ms()>=enum_deadline{break;}
+        m.run(256).expect("actual CPU/SoC during re-enumeration");
     }
     assert!(m.soc.usb.product().is_some(),"virtual USB re-enumeration failed");
     assert_eq!(unsafe{pair_open(3,83,now(&m))},1);

@@ -33,6 +33,7 @@ int main(void){
     sx_open=1;assert(configure(1));
     eco_usb_service(&companion,10);
     mock_body=discover+1;mock_length=sizeof discover-2;
+    mock_rx_reset_epoch=usb.resets;mock_rx_config_epoch=cyd_config_epoch;
     eco_usb_service(&companion,20);
     unsigned blocked=companion.reply_size!=0||so_w==so_r;
     assert(companion.endpoint.session==91);

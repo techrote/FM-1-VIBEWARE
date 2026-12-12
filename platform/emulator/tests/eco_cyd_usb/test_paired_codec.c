@@ -20,6 +20,7 @@ static void exchange(uint32_t gen,unsigned op,unsigned result) {
     fm1_ms+=20;
     int n=pair_pump(fm1_ms,request,sizeof request);assert(n>=15&&request[6]==op);
     request_n=(size_t)n;mock_body=request+1;mock_length=(uint32_t)n-2u;
+    mock_rx_reset_epoch=usb.resets;mock_rx_config_epoch=cyd_config_epoch;
     eco_usb_service(&companion,fm1_ms);assert(!mock_body&&!irq_depth);
     reply_n=0;while(so_r!=so_w){uint32_t w=sx_out_q[so_r++%SXQ];unsigned cin=w&15u,k=cin==4?3:cin-4;
         assert(k>=1&&k<=3&&reply_n+k<=sizeof reply);
@@ -73,6 +74,35 @@ static void test_ring_reset(void) {
 }
 static void stage(const uint8_t *frame,size_t n) {
     assert(!mock_body);mock_body=frame+1;mock_length=(uint32_t)n-2u;
+    mock_rx_reset_epoch=usb.resets;mock_rx_config_epoch=cyd_config_epoch;
+}
+static void test_first_before_sync(void) {
+    for(unsigned kind=0;kind<3;++kind) {
+        EcoUsbService s={0};EcoPanelQueue q={0};
+        uint8_t discover[]={0xf0,0x7d,'C','Y',1,0,1,91,0,0,0,0,0,1,8,0xf7};
+        usb.config=1;usb.resets=UINT32_MAX;cyd_config_epoch=UINT32_MAX;
+        eco_usb_init(&s,&q);
+        stage(discover,sizeof discover);eco_usb_service(&s,10);
+        assert(s.endpoint.session==91);so_r=so_w;
+        if(kind!=1)mock_usb_reset();
+        if(kind!=0){++cyd_config_epoch;so_r=so_w;}
+        usb.config=1;discover[7]=92;stage(discover,sizeof discover);
+        eco_usb_service(&s,20);
+        assert(!mock_body&&s.endpoint.session==92&&so_w!=so_r);
+        assert(q.count==0);
+        uint8_t identity[63];size_t n=0;int ended=0;
+        while(so_r!=so_w) {
+            uint32_t w=sx_out_q[so_r++%SXQ];unsigned cin=w&15u,k=cin==4?3:cin-4;
+            assert(k>=1&&k<=3&&n+k<=sizeof identity&&!ended);
+            for(unsigned i=0;i<k;++i)identity[n++]=(uint8_t)(w>>(8u*(i+1u)));
+            if(cin!=4){assert(so_r==so_w);ended=1;}
+        }
+        assert(ended&&n>=15&&n==15u+identity[13]&&identity[n-1]==0xf7);
+        assert(identity[0]==0xf0&&identity[1]==0x7d&&identity[2]=='C'&&identity[3]=='Y');
+        assert(identity[6]==2&&!memcmp(identity+7,discover+7,6));
+    }
+    usb.config=0;so_r=so_w=0;
+    puts("PASS fresh first discovery before foreground sync: reset/config/combined");
 }
 static void test_reset_epoch(void) {
     EcoUsbService s={0};EcoPanelQueue q={0};
@@ -145,4 +175,4 @@ static void test_audio_transport_fence(void) {
     memset(pcm,0,sizeof pcm);memset(ref,0,sizeof ref);usb.config=0;so_r=so_w=0;
     puts("PASS audio boundary cancellation, full local order, wrap/deconfigure/HOME, foreground close and fresh negotiation");
 }
-int main(void){test_ring_reset();test_reset_epoch();test_audio_transport_fence();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
+int main(void){test_ring_reset();test_first_before_sync();test_reset_epoch();test_audio_transport_fence();fm1_ms=UINT32_MAX-100u;if(!setjmp(done))app_main();return 0;}
