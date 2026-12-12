@@ -132,13 +132,28 @@ jobs:
               print("RETRY_OBSERVED",corrected,json.dumps(retry),flush=True)
               assert retry["same"],retry
               if corrected:
-                  assert retry["disconnects"]==0 and not retry["sent"] and retry["status"].startsWith("Running") and "11111" not in retry["status"],retry
+                  assert retry["disconnects"]==0 and not retry["sent"] and retry["status"].startswith("Running") and "11111" not in retry["status"],retry
                   play(page,"s",62)
               else:
                   assert retry["disconnects"]==1 and any(e[0]==3 for m in retry["sent"] for e in m.get("events",[])) and "11111" in retry["status"],retry
               assert not errors,errors
               page.close()
               return {"fault":fault,"failed_start":failed,"retry":retry,"normal_real_worklet_note_release":True,"corrected_retry_note_release":corrected,"page_errors":errors}
+          def event_diagnostic(browser,path,corrected):
+              page,errors=fresh(browser,path)
+              start(page);play(page,"a",60)
+              page.keyboard.down("a")
+              page.wait_for_function("held.size===1")
+              result=page.evaluate("""()=>{
+                const old=watch(node);let observed=0;
+                old.node.addEventListener('processorerror',()=>observed++);
+                const returned=old.node.dispatchEvent(new Event('processorerror'));
+                return {observed,returned,handlerType:typeof old.node.onprocessorerror,retired:node===null,disconnects:old.disconnects,held:held.size,sent:old.sent,status:document.querySelector('#status').textContent};
+              }""")
+              page.keyboard.up("a")
+              print("SYNTHETIC_EVENT_DIAGNOSTIC",corrected,json.dumps(result),json.dumps(errors),flush=True)
+              page.close()
+              return result
           with tempfile.TemporaryDirectory(prefix="QA305 Body Lab ") as td:
               root=pathlib.Path(td);token=os.environ.pop("GH_TOKEN")
               orig,old=intake(root,SPECS[0],token); fixed,new=intake(root,SPECS[1],token);del token
@@ -148,6 +163,7 @@ jobs:
                   browser=p.chromium.launch(headless=True,chromium_sandbox=True)
                   print("Chromium",browser.version,"sandbox requested true",flush=True)
                   result={"original":run(browser,orig,False),"corrected":run(browser,fixed,True)}
+                  result["synthetic_event_diagnostic"]=[event_diagnostic(browser,orig,False),event_diagnostic(browser,fixed,True)]
                   browser.close()
               print("QA305_GRAPHICAL_RECEIPT",json.dumps(result,sort_keys=True),flush=True)
               print("QA305_GRAPHICAL_PASS",flush=True)
