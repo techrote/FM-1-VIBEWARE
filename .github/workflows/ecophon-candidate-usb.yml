@@ -35,7 +35,7 @@ jobs:
             test -z "$(git -C "$W/$name" status --porcelain)"
             printf '%s=%s\n%s_tree=%s\n' "$name" "$commit" "$name" "$tree" >> "$W/evidence/inputs.txt"
           }
-          checkout vibeware techrote/FM-1-VIBEWARE 9cc1dd33cc51dd639fd041141362677cdc9dddf9 beff9bbb4af068b8f140fb8159855124517ea9e8
+          checkout vibeware techrote/FM-1-VIBEWARE 62f4a085ba0593933f7922ca8f79c79b9f24c2a9 8a8011e2621d24e13658b1efff22e9e2ecf017a2
           checkout cydaux techrote/FM-1-CYDaux 62129f8fee0ff215d771a100dd74c1bbf0990ccd d6e471dd019e26572b6fe466a2de8cd0f0388a38
           checkout dinghy zvenson/dinghy 92f17b28f2d05f2f78fd1b160b58475d518902c8 1c93c83c8a16e6b02c95885c9456c81e423b2541
           checkout emulator joakimeriksson/fm1-emu 736aded65c8e2e9d652cf595fca248734483a877 2b139033e68f48778deb6833fa7f6081350f0c9f
