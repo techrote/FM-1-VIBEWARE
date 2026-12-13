@@ -74,7 +74,7 @@ static int render(FILE *f,const Score *s){
 int main(int argc,char **argv){
     if(argc!=3){fprintf(stderr,"usage: choir_score SCORE.txt OUTPUT.wav\n");return 2;}
     FILE *in=fopen(argv[1],"rb");Score s;if(!in){perror("score");return 2;}
-    int valid=read_score(in,&s);if(fclose(in)!=0)valid=0;
+    int first=fgetc(in), prefix_ok; if(first==0xef) prefix_ok=fgetc(in)==0xbb && fgetc(in)==0xbf; else prefix_ok=first!=EOF && ungetc(first,in)!=EOF; int valid=prefix_ok&&read_score(in,&s);if(fclose(in)!=0)valid=0;
     if(!valid){fprintf(stderr,"invalid score; no output created\n");return 2;}
     FILE *out=fopen(argv[2],"wbx");if(!out){perror("output (must not exist)");return 2;}
     int ok=render(out,&s);if(fclose(out)!=0)ok=0;
