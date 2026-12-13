@@ -23,7 +23,7 @@ const before=sent.length;pos.value='0';remove.onclick();assert.match(sketch.chil
 const wav=Buffer.from(renderScore(wasm,ids.score.value).buffer),baseline=Buffer.from(renderScore(wasm,score).buffer);assert(!wav.equals(baseline));assert(wav.subarray(-9600).every(x=>x===0));fs.writeFileSync(outPath+'.txt',ids.score.value,{flag:'wx'});fs.writeFileSync(outPath,wav,{flag:'wx'});
 console.log('PASS imported score round-trip, invalid nonmutation, actual live application, bounded mute coalescing, initial scene protection, deletion and edited WASM score');
 // Live blend uses the existing one-outstanding control path; no reset or mute change.
-ids.ecoStop.onclick();ids.ecoMute.checked=false;ids.ecoScenes.children[0].onclick();
+await ids.ecoStop.onclick();ids.ecoMute.checked=false;ids.ecoScenes.children[0].onclick();
 const blend=root.children[0].children.at(-2),[capA,capB]=blend.children.slice(2,4),range=blend.children[5].children[1],applyBlend=blend.children[6];
 capA.onclick();ids.ecoScenes.children[1].onclick();capB.onclick();range.value='0';applyBlend.onclick();
 await ids.ecoStart.onclick();const bn=nodes.at(-1),bp=bn.processor;
@@ -38,7 +38,7 @@ ids.ecoMute.checked=true;ids.ecoMute.onchange();pump();range.value='100';range.o
 assert.equal(ids.ecoSeed.value,'991');assert.equal(ids.ecoRegime.value,'2');assert.equal(ids.ecoMute.checked,true);
 console.log('PASS live captured habitat blend, discrete contraction, rapid coalescing, actual engine continuity and mute');
 // Author performance via the actual blend and existing score capture surface.
-ids.ecoStop.onclick();ids.ecoMute.checked=false;range.value='0';applyBlend.onclick();
+await ids.ecoStop.onclick();ids.ecoMute.checked=false;range.value='0';applyBlend.onclick();
 const [startSketch,captureScene]=sketch.children[4].children;duration.value='240';startSketch.onclick();
 send.onclick();const fixedScore=ids.score.value;
 for(const [b,t] of [[30,15],[60,35],[90,55],[120,75],[150,100],[180,60],[210,20]]){range.value=String(t);range.oninput();pos.value=String(b);captureScene.onclick();}
@@ -61,7 +61,7 @@ factoryAck();assert.equal(sent.length,factoryBefore+2);assert.deepEqual(sent.at(
 range.value='100';range.oninput();factoryAck();assert.deepEqual(sent.at(-1).values,[190,155,95,7,100,0,240,0]);
 assert.equal(ids.ecoSeed.value,'2817');assert.equal(ids.ecoRegime.value,'1');assert.equal(nodes.at(-1),fn);
 ids.ecoMute.checked=true;ids.ecoMute.onchange();factoryAck();reef.onclick();factoryAck();assert.equal(sent.at(-1).values[7],1);
-assert(fp.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));ids.ecoStop.onclick();
+assert(fp.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));await ids.ecoStop.onclick();
 winter.onclick();assert.equal(ids.ecoSeed.value,'1729');assert.equal(ids.ecoRegime.value,'2');
 quiet.onclick();assert.equal(ids.ecoSeed.value,'5541');assert.equal(ids.ecoRegime.value,'0');assert.equal(ids.ecoMute.checked,true);
 console.log('PASS factory habitat recall, authored stopped identity, live coalescing, endpoint B and mute preservation');
@@ -78,7 +78,7 @@ for(const bad of ['null','[]','{}','x'.repeat(2049),JSON.stringify({...o,version
 reef.onclick();await ids.ecoStart.onclick();const un=nodes.at(-1),up=un.processor;const uBefore=sent.length;
 setupText.value=saved;restoreSetup.onclick();assert.equal(sent.length,uBefore+1);assert.equal(ids.ecoSeed.value,'2817');assert.equal(ids.ecoRegime.value,'1');assert.equal(nodes.at(-1),un);assert.equal(ids.ecoMute.checked,true);
 const u=sent.at(-1);assert.deepEqual(u.values,[162,187,76,6,37,0,149,1]);up.port.onmessage({data:u});assert(up.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));
-ids.ecoStop.onclick();console.log('PASS portable habitat setup round-trip, invalid nonmutation, live identity and mute preservation');
+await ids.ecoStop.onclick();console.log('PASS portable habitat setup round-trip, invalid nonmutation, live identity and mute preservation');
 
 // Two-axis performance via actual handlers: bounded queue, mute, score capture.
 const field=blend.children[7].children[1];
@@ -97,7 +97,7 @@ point(150,-25);assert.deepEqual(sent.at(-1).values,[210,235,40,8,0,0,256,0]);ack
 range.value='100';range.oninput();assert.equal(sent.at(-1).values[4],100);ackExpression();
 assert.equal(nodes.at(-1),en);assert.equal(ids.ecoSeed.value,'1729');assert.equal(ids.ecoRegime.value,'2');
 ids.ecoMute.checked=true;ids.ecoMute.onchange();ackExpression();point(0,10);ackExpression();assert.equal(sent.at(-1).values[7],1);assert(ep.process([], [audio]));assert(audio.every(c=>c.every(x=>x===0)));
-ids.ecoStop.onclick();ids.ecoMute.checked=false;winter.onclick();point(0,100);duration.value='240';startSketch.onclick();send.onclick();const baselineExpression=ids.score.value;
+await ids.ecoStop.onclick();ids.ecoMute.checked=false;winter.onclick();point(0,100);duration.value='240';startSketch.onclick();send.onclick();const baselineExpression=ids.score.value;
 for(const [b,t,f] of [[30,20,75],[60,50,35],[90,75,0],[120,100,100],[150,80,25],[180,40,80],[210,0,100]]){point(t,f);pos.value=String(b);captureScene.onclick();}
 send.onclick();const expressiveScore=ids.score.value;assert.equal(parse(expressiveScore).events[3][5],0);
 winter.onclick();point(0,100);startSketch.onclick();

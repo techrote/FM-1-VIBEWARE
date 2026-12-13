@@ -41,7 +41,7 @@ assert.deepEqual(sent.filter(m=>m.kind==='controls').at(-1).values,[40,35,210,2,
 const beforeMuteTick=node.processor.e.metric(9);assert.equal(render(9600),0,'mute exact silence');pump();
 assert(node.processor.e.metric(9)>beforeMuteTick);assert.match(ids.ecoStatus.textContent,/muted/);assert.match(ids.ecoMetrics.textContent,/Target 2 .*Feedback 100% .*Contraction 1/);
 // Apply open habitat to a fresh generation: avoid demanding sound from an extinct ecology.
-const stale=node.port.onmessage,oldNode=node,oldCtx=ctx;ids.ecoStop.onclick();assert(!oldNode.connected&&oldCtx.closed);assert.equal(ids.ecoMetrics.textContent,'No live state.');
+const stale=node.port.onmessage,oldNode=node,oldCtx=ctx;await ids.ecoStop.onclick();assert(!oldNode.connected&&oldCtx.closed);assert.equal(ids.ecoMetrics.textContent,'No live state.');
 stale({data:{kind:'metrics',frames:1,metrics:Array(12).fill(8)}});assert.equal(ids.ecoMetrics.textContent,'No live state.');
-ids.ecoScenes.children[0].onclick();ids.ecoMute.checked=false;ids.ecoMute.onchange();await ids.ecoStart.onclick();assert.notEqual(node,oldNode);assert(render(9600)>0);pump();assert.match(ids.ecoStatus.textContent,/actual engine/);assert.match(ids.ecoMetrics.textContent,/Target 8/);ids.ecoStop.onclick();
+ids.ecoScenes.children[0].onclick();ids.ecoMute.checked=false;ids.ecoMute.onchange();await ids.ecoStart.onclick();assert.notEqual(node,oldNode);assert(render(9600)>0);pump();assert.match(ids.ecoStatus.textContent,/actual engine/);assert.match(ids.ecoMetrics.textContent,/Target 8/);await ids.ecoStop.onclick();
 console.log('PASS: 4096 slider edits, scene and mute coalesced during one-second UI delivery stall; bounded ACK/metrics; actual WASM ecology progress, exact mute, stop and restart');
