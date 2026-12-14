@@ -76,8 +76,7 @@ static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(
 
 #include "speech_plan_epoch.h"
 
-static int apply(void *ctx,uint8_t op,const uint8_t *p){
-    (void)ctx;
+static int apply_command(uint8_t op,const uint8_t *p,int remote){
     if(op==CYD_SET_PARAMETER){
         GlossCommand next=desired;vf_plan plan;int evolve=0;
         switch(p[0]){
@@ -89,7 +88,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         }
         if(p[0]==6u&&next.preset==0u&&!next.panic){
             if(!event_space()){event_overflow++;return 2;}
-            SpeechPlanEpoch epoch=speech_plan_begin();
+            SpeechPlanEpoch epoch=speech_plan_begin(remote);
             int planned=plan_for(&next,&plan);
             if(!speech_plan_end(epoch)||!planned)return 0;
             evolve=1;
@@ -100,7 +99,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     }
     if(op==CYD_SET_PRESET){
         GlossCommand next=desired;vf_plan plan;if(p[0]>=3u)return 0;next.preset=p[0];
-        SpeechPlanEpoch epoch=speech_plan_begin();
+        SpeechPlanEpoch epoch=speech_plan_begin(remote);
         int planned=plan_for(&next,&plan);
         if(!speech_plan_end(epoch)||!planned)return 0;
         if(!event_space()){event_overflow++;return 2;}
@@ -108,7 +107,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     }
     if(op==CYD_NOTE){
         GlossCommand next=desired;vf_plan plan;next.root=p[0];
-        if(p[1]){SpeechPlanEpoch epoch=speech_plan_begin();
+        if(p[1]){SpeechPlanEpoch epoch=speech_plan_begin(remote);
             int planned=plan_for(&next,&plan);
             if(!speech_plan_end(epoch)||!planned)return 0;
             if(!event_space()){event_overflow++;return 2;}}
@@ -128,7 +127,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_TEXT_COMMIT){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));gl_settings g=settings(&desired);vf_plan plan;int ok;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
-        SpeechPlanEpoch epoch=speech_plan_begin();
+        SpeechPlanEpoch epoch=speech_plan_begin(remote);
         ok=staged_mode?gl_from_phonemes(&plan,staged,&g):gl_from_text(&plan,staged,&g);
         int planned=ok&&vf_plan_valid(&plan);
         if(!speech_plan_end(epoch)||!planned)return 0;
@@ -137,6 +136,10 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         if(!event_push(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
     return 0;
+}
+
+static int apply(void *ctx,uint8_t op,const uint8_t *p){
+    (void)ctx;return apply_command(op,p,1);
 }
 static int read_state(void *ctx,CydState *out){
     (void)ctx;if(applied_version!=desired.version||event_read!=event_write)return 0;uint32_t before=observation_generation;RING_PUBLISH();unsigned slot=observation_slot;
@@ -173,12 +176,12 @@ static void app_main(void){
         uint8_t mst,md1,md2;while(midi_get(&mst,&md1,&md2)){unsigned type=mst&0xf0u;
             if(type==0x90u&&md2){GlossCommand next=desired;next.root=md1<36u?36u:md1>84u?84u:md1;(void)plan_local(next);}
             else if(type==0xb0u&&(md1==120u||md1==123u))panic_now();
-            else if(type==0xb0u&&md1>=16u&&md1<=23u){const uint8_t p[2]={(uint8_t)(md1-16u),md2};(void)apply(0,CYD_SET_PARAMETER,p);}
-            else if(type==0xc0u){const uint8_t p[2]={(uint8_t)(md1%3u),0};(void)apply(0,CYD_SET_PRESET,p);}
+            else if(type==0xb0u&&md1>=16u&&md1<=23u){const uint8_t p[2]={(uint8_t)(md1-16u),md2};(void)apply_command(CYD_SET_PARAMETER,p,0);}
+            else if(type==0xc0u){const uint8_t p[2]={(uint8_t)(md1%3u),0};(void)apply_command(CYD_SET_PRESET,p,0);}
         }
         int32_t d=fm1_enc_take(ENC_KNOB1);if(d){int32_t x=(int32_t)desired.mutation+d;desired.mutation=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.complexity+d;desired.complexity=(uint8_t)(x<0?0:x>127?127:x);desired.version++;publish();}
-        d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;const uint8_t p[2]={6,(uint8_t)(x<0?0:x>127?127:x)};(void)apply(0,CYD_SET_PARAMETER,p);}
+        d=fm1_enc_take(ENC_KNOB3);if(d){int32_t x=(int32_t)desired.seed+d;const uint8_t p[2]={6,(uint8_t)(x<0?0:x>127?127:x)};(void)apply_command(CYD_SET_PARAMETER,p,0);}
         if(buttons&(1u<<BTN_SEL)){desired.preset=(uint8_t)((desired.preset+1u)%3u);desired.version++;publish();}
         if(buttons&(1u<<BTN_GLO)){static const uint8_t inv_code[4]={0,42,85,127};unsigned inv=((uint32_t)desired.inventory*3u+63u)/127u;GlossCommand next=desired;next.inventory=inv_code[(inv+1u)&3u];(void)plan_local(next);}
         if(buttons&(1u<<BTN_PLAY)){(void)plan_local(desired);}

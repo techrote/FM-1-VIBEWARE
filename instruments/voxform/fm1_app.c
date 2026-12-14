@@ -79,8 +79,7 @@ static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(
 
 #include "speech_plan_epoch.h"
 
-static int apply(void *ctx,uint8_t op,const uint8_t *p){
-    (void)ctx;
+static int apply_command(uint8_t op,const uint8_t *p,int remote){
     if(op==CYD_SET_PARAMETER){
         switch(p[0]){
         case 0: desired.morph=(uint8_t)(p[1]*2u);break;
@@ -95,7 +94,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_SET_PRESET){
         vf_plan plan;
         if(p[0]>=4u)return 0;
-        SpeechPlanEpoch epoch=speech_plan_begin();
+        SpeechPlanEpoch epoch=speech_plan_begin(remote);
         int planned=vf_plan_text(&plan,phrase_bank[p[0]])>=0&&vf_plan_valid(&plan);
         if(!speech_plan_end(epoch)||!planned)return 0;
         if(!event_space()){event_overflow++;return 2;}
@@ -121,7 +120,7 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_TEXT_COMMIT){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));vf_plan plan;int status;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
-        SpeechPlanEpoch epoch=speech_plan_begin();
+        SpeechPlanEpoch epoch=speech_plan_begin(remote);
         status=staged_mode?vf_plan_phonemes(&plan,staged):vf_plan_text(&plan,staged);
         int planned=status==0&&vf_plan_valid(&plan);
         if(!speech_plan_end(epoch)||!planned)return 0;
@@ -129,6 +128,10 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         wake();if(!queue_plan(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
     return 0;
+}
+
+static int apply(void *ctx,uint8_t op,const uint8_t *p){
+    (void)ctx;return apply_command(op,p,1);
 }
 static int read_state(void *ctx,CydState *out){
     (void)ctx;if(applied_version!=desired.version||event_read!=event_write)return 0;
@@ -180,8 +183,8 @@ static void app_main(void){
         uint8_t mst,md1,md2;while(midi_get(&mst,&md1,&md2)){unsigned type=mst&0xf0u;
             if(type==0x90u&&md2){if(!event_space()){event_overflow++;continue;}desired.midi=md1<36u?36u:md1>84u?84u:md1;desired.phoneme=(uint8_t)((desired.midi-36u)%VF_PH_COUNT);wake();(void)queue_phoneme(desired.phoneme,1);}
             else if(type==0xb0u&&(md1==120u||md1==123u))panic_now();
-            else if(type==0xb0u&&md1>=16u&&md1<=20u){const uint8_t p[2]={(uint8_t)(md1-16u),md2};(void)apply(0,CYD_SET_PARAMETER,p);}
-            else if(type==0xc0u){const uint8_t p[2]={(uint8_t)(md1%4u),0};(void)apply(0,CYD_SET_PRESET,p);}
+            else if(type==0xb0u&&md1>=16u&&md1<=20u){const uint8_t p[2]={(uint8_t)(md1-16u),md2};(void)apply_command(CYD_SET_PARAMETER,p,0);}
+            else if(type==0xc0u){const uint8_t p[2]={(uint8_t)(md1%4u),0};(void)apply_command(CYD_SET_PRESET,p,0);}
         }
         int32_t d=fm1_enc_take(ENC_KNOB1);if(d){int32_t x=(int32_t)desired.morph+d*2;desired.morph=(uint8_t)(x<0?0:x>255?255:x);desired.version++;publish();}
         d=fm1_enc_take(ENC_KNOB2);if(d){int32_t x=(int32_t)desired.whisper+d*2;desired.whisper=(uint8_t)(x<0?0:x>255?255:x);desired.version++;publish();}
