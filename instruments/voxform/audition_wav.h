@@ -25,6 +25,8 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
 #include <sddl.h>
 #include <io.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,7 +101,7 @@ static int fm1_win_supported(HANDLE h,const Fm1WinMeta *m) {
         void *p=NULL;
         if(!GetAce(m->acl,i,&p)) return 0;
         ACE_HEADER *a=(ACE_HEADER*)p;
-        if(a->AceType!=ACCESS_ALLOWED_ACE_TYPE&&a->AceType!=ACCESS_DENIED_ACE_TYPE) return 0;
+        if((a->AceType!=ACCESS_ALLOWED_ACE_TYPE&&a->AceType!=ACCESS_DENIED_ACE_TYPE)||(a->AceFlags&INHERITED_ACE)) return 0;
     }
     return 1;
 }
@@ -139,17 +141,20 @@ static int fm1_win_private_matches(SpeechWav *s,HANDLE h) {
         EqualSid(m.owner,&((ACCESS_ALLOWED_ACE*)p)->SidStart);
     fm1_win_meta_free(&m); return ok;
 }
-static HANDLE fm1_win_temp(SpeechWav *s,WCHAR *name,const WCHAR *kind,int privacy) {
+static int fm1_win_name(SpeechWav *s,WCHAR *name,const WCHAR *kind) {
     static volatile LONG serial=0;
     WCHAR *last=wcsrchr(s->dst,L'\\');
-    if(!last) return INVALID_HANDLE_VALUE;
+    if(!last) return 0;
     size_t prefix=(size_t)(last-s->dst)+1;
+    memcpy(name,s->dst,prefix*sizeof(WCHAR));
+    int n=_snwprintf(name+prefix,MAX_PATH-prefix,L".fm1-wav-%ls-%08lx-%08lx.tmp",kind,
+                     (unsigned long)GetCurrentProcessId(),(unsigned long)InterlockedIncrement(&serial));
+    return n>0&&(size_t)n<MAX_PATH-prefix;
+}
+static HANDLE fm1_win_temp(SpeechWav *s,WCHAR *name,const WCHAR *kind,int privacy) {
     SECURITY_ATTRIBUTES sa={sizeof sa,s->private_sd,FALSE};
     for(int i=0;i<64;i++) {
-        memcpy(name,s->dst,prefix*sizeof(WCHAR));
-        int n=_snwprintf(name+prefix,MAX_PATH-prefix,L".fm1-wav-%ls-%08lx-%08lx.tmp",kind,
-                         (unsigned long)GetCurrentProcessId(),(unsigned long)InterlockedIncrement(&serial));
-        if(n<0||(size_t)n>=MAX_PATH-prefix) break;
+        if(!fm1_win_name(s,name,kind)) break;
         HANDLE h=CreateFileW(name,GENERIC_READ|GENERIC_WRITE|DELETE|READ_CONTROL|WRITE_DAC,0,
                             privacy?&sa:NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
         if(h!=INVALID_HANDLE_VALUE) {
@@ -160,6 +165,37 @@ static HANDLE fm1_win_temp(SpeechWav *s,WCHAR *name,const WCHAR *kind,int privac
         if(GetLastError()!=ERROR_FILE_EXISTS&&GetLastError()!=ERROR_ALREADY_EXISTS) break;
     }
     return INVALID_HANDLE_VALUE;
+}
+static int fm1_win_crt_reference(SpeechWav *s,Fm1WinMeta *desired) {
+    /* Match the renderer's ordinary CRT-created file semantics, not an
+     * access-broadened Win32 CREATE_NEW reference. Exclusive creation prevents
+     * collisions; the reference contains NO recording bytes. */
+    WCHAR name[MAX_PATH];
+    for(int i=0;i<64;i++) {
+        if(!fm1_win_name(s,name,L"reference")) return 0;
+        int fd=_wopen(name,_O_BINARY|_O_RDWR|_O_CREAT|_O_EXCL|_O_NOINHERIT,_S_IREAD|_S_IWRITE);
+        if(fd<0) {
+            if(errno==EEXIST) continue;
+            return 0;
+        }
+        HANDLE h=(HANDLE)_get_osfhandle(fd);
+        int got=fm1_win_meta(h,desired);
+        int ok=got&&fm1_win_supported(h,desired);
+        BY_HANDLE_FILE_INFORMATION id;
+        int have_id=GetFileInformationByHandle(h,&id)!=0;
+        if(_close(fd)) ok=0;
+        HANDLE del=CreateFileW(name,DELETE|READ_CONTROL|WRITE_DAC,0,NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+        if(del==INVALID_HANDLE_VALUE) return 0;
+        BY_HANDLE_FILE_INFORMATION actual;
+        if(!have_id||!GetFileInformationByHandle(del,&actual)||
+           actual.dwVolumeSerialNumber!=id.dwVolumeSerialNumber||
+           actual.nFileIndexHigh!=id.nFileIndexHigh||actual.nFileIndexLow!=id.nFileIndexLow) {
+            CloseHandle(del); return 0;
+        }
+        if(!fm1_win_discard(s,del)) ok=0;
+        return ok;
+    }
+    return 0;
 }
 static int fm1_win_path(SpeechWav *s,const char *path) {
     WCHAR in[MAX_PATH],volume[4],fs[32];
@@ -214,10 +250,9 @@ static int fm1_win_identity(HANDLE h,const Fm1WinMeta *m) {
         x.nFileIndexHigh==m->info.nFileIndexHigh&&x.nFileIndexLow==m->info.nFileIndexLow;
 }
 static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
-    HANDLE old=INVALID_HANDLE_VALUE,backup=INVALID_HANDLE_VALUE,ref=INVALID_HANDLE_VALUE;
+    HANDLE old=INVALID_HANDLE_VALUE,backup=INVALID_HANDLE_VALUE;
     Fm1WinMeta desired={0},prepared={0},after={0};
     int existing=0,renamed=0,ok=0,backup_ready=0;
-    WCHAR refname[MAX_PATH];
     if(ferror(f)||fflush(f)||_commit(_fileno(f))) complete=0;
     if(fclose(f)) complete=0;
     if(!complete) goto done;
@@ -225,9 +260,8 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
                     FILE_FLAG_OPEN_REPARSE_POINT,NULL);
     if(old==INVALID_HANDLE_VALUE) {
         if(GetLastError()!=ERROR_FILE_NOT_FOUND) goto done;
-        ref=fm1_win_temp(s,refname,L"reference",0);
-        if(ref==INVALID_HANDLE_VALUE||!fm1_win_meta(ref,&desired)||!fm1_win_supported(ref,&desired)) {
-            fm1_win_error("new reference metadata"); goto done;
+        if(!fm1_win_crt_reference(s,&desired)) {
+            fm1_win_error("new CRT reference metadata"); goto done;
         }
     } else {
         existing=1;
@@ -277,7 +311,6 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
 done:
     if(!ok&&complete) fm1_win_error("publication refused or postcheck failed");
     if(old!=INVALID_HANDLE_VALUE) CloseHandle(old);
-    if(ref!=INVALID_HANDLE_VALUE&&!fm1_win_discard(s,ref)) ok=0;
     if(renamed) {
         if(!CloseHandle(s->stage)) ok=0;
     } else if(!fm1_win_discard(s,s->stage)) ok=0;
