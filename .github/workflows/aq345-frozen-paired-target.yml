@@ -1,0 +1,108 @@
+# AQ345: qualification-only execution locator. NEVER MERGE.
+# Original selected candidate and original target runner remain unchanged.
+name: AQ345 frozen paired speech target
+on:
+  push:
+    branches:
+      - qualification/issue-34-aq345-paired-target
+permissions:
+  contents: read
+concurrency:
+  group: aq345-frozen-paired-target
+  cancel-in-progress: false
+jobs:
+  linux-virtual-target:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CYDAUX_REF: da4af8cd782eac347b405179eff280a7982d3be0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9dcd307a5e76cf9f1fd97fadcb2a91b3fdf8aefa
+          path: candidate
+          persist-credentials: false
+      - name: Verify exact detached selected candidate and original runner
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9dcd307a5e76cf9f1fd97fadcb2a91b3fdf8aefa
+          test "$(git rev-parse 'HEAD^{tree}')" = ca945b0f8c3ffa89ca856680ffbc5fa242894a1c
+          test "$(git hash-object qualification/tts_target.sh)" = 90f53ab0d5c0a03344e9c9179792efe339f47b2b
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          test -f platform/emulator/rate.h
+          test -f platform/emulator/elf_xip.py
+      - name: Strict native smoke before target work
+        working-directory: candidate
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/voxform/audition.c -o /tmp/voxform
+          /tmp/voxform --test
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic instruments/voxform/voxform.c instruments/glossolalia/gloss.c instruments/glossolalia/audition.c -o /tmp/glossolalia
+          /tmp/glossolalia --test
+      - name: Original paired target run with clean-host raw source preflight
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test ! -e tts-target-results
+          if git config --get core.hooksPath >/dev/null; then
+            echo 'FAIL: existing hook policy; will not override' >&2
+            exit 1
+          fi
+          export AQ345_PREFLIGHT="$GITHUB_WORKSPACE/driver/.github/qualification/aq345-paired-preflight.py"
+          test "$(git hash-object "$AQ345_PREFLIGHT")" = aa54ecdc9b4b907fa207d5d6d4a90fef1ed3084b
+          scratch="$(mktemp -d "$RUNNER_TEMP/aq345.XXXXXX")"
+          export AQ345_PAIRED_RECEIPT="$scratch/paired-preflight.json"
+          mkdir "$scratch/hooks"
+          cat > "$scratch/hooks/post-checkout" <<'HOOK'
+          #!/usr/bin/env bash
+          exec python3 "$AQ345_PREFLIGHT"
+          HOOK
+          chmod 755 "$scratch/hooks/post-checkout"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=3
+          export GIT_CONFIG_KEY_0=http.https://github.com/techrote/FM-1-VIBEWARE.git.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_1=http.https://github.com/techrote/FM-1-CYDaux.git.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_2=core.hooksPath
+          export GIT_CONFIG_VALUE_2="$scratch/hooks"
+          export GIT_TERMINAL_PROMPT=0
+          unset auth GH_TOKEN
+          git ls-remote https://github.com/techrote/FM-1-VIBEWARE.git HEAD >/dev/null
+          git ls-remote https://github.com/techrote/FM-1-CYDaux.git HEAD >/dev/null
+          set +e
+          bash qualification/tts_target.sh 2>&1 | tee "$scratch/original-target.log"
+          pipeline_status=("${PIPESTATUS[@]}")
+          set -e
+          rc="${pipeline_status[0]}"
+          mkdir -p tts-target-results
+          cp "$scratch/original-target.log" tts-target-results/aq345-original-target.log
+          printf '%s\n' "$rc" > tts-target-results/aq345-original-exit.txt
+          if test -s "$AQ345_PAIRED_RECEIPT"; then
+            cp "$AQ345_PAIRED_RECEIPT" tts-target-results/aq345-paired-preflight.json
+          else
+            echo 'FAIL: required paired precompile receipt absent' >&2
+            if test "$rc" -eq 0; then rc=1; fi
+          fi
+          if test "${pipeline_status[1]}" -ne 0 && test "$rc" -eq 0; then rc=1; fi
+          if test "$rc" -eq 0; then
+            test -s tts-target-results/result.txt
+            test "$(git rev-parse HEAD)" = 9dcd307a5e76cf9f1fd97fadcb2a91b3fdf8aefa
+            test "$(git rev-parse 'HEAD^{tree}')" = ca945b0f8c3ffa89ca856680ffbc5fa242894a1c
+          fi
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aq345-frozen-paired-target-evidence
+          path: candidate/tts-target-results/
+          if-no-files-found: warn
+          retention-days: 14
