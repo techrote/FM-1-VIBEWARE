@@ -1,0 +1,75 @@
+name: QA350 independent original Windows package execution
+on:
+  push:
+    branches: [qualification/issue-7-qa350-extracted]
+    paths: ['.github/workflows/qa350-extracted-windows.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  extracted-original:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Execute original exact extracted binaries in paths with spaces
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib as P, subprocess as S, tempfile, zipfile, sys
+          R={"product":"4a153ddd3caf8818e293255cbd1356e5a7bfd0ff","rows":[],"status":"FAIL"}
+          out=P.Path.cwd()/"qa350-receipt.json"
+          def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          def check(ok,msg):
+              if not ok: raise RuntimeError(msg)
+          def run(args,cwd):
+              p=S.run([str(a) for a in args],cwd=cwd,capture_output=True,text=True,timeout=60)
+              R["rows"].append({"args":[str(a) for a in args],"code":p.returncode,"stdout":p.stdout,"stderr":p.stderr})
+              check(p.returncode==0,"process failed: "+str(args[0]))
+          try:
+              check(os.name=="nt","actual Windows required")
+              with tempfile.TemporaryDirectory(prefix="QA350 extracted original ") as temp:
+                  t=P.Path(temp)
+                  for ident,digest,folder in [
+                      (16789758726,"d0f6242835a86ce6429f5f359eb9c1b3f82472ef60f8b61b133d7a288079a118","speech package"),
+                      (16791193105,"9c0e51955452c9505bd0bfaf301fb155191e7763c9adb689ecf1d4bebf60d67b","xeno package")]:
+                      f=t/(str(ident)+".zip")
+                      q=S.run(["curl.exe","--fail","--silent","--show-error","--location","--retry","2","--header","Authorization: Bearer "+os.environ["GH_TOKEN"],"https://api.github.com/repos/techrote/FM-1-VIBEWARE/actions/artifacts/"+str(ident)+"/zip","--output",str(f)],capture_output=True)
+                      check(q.returncode==0,"artifact retrieval failed "+str(ident))
+                      check(sha(f)==digest,"archive identity "+str(ident))
+                      with zipfile.ZipFile(f) as z:
+                          names=z.namelist()
+                          check(len(set(names))==len(names) and z.testzip() is None and all(not P.PurePosixPath(n).is_absolute() and ".." not in P.PurePosixPath(n).parts and chr(92) not in n for n in names),"archive integrity")
+                          z.extractall(t/folder)
+                      R["rows"].append({"artifact":ident,"sha256":digest,"members":len(names)})
+                  s=t/"speech package"; x=t/"xeno package"
+                  check((s/"source-revision.txt").read_text().strip()==R["product"] and (x/"SOURCE-REVISION.txt").read_text().strip()==R["product"],"exact product pin")
+                  for n in ["voxform.exe","glossolalia.exe"]: run([s/n,"--test"],s)
+                  cases=[
+                    (s,"voxform.exe",["--text","fresh voice.wav","hello machine voice","57","100","0","128","128","180"],"fresh voice.wav","21d695d93945205df77f6aa52398e14c4894ee89ae91d5cc18e3ffe61b7a45c6"),
+                    (s,"glossolalia.exe",["--generate","fresh gloss.wav","12345","16","128","52","90","180","40","170"],"fresh gloss.wav","265599bff5e4c14c8143c295b2f84cea649f626e87933c7f73f566d928f1614f"),
+                    (x,"render.exe",["fresh xeno.wav","2","76","12","90","48","110","phrase"],"fresh xeno.wav","ad284f7a37b4e9c6e5e0485d3ad5400d7093c17f59cf7cf75d20478dc8352d5f")]
+                  for d,exe,args,n,digest in cases:
+                      for phase in ["new","overwrite"]:
+                          run([d/exe,*args],d)
+                          check(sha(d/n)==digest,exe+" "+phase+" digest")
+                          R["rows"].append({"renderer":exe,"phase":phase,"sha256":digest})
+                      check(not list(d.glob(".fm1-wav-*.tmp")),"abandoned stage")
+                  run([sys.executable,x/"test_http.py",x/"render.exe"],x)
+                  run(["gcc","-std=c11","-O2","-Wall","-Wextra","-Werror","source/xenoresonator/xeno.c","source/xenoresonator/render.c","-ladvapi32","-o","rebuilt renderer.exe"],x)
+                  run([x/"rebuilt renderer.exe","rebuilt output.wav","2","76","12","90","48","110","phrase"],x)
+                  check(sha(x/"rebuilt output.wav")==cases[-1][-1],"rebuilt corresponding source")
+                  R["status"]="PASS"
+          finally:
+              out.write_text(json.dumps(R,indent=2),encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa350-original-windows-extracted
+          path: qa350-receipt.json
+          if-no-files-found: error
