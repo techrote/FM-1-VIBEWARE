@@ -2,7 +2,7 @@ name: Windows publication metadata prerequisite 346
 on:
   push:
     branches:
-      - integration/issue-34-windows-publication-346
+      - integration/issue-34-windows-publication-345
     paths:
       - '.github/workflows/windows-publication-witness-345.yml'
 permissions:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 5
+          fetch-depth: 6
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -25,6 +25,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-publication-345
+          name: windows-publication-346
           path: windows-publication-346.json
           if-no-files-found: error
