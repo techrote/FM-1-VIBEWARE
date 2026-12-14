@@ -24,7 +24,8 @@ def hx(data):
 
 def main():
     assert os.name == "nt", "Actual Windows host required"
-    assert git("rev-parse", "HEAD^") == BASE
+    subprocess.run(["git", "merge-base", "--is-ancestor", BASE, "HEAD"], check=True)
+    assert git("rev-parse", BASE + "^{tree}") == "165bc2a36fdcdf156ea69a116afdbed5d6b7f0c3"
     assert set(git("diff", "--name-only", BASE, "HEAD").splitlines()) == {WF, TEST}
     header = root / "instruments/voxform/audition_wav.h"
     raw = header.read_bytes().replace(b"\r\n", b"\n")
