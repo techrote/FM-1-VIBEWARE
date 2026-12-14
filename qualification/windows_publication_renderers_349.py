@@ -42,11 +42,11 @@ def main():
             row(label+" baseline render",q.returncode==0 and orig.exists(),code=q.returncode,stderr=q.stderr)
             if not orig.exists(): continue
             q=run([exes[1],*args(dst)])
-            row(label+" new publication",q.returncode==0 and dst.exists() and sha(dst)==sha(orig),code=q.returncode,stderr=q.stderr)
+            row(label+" new publication",q.returncode==0 and dst.exists() and sha(dst)==sha(orig),code=q.returncode,stderr=q.stderr,destination_exists=dst.exists(),destination_sha=sha(dst) if dst.exists() else None,expected_sha=sha(orig))
             # Existing ordinary destination; test actual replacement, not a no-op.
             dst.write_bytes(b"prior original recording")
             q=run([exes[1],*args(dst)])
-            row(label+" ordinary replacement",q.returncode==0 and sha(dst)==sha(orig),code=q.returncode,stderr=q.stderr)
+            row(label+" ordinary replacement",q.returncode==0 and sha(dst)==sha(orig),code=q.returncode,stderr=q.stderr,original_preserved=dst.read_bytes()==b"prior original recording",destination_sha=sha(dst),expected_sha=sha(orig))
             dst.write_bytes(b"protected original recording")
             h=k.CreateFileW(str(dst),0x80000000,0,None,3,0,None)
             assert h!=C.c_void_p(-1).value
@@ -65,4 +65,4 @@ def main():
 if __name__=="__main__":
     try: main(); OUT["execution_completed"]=True
     except BaseException as e: OUT.update(execution_completed=False,exception=repr(e)); raise
-    finally: P.Path("windows-publication-349.json").write_text(json.dumps(OUT,indent=2)+"\n",encoding="utf-8")
+    finally: P.Path("windows-publication-349b.json").write_text(json.dumps(OUT,indent=2)+"\n",encoding="utf-8")

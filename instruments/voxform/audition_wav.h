@@ -87,9 +87,14 @@ static int fm1_win_streams(HANDLE h) {
 }
 static int fm1_win_supported(HANDLE h,const Fm1WinMeta *m) {
     DWORD a=m->info.dwFileAttributes;
+    int streams=fm1_win_streams(h);
     if((a!=FILE_ATTRIBUTE_NORMAL&&a!=FILE_ATTRIBUTE_ARCHIVE)||m->info.nNumberOfLinks!=1||
        !(m->control&SE_DACL_PRESENT)||(m->control&(SE_DACL_PROTECTED|SE_DACL_AUTO_INHERITED|SE_DACL_AUTO_INHERIT_REQ))||
-       !fm1_win_streams(h)) return 0;
+       !streams) {
+        fprintf(stderr,"WAV unsupported metadata: attrs=%lu links=%lu control=%x unnamed-stream=%d\n",
+                (unsigned long)a,(unsigned long)m->info.nNumberOfLinks,(unsigned)m->control,streams);
+        return 0;
+    }
     for(DWORD i=0;i<m->acl->AceCount;i++) {
         void *p=NULL;
         if(!GetAce(m->acl,i,&p)) return 0;
@@ -208,18 +213,44 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
     if(old==INVALID_HANDLE_VALUE) {
         if(GetLastError()!=ERROR_FILE_NOT_FOUND) goto done;
         ref=fm1_win_temp(s,refname,L"reference",0);
-        if(ref==INVALID_HANDLE_VALUE||!fm1_win_meta(ref,&desired)||!fm1_win_supported(ref,&desired)) goto done;
+        if(ref==INVALID_HANDLE_VALUE||!fm1_win_meta(ref,&desired)||!fm1_win_supported(ref,&desired)) {
+            fm1_win_error("new reference metadata"); goto done;
+        }
     } else {
         existing=1;
-        if(!fm1_win_meta(old,&desired)||!fm1_win_supported(old,&desired)) goto done;
+        if(!fm1_win_meta(old,&desired)||!fm1_win_supported(old,&desired)) { fm1_win_error("existing metadata"); goto done; }
         backup=fm1_win_temp(s,s->recovery,L"recovery",1);
-        if(backup==INVALID_HANDLE_VALUE||!fm1_win_backup(old,backup,&desired)) goto done;
+        if(backup==INVALID_HANDLE_VALUE||!fm1_win_backup(old,backup,&desired)) { fm1_win_error("recovery copy"); goto done; }
         backup_ready=1;
     }
-    if(existing&&!SetFileTime(s->stage,&desired.info.ftCreationTime,NULL,NULL)) goto done;
-    if(SetSecurityInfo(s->stage,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,
-                       NULL,NULL,desired.acl,NULL)!=ERROR_SUCCESS ||
-       !fm1_win_meta(s->stage,&prepared)||!fm1_win_same(&desired,&prepared,existing)||!fm1_win_streams(s->stage)) goto done;
+    if(existing&&!SetFileTime(s->stage,&desired.info.ftCreationTime,NULL,NULL)) { fm1_win_error("creation time"); goto done; }
+    /* Compare handle-based security transfer against exact supported metadata.
+     * If SetSecurityInfo changes descriptor flags, try the descriptor setter
+     * on the same still-exclusive handle, with the same comparison. */
+    {
+        DWORD e=SetSecurityInfo(s->stage,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,
+                                NULL,NULL,desired.acl,NULL);
+        int got=fm1_win_meta(s->stage,&prepared);
+        int exact=got&&fm1_win_same(&desired,&prepared,existing)&&fm1_win_streams(s->stage);
+        if(e!=ERROR_SUCCESS||!exact) {
+            fprintf(stderr,"WAV ACL transfer method1 error=%lu meta=%d controls=%x/%x attrs=%lu/%lu ace=%u/%u owner=%d group=%d creation=%d\n",
+                    (unsigned long)e,got,(unsigned)desired.control,(unsigned)prepared.control,
+                    (unsigned long)desired.info.dwFileAttributes,(unsigned long)prepared.info.dwFileAttributes,
+                    (unsigned)desired.acl->AceCount,got?(unsigned)prepared.acl->AceCount:0u,
+                    got&&EqualSid(desired.owner,prepared.owner),got&&EqualSid(desired.group,prepared.group),
+                    got&&CompareFileTime(&desired.info.ftCreationTime,&prepared.info.ftCreationTime)==0);
+            fm1_win_meta_free(&prepared);
+            BOOL e2=SetKernelObjectSecurity(s->stage,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,desired.sd);
+            DWORD error=e2?0:GetLastError();
+            got=fm1_win_meta(s->stage,&prepared);
+            exact=got&&fm1_win_same(&desired,&prepared,existing)&&fm1_win_streams(s->stage);
+            if(!e2||!exact) {
+                fprintf(stderr,"WAV ACL transfer method2 success=%d error=%lu exact=%d controls=%x/%x\n",
+                        (int)e2,(unsigned long)error,exact,(unsigned)desired.control,(unsigned)prepared.control);
+                goto done;
+            }
+        }
+    }
     if(existing) {
         HANDLE check=CreateFileW(s->dst,GENERIC_READ|READ_CONTROL,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,
                                  FILE_FLAG_OPEN_REPARSE_POINT,NULL);
@@ -239,8 +270,10 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
         renamed=SetFileInformationByHandle(s->stage,FileRenameInfo,ri,(DWORD)size)!=0;
         free(ri);
     }
-    if(!renamed) goto done;
-    if(!fm1_win_meta(s->stage,&after)||!fm1_win_same(&desired,&after,existing)||!fm1_win_streams(s->stage)) goto done;
+    if(!renamed) { fm1_win_error("handle rename failed"); goto done; }
+    if(!fm1_win_meta(s->stage,&after)||!fm1_win_same(&desired,&after,existing)||!fm1_win_streams(s->stage)) {
+        fm1_win_error("post-rename metadata mismatch"); goto done;
+    }
     ok=1;
 done:
     if(!ok&&complete) fm1_win_error("publication refused or postcheck failed");

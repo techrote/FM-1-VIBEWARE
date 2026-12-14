@@ -1,4 +1,4 @@
-name: Windows actual renderer transaction candidate 349
+name: Windows actual renderer transaction candidate 349b
 on:
   push:
     branches:
@@ -25,6 +25,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-publication-349
-          path: windows-publication-349.json
+          name: windows-publication-349b
+          path: windows-publication-349b.json
           if-no-files-found: error
