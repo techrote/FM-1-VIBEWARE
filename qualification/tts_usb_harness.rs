@@ -95,7 +95,7 @@ fn panic_restart(m:&mut Machine,seq:&mut u16,session:u32,text:&str){
     let until=m.soc.periph.ms()+300;run_to(m,until);
     assert!(audible(&m.soc.periph.audio[begin..])>256,"ack-paced post-panic restart produced no speech");
 }
-fn text_submit(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str)->Vec<u8>{
+fn text_stage(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str){
     assert!(!text.is_empty()&&text.len()<=384);
     let bytes=text.as_bytes();let mut offset=0usize;
     while offset<bytes.len(){
@@ -106,8 +106,48 @@ fn text_submit(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str)->Vec<u
         *seq+=1;request(m,10,session,*seq,&payload,4);
         offset+=count;
     }
+}
+fn text_submit(m:&mut Machine,seq:&mut u16,session:u32,mode:u8,text:&str)->Vec<u8>{
+    text_stage(m,seq,session,mode,text);
     *seq+=1;
-    request(m,11,session,*seq,&[mode,(bytes.len()&127) as u8,((bytes.len()>>7)&127) as u8],4)
+    request(m,11,session,*seq,&[mode,(text.len()&127) as u8,((text.len()>>7)&127) as u8],4)
+}
+fn trs_send(m:&mut Machine,bytes:&[u8]){
+    for &b in bytes {m.soc.periph.apply(&Action::Midi{b});}
+}
+fn trs_preset(m:&mut Machine,preset:u8)->Vec<i16>{
+    let dropped=m.soc.periph.midi_dropped();
+    let capture=capture_after(m,450,|m|trs_send(m,&[0xc0,preset]));
+    assert_eq!(m.soc.periph.midi_dropped(),dropped,"TRS UART dropped bytes");
+    assert!(audible(&capture)>256,"TRS Program Change produced no target speech");
+    capture
+}
+fn trs_panic(m:&mut Machine){
+    trs_send(m,&[0xb0,120,0]);
+    let until=m.soc.periph.ms()+150;run_to(m,until);
+    let a=&m.soc.periph.audio;
+    assert!(a.len()>4410&&a[a.len()-4410..].iter().all(|v|*v==0),"TRS panic did not reach silence");
+}
+// Both vectors consume the full 384-byte input and exactly 192 segments,
+// independently exercised through the actual native planners before dispatch.
+fn maximum_phrase(m:&mut Machine,seq:&mut u16,session:u32,mode:u8)->Vec<i16>{
+    let mut text=if mode==0 {"x ".repeat(96)}else{"AY ".repeat(96)};
+    text.push_str(&" ".repeat(384-text.len()));
+    assert_eq!(text.len(),384);
+    text_stage(m,seq,session,mode,&text);
+    let begin=m.soc.periph.audio.len();
+    let start_ms=m.soc.periph.ms();
+    let halves=m.soc.periph.audio_halves;
+    let clock=m.soc.periph.audio_frames_so_far();
+    *seq+=1;let state=request(m,11,session,*seq,&[mode,0,3],4);
+    assert_eq!(state[26]&1,1,"maximum phrase commit not audio-applied");
+    println!("max_phrase_commit mode={} bytes=384 elapsed_ms={} audio_samples={} dma_halves={} dac_clock_frames={}",
+        mode,m.soc.periph.ms()-start_ms,m.soc.periph.audio.len()-begin,
+        m.soc.periph.audio_halves-halves,m.soc.periph.audio_frames_so_far()-clock);
+    let until=m.soc.periph.ms()+450;run_to(m,until);
+    let capture=m.soc.periph.audio[begin..].to_vec();
+    assert!(audible(&capture)>512,"maximum phrase produced no target speech");
+    capture
 }
 fn capture_after<F:FnOnce(&mut Machine)>(m:&mut Machine,ms:u64,action:F)->Vec<i16>{
     let begin=m.soc.periph.audio.len();action(m);let until=m.soc.periph.ms()+ms;run_to(m,until);
@@ -140,6 +180,12 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
         panel_press(&mut m,"HOME");let until=m.soc.periph.ms()+150;run_to(&mut m,until);
         Some(capture)
     } else {None};
+
+    // Actual emulated UART1/TRS route, without a USB connection.
+    let trs_unplugged=trs_preset(&mut m,1);
+    trs_panic(&mut m);
+    let _=trs_preset(&mut m,0);
+    trs_panic(&mut m);
 
     m.soc.usb_plug();m.soc.usb.audio_record(44100);
     let until=m.soc.periph.ms()+1200;run_to(&mut m,until);
@@ -250,7 +296,37 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     let mask=state[14] as u16|((state[15] as u16)<<7);
     assert_eq!(mask,if gloss{255}else{31});
 
+    // Keep the original witness intact, then exercise the maintenance paths.
+    // Session 43 is already authenticated and has consumed sequence 2.
+    let mut extra_seq=2u16;
+    panic_silence(&mut m,&mut extra_seq,43);
+    let max_text=maximum_phrase(&mut m,&mut extra_seq,43,0);
+    // Stage the second maximum plan while the preceding long phrase is active.
+    let max_phonetic=maximum_phrase(&mut m,&mut extra_seq,43,1);
+    panic_silence(&mut m,&mut extra_seq,43);
+    let trs_connected=trs_preset(&mut m,1);
+    extra_seq+=1;let local_state=request(&mut m,3,43,extra_seq,&[],4);
+    assert_eq!(local_state[24],1,"connected TRS preset not audio-applied");
+    if gloss {
+        let _=trs_preset(&mut m,0);
+        extra_seq+=1;let grammar=request(&mut m,3,43,extra_seq,&[],4);
+        assert_eq!(grammar[24],0);
+        let dropped=m.soc.periph.midi_dropped();
+        let seed_pcm=capture_after(&mut m,300,|m|trs_send(m,&[0xb0,22,39]));
+        assert!(audible(&seed_pcm)>256);
+        assert_eq!(m.soc.periph.midi_dropped(),dropped);
+        extra_seq+=1;let seed=request(&mut m,3,43,extra_seq,&[],4);
+        assert_eq!(seed[22],39,"TRS seed not audio-applied");
+        fs::create_dir_all(out).unwrap();
+        wav(&out.join("glossolalia-trs-seed.wav"),&seed_pcm);
+    }
+    trs_panic(&mut m);
+
     fs::create_dir_all(out).unwrap();
+    wav(&out.join(format!("{instrument}-trs-unplugged.wav")),&trs_unplugged);
+    wav(&out.join(format!("{instrument}-trs-connected.wav")),&trs_connected);
+    wav(&out.join(format!("{instrument}-maximum-text.wav")),&max_text);
+    wav(&out.join(format!("{instrument}-maximum-phonetic.wav")),&max_phonetic);
     wav(&out.join(format!("{instrument}-standalone.wav")),&standalone);
     if let Some(ref looped)=repeated {wav(&out.join("voxform-repeat-loop.wav"),looped);}
     if let Some(ref evolved)=evolution {wav(&out.join("glossolalia-live-evolution.wav"),evolved);}
@@ -278,7 +354,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     metrics.push_str(&format!("emulated_main_stack_used={main_stack}\nemulated_supervisor_stack_used={supervisor_stack}\n"));
     fs::write(out.join("target-metrics.txt"),&metrics).unwrap();
     let report=format!(
-        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"staging retired on lease loss\",\"callback deadline\",\"stack reserve\"]}}\n",
+        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"staging retired on lease loss\",\"callback deadline\",\"stack reserve\",\"TRS standalone and connected preset\",\"maximum 384-byte text and phonetic commit\",\"GLOSSOLALIA TRS seed (where applicable)\"]}}\n",
         instrument,if strict{"strict"}else{"instruction"},start.elapsed().as_secs_f64(),m.soc.periph.ms(),
         m.soc.periph.audio.len(),m.soc.usb.audio.len());
     fs::write(out.join("qualification.json"),&report).unwrap();
