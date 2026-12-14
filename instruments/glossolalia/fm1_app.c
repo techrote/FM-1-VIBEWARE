@@ -74,6 +74,8 @@ static int plan_local(GlossCommand next){
 static void panic_now(void){staged_len=0;staged[0]=0;desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
 static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
+#include "speech_plan_epoch.h"
+
 static int apply(void *ctx,uint8_t op,const uint8_t *p){
     (void)ctx;
     if(op==CYD_SET_PARAMETER){
@@ -87,7 +89,9 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
         }
         if(p[0]==6u&&next.preset==0u&&!next.panic){
             if(!event_space()){event_overflow++;return 2;}
-            if(!plan_for(&next,&plan))return 0;
+            SpeechPlanEpoch epoch=speech_plan_begin();
+            int planned=plan_for(&next,&plan);
+            if(!speech_plan_end(epoch)||!planned)return 0;
             evolve=1;
         }
         desired=next;desired.version++;publish();
@@ -96,12 +100,18 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     }
     if(op==CYD_SET_PRESET){
         GlossCommand next=desired;vf_plan plan;if(p[0]>=3u)return 0;next.preset=p[0];
-        if(!plan_for(&next,&plan))return 0;if(!event_space()){event_overflow++;return 2;}
+        SpeechPlanEpoch epoch=speech_plan_begin();
+        int planned=plan_for(&next,&plan);
+        if(!speech_plan_end(epoch)||!planned)return 0;
+        if(!event_space()){event_overflow++;return 2;}
         desired=next;wake();return event_push(&plan)?1:2;
     }
     if(op==CYD_NOTE){
         GlossCommand next=desired;vf_plan plan;next.root=p[0];
-        if(p[1]){if(!plan_for(&next,&plan))return 0;if(!event_space()){event_overflow++;return 2;}}
+        if(p[1]){SpeechPlanEpoch epoch=speech_plan_begin();
+            int planned=plan_for(&next,&plan);
+            if(!speech_plan_end(epoch)||!planned)return 0;
+            if(!event_space()){event_overflow++;return 2;}}
         desired=next;desired.version++;publish();if(!p[1])return 1;
         desired.panic=0;desired.version++;publish();return event_push(&plan)?1:2;
     }
@@ -118,8 +128,11 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_TEXT_COMMIT){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));gl_settings g=settings(&desired);vf_plan plan;int ok;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
+        SpeechPlanEpoch epoch=speech_plan_begin();
         ok=staged_mode?gl_from_phonemes(&plan,staged,&g):gl_from_text(&plan,staged,&g);
-        if(!ok||!vf_plan_valid(&plan))return 0;if(!event_space()){event_overflow++;return 2;}
+        int planned=ok&&vf_plan_valid(&plan);
+        if(!speech_plan_end(epoch)||!planned)return 0;
+        if(!event_space()){event_overflow++;return 2;}
         desired.preset=(uint8_t)(staged_mode?2u:1u);wake();
         if(!event_push(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
@@ -150,22 +163,7 @@ static void app_audio(int32_t *out,uint32_t n){
     uint32_t elapsed=fm1_ticks()-started;if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;target_audio_blocks++;
 }
 
-static int try_reply(const uint8_t *data,size_t length){
-    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;sx_busy=1;
-    while(at<length){uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
-        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|(k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);RING_PUBLISH();so_w++;at+=k;}
-    sx_busy=0;return 1;
-}
-static void companion_service(void){
-    const uint8_t *body;uint32_t length,session=endpoint.session;if(!usb.config){cyd_endpoint_disconnect(&endpoint);queued_size=0;return;}
-    cyd_endpoint_tick(&endpoint,fm1_ms);if(session&&!endpoint.session)queued_size=0;
-    if(queued_size){if(!try_reply(queued_reply,queued_size)){target_reply_deferrals++;return;}queued_size=0;}
-    if(ota_frame_get(&body,&length)&&length>=3&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'){
-        if(length<=CYD_ENDPOINT_MAX_FRAME-2u){uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;for(uint32_t i=0;i<length;i++)message[i+1]=body[i];message[length+1]=0xf7;
-            cyd_endpoint_receive(&endpoint,message,length+2u,fm1_ms,queued_reply,&queued_size);}else endpoint.rejected++;ota_frame_done();}
-    if(!queued_size)queued_size=cyd_endpoint_reply(&endpoint,queued_reply);
-    if(queued_size&&try_reply(queued_reply,queued_size))queued_size=0;else if(queued_size)target_reply_deferrals++;
-}
+#include "speech_usb_service.h"
 
 static void app_main(void){
     uint32_t prior=0,shown=~0u;(void)cyd_endpoint_init_profile(&endpoint,CYD_GLOSSOLALIA,2,0,apply,read_state);desired.version++;publish();

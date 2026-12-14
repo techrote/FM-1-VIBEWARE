@@ -36,6 +36,9 @@ SOURCE="$TMP/source"
 # Reuse the reviewed PLATFORM companion overlay: Dinghy OTA must leave the
 # non-commercial CY1 namespace to companion_service() instead of racing it.
 python3 "$ROOT/platform/companion/prepare_platform.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_config_epoch.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_ota_epoch.py" "$SOURCE"
+python3 "$ROOT/platform/companion/prepare_legacy_rx_epoch.py" "$SOURCE"
 
 build(){
   local name="$1" app="$2"

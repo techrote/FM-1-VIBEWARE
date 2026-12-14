@@ -77,6 +77,8 @@ static int play_bank(void){
 static void panic_now(void){staged_len=0;staged[0]=0;desired.panic_cutoff=event_write;desired.panic=1;desired.panic_serial++;desired.version++;publish();}
 static void retire_prepanic(uint32_t floor){uint32_t r=event_read;if((uint32_t)(floor-r)<0x80000000u)event_read=floor;}
 
+#include "speech_plan_epoch.h"
+
 static int apply(void *ctx,uint8_t op,const uint8_t *p){
     (void)ctx;
     if(op==CYD_SET_PARAMETER){
@@ -92,7 +94,10 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     }
     if(op==CYD_SET_PRESET){
         vf_plan plan;
-        if(p[0]>=4u||vf_plan_text(&plan,phrase_bank[p[0]])<0||!vf_plan_valid(&plan))return 0;
+        if(p[0]>=4u)return 0;
+        SpeechPlanEpoch epoch=speech_plan_begin();
+        int planned=vf_plan_text(&plan,phrase_bank[p[0]])>=0&&vf_plan_valid(&plan);
+        if(!speech_plan_end(epoch)||!planned)return 0;
         if(!event_space()){event_overflow++;return 2;}
         desired.preset=p[0];wake();return queue_plan(&plan)?1:2;
     }
@@ -116,8 +121,10 @@ static int apply(void *ctx,uint8_t op,const uint8_t *p){
     if(op==CYD_TEXT_COMMIT){
         uint16_t total=(uint16_t)(p[1]|((uint16_t)p[2]<<7));vf_plan plan;int status;
         if(p[0]!=staged_mode||total!=staged_len||!total)return 0;
+        SpeechPlanEpoch epoch=speech_plan_begin();
         status=staged_mode?vf_plan_phonemes(&plan,staged):vf_plan_text(&plan,staged);
-        if(status!=0||!vf_plan_valid(&plan))return 0;
+        int planned=status==0&&vf_plan_valid(&plan);
+        if(!speech_plan_end(epoch)||!planned)return 0;
         if(!event_space()){event_overflow++;return 2;}
         wake();if(!queue_plan(&plan))return 2;staged_len=0;staged[0]=0;return 1;
     }
@@ -162,23 +169,7 @@ static void app_audio(int32_t *out,uint32_t n){
     uint32_t elapsed=fm1_ticks()-started;if(elapsed>target_audio_max_ticks)target_audio_max_ticks=elapsed;target_audio_blocks++;
 }
 
-static int try_reply(const uint8_t *data,size_t length){
-    uint32_t packets=(uint32_t)((length+2u)/3u),at=0;if(!usb.config||sx_open||so_w-so_r+packets>SXQ)return 0;sx_busy=1;
-    while(at<length){uint32_t k=(uint32_t)length-at;if(k>3u)k=3u;uint32_t cin=k==3u&&at+3u<length?4u:k==3u?7u:4u+k;
-        sx_out_q[so_w%SXQ]=cin|((uint32_t)data[at]<<8)|(k>1u?(uint32_t)data[at+1]<<16:0u)|(k>2u?(uint32_t)data[at+2]<<24:0u);RING_PUBLISH();so_w++;at+=k;}
-    sx_busy=0;return 1;
-}
-static void companion_service(void){
-    const uint8_t *body;uint32_t length,session=endpoint.session;
-    if(!usb.config){cyd_endpoint_disconnect(&endpoint);queued_size=0;return;}
-    cyd_endpoint_tick(&endpoint,fm1_ms);if(session&&!endpoint.session)queued_size=0;
-    if(queued_size){if(!try_reply(queued_reply,queued_size)){target_reply_deferrals++;return;}queued_size=0;}
-    if(ota_frame_get(&body,&length)&&length>=3&&body[0]==0x7d&&body[1]=='C'&&body[2]=='Y'){
-        if(length<=CYD_ENDPOINT_MAX_FRAME-2u){uint8_t message[CYD_ENDPOINT_MAX_FRAME];message[0]=0xf0;for(uint32_t i=0;i<length;i++)message[i+1]=body[i];message[length+1]=0xf7;
-            cyd_endpoint_receive(&endpoint,message,length+2u,fm1_ms,queued_reply,&queued_size);}else endpoint.rejected++;ota_frame_done();}
-    if(!queued_size)queued_size=cyd_endpoint_reply(&endpoint,queued_reply);
-    if(queued_size&&try_reply(queued_reply,queued_size))queued_size=0;else if(queued_size)target_reply_deferrals++;
-}
+#include "speech_usb_service.h"
 
 static void app_main(void){
     static const uint8_t key_phoneme[27]={VF_PH_AA,VF_PH_AE,VF_PH_AH,VF_PH_EH,VF_PH_IH,VF_PH_IY,VF_PH_AO,VF_PH_UH,VF_PH_UW,VF_PH_OW,VF_PH_M,VF_PH_N,VF_PH_L,VF_PH_R,VF_PH_W,VF_PH_Y,VF_PH_V,VF_PH_Z,VF_PH_B,VF_PH_D,VF_PH_G,VF_PH_J,VF_PH_S,VF_PH_SH,VF_PH_F,VF_PH_TH,VF_PH_CH};
