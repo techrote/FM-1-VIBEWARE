@@ -72,6 +72,41 @@ static int fm1_win_acl_equal(PACL a,PACL b) {
     }
     return 1;
 }
+/* GetSecurityInfo and GetFileSecurityW may expose different inherited
+ * ACE flags for the same file. The external pathname descriptor is the
+ * acceptance identity; authenticate that pathname against the held handle
+ * before and after reading it. No adversarial rename-race guarantee. */
+static int fm1_win_path_identity(HANDLE held,const WCHAR *path) {
+    HANDLE q=CreateFileW(path,FILE_READ_ATTRIBUTES|READ_CONTROL,
+                         FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if(q==INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION a,b;
+    int ok=GetFileInformationByHandle(held,&a)&&GetFileInformationByHandle(q,&b)&&
+        a.dwVolumeSerialNumber==b.dwVolumeSerialNumber&&a.nFileIndexHigh==b.nFileIndexHigh&&a.nFileIndexLow==b.nFileIndexLow;
+    CloseHandle(q); return ok;
+}
+static int fm1_win_meta_path(HANDLE h,const WCHAR *path,Fm1WinMeta *m) {
+    DWORD n=0,revision=0; BOOL def=FALSE,present=FALSE;
+    const SECURITY_INFORMATION which=OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION;
+    memset(m,0,sizeof *m);
+    if(!GetFileInformationByHandle(h,&m->info)||!fm1_win_path_identity(h,path)) return 0;
+    GetFileSecurityW(path,which,NULL,0,&n);
+    if(!n||n>1024u*1024u||(m->sd=LocalAlloc(LMEM_FIXED,n))==NULL||
+       !GetFileSecurityW(path,which,m->sd,n,&n)||
+       !GetSecurityDescriptorOwner(m->sd,&m->owner,&def)||
+       !GetSecurityDescriptorGroup(m->sd,&m->group,&def)||
+       !GetSecurityDescriptorDacl(m->sd,&present,&m->acl,&def)||!present||
+       !GetSecurityDescriptorControl(m->sd,&m->control,&revision)||
+       !m->owner||!m->group||!m->acl||!IsValidAcl(m->acl)||!fm1_win_path_identity(h,path)) {
+        fm1_win_meta_free(m); return 0;
+    }
+    Fm1WinMeta view={0};
+    if(fm1_win_meta(h,&view)&&(!fm1_win_acl_equal(m->acl,view.acl)||((m->control&0x150cu)!=(view.control&0x150cu))))
+        fprintf(stderr,"WAV path/handle descriptor distinction: path-control=%x handle-control=%x path-ACE=%u handle-ACE=%u\n",
+                (unsigned)m->control,(unsigned)view.control,(unsigned)m->acl->AceCount,(unsigned)view.acl->AceCount);
+    fm1_win_meta_free(&view); return 1;
+}
 static int fm1_win_same(const Fm1WinMeta *a,const Fm1WinMeta *b,int creation) {
     const unsigned mask=0x150cu;
     return EqualSid(a->owner,b->owner)&&EqualSid(a->group,b->group)&&
@@ -179,7 +214,7 @@ static int fm1_win_crt_reference(SpeechWav *s,Fm1WinMeta *desired) {
             return 0;
         }
         HANDLE h=(HANDLE)_get_osfhandle(fd);
-        int got=fm1_win_meta(h,desired);
+        int got=fm1_win_meta_path(h,name,desired);
         int ok=got&&fm1_win_supported(h,desired);
         BY_HANDLE_FILE_INFORMATION id;
         int have_id=GetFileInformationByHandle(h,&id)!=0;
@@ -265,7 +300,7 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
         }
     } else {
         existing=1;
-        if(!fm1_win_meta(old,&desired)||!fm1_win_supported(old,&desired)) { fm1_win_error("existing metadata"); goto done; }
+        if(!fm1_win_meta_path(old,s->dst,&desired)||!fm1_win_supported(old,&desired)) { fm1_win_error("existing metadata"); goto done; }
         backup=fm1_win_temp(s,s->recovery,L"recovery",1);
         if(backup==INVALID_HANDLE_VALUE||!fm1_win_backup(old,backup,&desired)) { fm1_win_error("recovery copy"); goto done; }
         backup_ready=1;
@@ -278,7 +313,7 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
     if(!SetFileSecurityW(s->pending,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,desired.sd)) {
         fm1_win_error("file-specific ACL transfer"); goto done;
     }
-    if(!fm1_win_meta(s->stage,&prepared)||!fm1_win_same(&desired,&prepared,existing)||!fm1_win_streams(s->stage)) {
+    if(!fm1_win_meta_path(s->stage,s->pending,&prepared)||!fm1_win_same(&desired,&prepared,existing)||!fm1_win_streams(s->stage)) {
         fprintf(stderr,"WAV ACL preflight mismatch controls=%x/%x attrs=%lu/%lu\n",
                 (unsigned)desired.control,(unsigned)prepared.control,
                 (unsigned long)desired.info.dwFileAttributes,(unsigned long)prepared.info.dwFileAttributes);
@@ -304,7 +339,7 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
         free(ri);
     }
     if(!renamed) { fm1_win_error("handle rename failed"); goto done; }
-    if(!fm1_win_meta(s->stage,&after)||!fm1_win_same(&desired,&after,existing)||!fm1_win_streams(s->stage)) {
+    if(!fm1_win_meta_path(s->stage,s->dst,&after)||!fm1_win_same(&desired,&after,existing)||!fm1_win_streams(s->stage)) {
         fm1_win_error("post-rename metadata mismatch"); goto done;
     }
     ok=1;
