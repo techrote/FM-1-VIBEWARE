@@ -1,4 +1,4 @@
-name: Windows publication rename prerequisite 347
+name: Windows private publication prerequisite 348
 on:
   push:
     branches:
@@ -19,12 +19,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Execute distinct Windows rename prerequisite
+      - name: Execute private stage and metadata prerequisite
         shell: bash
-        run: python qualification/windows_publication_rename_347.py
+        run: python qualification/windows_publication_private_348.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-publication-347
-          path: windows-publication-347.json
+          name: windows-publication-348
+          path: windows-publication-348.json
           if-no-files-found: error
