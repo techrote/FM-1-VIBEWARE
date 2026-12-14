@@ -1,0 +1,98 @@
+# PLATFORM346: isolated qualification-only execution. NEVER MERGE.
+name: PLATFORM346 directed speech FIFO witness
+on:
+  push:
+    branches:
+      - qualification/issue-2-platform346-directed-fifo
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: platform346-directed-fifo
+  cancel-in-progress: false
+jobs:
+  directed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9dcd307a5e76cf9f1fd97fadcb2a91b3fdf8aefa
+          path: candidate
+          persist-credentials: false
+      - name: Authenticate original artifact and exact harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence original
+          gh api repos/techrote/FM-1-VIBEWARE/actions/artifacts/16756745894/zip > original.zip
+          printf '%s  %s\n' c5ba100155365e89e730ccf512460022e0f6bfa1b13917b941e928710f520e83 original.zip | sha256sum -c -
+          unzip -t original.zip > evidence/archive-crc.txt
+          unzip -q original.zip -d original
+          grep -Fx 'candidate=9dcd307a5e76cf9f1fd97fadcb2a91b3fdf8aefa' original/pins.txt
+          grep -Fx 'candidate_tree=ca945b0f8c3ffa89ca856680ffbc5fa242894a1c' original/pins.txt
+          grep -Fx 'cydaux=da4af8cd782eac347b405179eff280a7982d3be0' original/pins.txt
+          grep -Fx 'emu=736aded65c8e2e9d652cf595fca248734483a877' original/pins.txt
+          printf '%s  %s\n' 9e68f923493d30745004be92105b78b1a031346414d44754cb0c9d7ee9806009 original/voxform-emulator.xip.bin 790310734c336f64266b0d6035c4fa154565230a5c39dd31c8aefef8323c19c5 original/glossolalia-emulator.xip.bin | sha256sum -c -
+          test "$(git -C candidate rev-parse HEAD)" = 9dcd307a5e76cf9f1fd97fadcb2a91b3fdf8aefa
+          test "$(git -C candidate rev-parse 'HEAD^{tree}')" = ca945b0f8c3ffa89ca856680ffbc5fa242894a1c
+          test -z "$(git -C candidate status --porcelain)"
+          cp original/pins.txt evidence/pins.txt
+          sha256sum original/*-emulator.xip.bin original/*-symbols.txt candidate/qualification/tts_usb_harness.rs driver/.github/qualification/platform346-directed-fifo.rs > evidence/input-sha256.txt
+      - name: Compile directed harness with pinned emulator
+        run: |
+          set -euo pipefail
+          git init -q emu
+          git -C emu remote add origin https://github.com/joakimeriksson/fm1-emu.git
+          git -C emu fetch --depth=1 origin 736aded65c8e2e9d652cf595fca248734483a877
+          git -C emu checkout --detach FETCH_HEAD
+          test "$(git -C emu rev-parse HEAD)" = 736aded65c8e2e9d652cf595fca248734483a877
+          rustup toolchain install 1.95.0 --profile minimal
+          mkdir -p directed/src
+          python3 - <<'PY'
+          from pathlib import Path
+          original=Path('candidate/qualification/tts_usb_harness.rs').read_text()
+          assert original.count('\nfn main(){')==1
+          prefix=original.split('\nfn main(){')[0]
+          addition=Path('driver/.github/qualification/platform346-directed-fifo.rs').read_text()
+          Path('directed/src/main.rs').write_text(prefix+'\n'+addition)
+          PY
+          cat > directed/Cargo.toml <<'TOML'
+          [package]
+          name = "platform346-fifo"
+          version = "0.1.0"
+          edition = "2021"
+          [dependencies]
+          fm1-soc = { path = "../emu/crates/fm1-soc" }
+          fm1-core = { path = "../emu/crates/fm1-core" }
+          [profile.release]
+          opt-level = 3
+          TOML
+          rustup run 1.95.0 cargo fetch --locked --manifest-path emu/Cargo.toml 2>&1 | tee evidence/cargo-fetch.log
+          rustup run 1.95.0 cargo build --release --offline --manifest-path directed/Cargo.toml 2>&1 | tee evidence/cargo-build.log
+          cp directed/Cargo.lock evidence/harness-Cargo.lock
+          cp directed/src/main.rs evidence/harness.rs
+      - name: Execute directed pressure and retry only
+        run: |
+          set -uo pipefail
+          failed=0
+          for instrument in voxform glossolalia; do
+            timeout 300 directed/target/release/platform346-fifo "$instrument" "original/$instrument-emulator.xip.bin" "original/$instrument-symbols.txt" evidence 2>&1 | tee "evidence/$instrument.log"
+            statuses=("${PIPESTATUS[@]}")
+            printf '%s\n' "${statuses[0]}" > "evidence/$instrument-exit.txt"
+            if test "${statuses[0]}" -ne 0 || test "${statuses[1]}" -ne 0; then failed=1; fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform346-directed-fifo-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
