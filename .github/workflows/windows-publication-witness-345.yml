@@ -1,0 +1,29 @@
+name: Windows publication prerequisite 345
+on:
+  push:
+    branches:
+      - integration/issue-34-windows-publication-345
+    paths:
+      - '.github/workflows/windows-publication-witness-345.yml'
+permissions:
+  contents: read
+jobs:
+  author-witness:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Execute Windows publication prerequisite
+        shell: bash
+        run: python qualification/windows_publication_witness_345.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-publication-345
+          path: windows-publication-345.json
+          if-no-files-found: error
