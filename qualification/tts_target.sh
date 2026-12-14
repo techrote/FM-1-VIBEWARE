@@ -4,14 +4,31 @@ export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$ROOT/qualification"
 PLATFORM="$ROOT/platform/emulator"
+DINGHY=92f17b28f2d05f2f78fd1b160b58475d518902c8
+EMU=736aded65c8e2e9d652cf595fca248734483a877
+CYDAUX="${CYDAUX_REF:-da4af8cd782eac347b405179eff280a7982d3be0}"
+[[ "$CYDAUX" =~ ^[0-9a-f]{40}$ ]] || { echo 'FAIL: CYDAUX_REF must be an exact SHA' >&2; exit 1; }
+# The runner compiles live checkout files; HEAD alone is not their identity.
+# Scope includes source/header search roots and qualification scripts. Results
+# are outside these roots, so a retry may retain prior evidence until validated.
+CANDIDATE="$(git -C "$ROOT" rev-parse --verify HEAD)"
+CANDIDATE_TREE="$(git -C "$ROOT" rev-parse 'HEAD^{tree}')"
+verify_source(){
+  local status
+  if [[ "$(git -C "$ROOT" rev-parse --verify HEAD)" != "$CANDIDATE" ||
+        "$(git -C "$ROOT" rev-parse 'HEAD^{tree}')" != "$CANDIDATE_TREE" ]]; then
+    echo 'FAIL: candidate HEAD/tree changed during target qualification' >&2; return 1
+  fi
+  status="$(git -C "$ROOT" status --porcelain=v1 --untracked-files=all --ignored=matching -- qualification platform/companion platform/emulator instruments/voxform instruments/glossolalia)" || return 1
+  if [[ -n "$status" ]]; then
+    printf 'FAIL: target inputs differ from committed source:\n%s\n' "$status" >&2; return 1
+  fi
+}
+verify_source
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 RES="$ROOT/tts-target-results"
 rm -rf "$RES"; mkdir "$RES"
-DINGHY=92f17b28f2d05f2f78fd1b160b58475d518902c8
-EMU=736aded65c8e2e9d652cf595fca248734483a877
-CYDAUX="${CYDAUX_REF:-da4af8cd782eac347b405179eff280a7982d3be0}"
-[[ "$CYDAUX" =~ ^[0-9a-f]{40}$ ]]
 TC_SHA=cb896562418a2be93edb9bac26af4bc81a106a32974002a78e6b9fc203c93990
 checkout(){ git init -q "$2"; git -C "$2" remote add origin "$1"; git -C "$2" fetch --depth=1 origin "$3"; git -C "$2" checkout --detach FETCH_HEAD; test "$(git -C "$2" rev-parse HEAD)" = "$3"; }
 checkout https://github.com/zvenson/dinghy.git "$TMP/dinghy" "$DINGHY"
@@ -20,8 +37,8 @@ checkout https://github.com/techrote/FM-1-CYDaux.git "$TMP/cydaux" "$CYDAUX"
 curl -fL --retry 2 --max-time 180 -o "$TMP/tc.tar.xz" https://github.com/jvitkauskas/pi32v2-llvm/releases/download/pi32v2-23.1.5-2/pi32v2-llvm-23.1.5-2-linux-x64.tar.xz
 printf '%s  %s\n' "$TC_SHA" "$TMP/tc.tar.xz" | sha256sum -c -
 mkdir "$TMP/tc"; tar -xJf "$TMP/tc.tar.xz" -C "$TMP/tc" --strip-components=1; TC="$TMP/tc/bin"
-printf 'candidate=%s\nintegration_base=990ffd8cc8ee819c5477367e3f683f03e2e288db\ntts_checkpoint=0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6\ncydaux=%s\ndinghy=%s\nemu=%s\ntoolchain=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" "$CYDAUX" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
-printf 'candidate_tree=%s\ncydaux_tree=%s\n' "$(git -C "$ROOT" rev-parse 'HEAD^{tree}')" "$(git -C "$TMP/cydaux" rev-parse 'HEAD^{tree}')" >> "$RES/pins.txt"
+printf 'candidate=%s\nintegration_base=990ffd8cc8ee819c5477367e3f683f03e2e288db\ntts_checkpoint=0b81b66530a9b1af496ec54e2187cc5b6b0cc1a6\ncydaux=%s\ndinghy=%s\nemu=%s\ntoolchain=%s\n' "$CANDIDATE" "$CYDAUX" "$DINGHY" "$EMU" "$TC_SHA" > "$RES/pins.txt"
+printf 'candidate_tree=%s\ncydaux_tree=%s\n' "$CANDIDATE_TREE" "$(git -C "$TMP/cydaux" rev-parse 'HEAD^{tree}')" >> "$RES/pins.txt"
 "$TC/clang" --version > "$RES/compiler.txt"
 
 gcc -std=c11 -O2 -Wall -Wextra -Werror -pedantic -I"$ROOT/platform/companion" -c "$ROOT/platform/companion/cyd_endpoint.c" -o "$TMP/cyd-endpoint-host.o"
@@ -101,4 +118,5 @@ cmp "$RES/voxform.wav" "$RES/voxform-repeat.wav"
 cmp "$RES/glossolalia.wav" "$RES/glossolalia-repeat.wav"
 if cmp -s "$RES/voxform.wav" "$RES/glossolalia.wav"; then echo 'FAIL: target instruments aliased' >&2; exit 1; fi
 python3 "$HERE/analyze_tts_target.py" "$RES/voxform.wav" "$RES/glossolalia.wav" > "$RES/audio.json"
+verify_source
 echo 'VOXFORM + GLOSSOLALIA target build/emulator deterministic PCM/HOME PASS' | tee "$RES/result.txt"
