@@ -1,4 +1,4 @@
-name: Windows actual renderer transaction candidate 349e
+name: Windows actual post-rename recovery witness 350
 on:
   push:
     branches:
@@ -19,12 +19,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Execute actual three-renderer Windows candidate
+      - name: Execute actual Windows injected post-rename recovery
         shell: bash
-        run: python qualification/windows_publication_renderers_349.py
+        run: python qualification/windows_publication_recovery_350.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-publication-349e
-          path: windows-publication-349e.json
+          name: windows-recovery-350
+          path: windows-recovery-350/
           if-no-files-found: error
