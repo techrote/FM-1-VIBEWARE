@@ -149,6 +149,49 @@ fn maximum_phrase(m:&mut Machine,seq:&mut u16,session:u32,mode:u8)->Vec<i16>{
     assert!(audible(&capture)>512,"maximum phrase produced no target speech");
     capture
 }
+// Public pinned USB cable model: require a genuine frame-driven detach and
+// bus reset/re-enumeration BEFORE the existing 1500 ms CY1 lease can expire.
+// This does not inject an arbitrary bus reset inside the speech planner.
+fn cable_reconnect(m:&mut Machine,old_session:u32,seq:&mut u16,instrument_id:u8){
+    let lease_start=m.soc.periph.ms();
+    text_stage(m,seq,old_session,0,"STALE");
+    let event_start=m.soc.usb.events.len();
+    m.soc.usb.cable=false;
+    let until=m.soc.periph.ms()+3;run_to(m,until);
+    assert!(m.soc.usb.product().is_none(),"USB host did not detach");
+    assert!(m.soc.usb.events[event_start..].iter().any(|e|matches!(e,fm1_soc::usb::UsbEvent::Detached)),
+            "missing actual modeled USB detach event");
+    m.soc.usb_plug();
+    let deadline=lease_start+900;
+    while m.soc.usb.product().is_none()&&m.soc.periph.ms()<deadline{
+        m.run(8192).expect("target during USB re-enumeration");
+    }
+    assert!(m.soc.usb.product().is_some()&&m.soc.periph.ms()<deadline,
+            "USB did not re-enumerate in the directed pre-lease window");
+    assert!(m.soc.usb.events[event_start..].iter().any(|e|matches!(e,fm1_soc::usb::UsbEvent::Configured{..})),
+            "missing actual modeled USB configuration event");
+    *seq+=1;
+    let stale=request(m,11,old_session,*seq,&[0,5,0],9);
+    assert_eq!(stale[14],3,"old transport session survived USB re-enumeration");
+    assert!(m.soc.periph.ms()-lease_start<1500,"lease expiry could mask a transport retirement defect");
+    println!("prelease_usb_reconnect elapsed_ms={}",m.soc.periph.ms()-lease_start);
+    let new_session=old_session+1;
+    let id=request(m,1,new_session,0,&[instrument_id],2);
+    assert_eq!(id[14],instrument_id);
+    let stale=request(m,11,new_session,1,&[0,5,0],9);
+    assert_eq!(stale[14],4,"fresh transport inherited old staged speech");
+    let until=m.soc.periph.ms()+150;run_to(m,until);
+    let a=&m.soc.periph.audio;
+    assert!(a.len()>4410&&a[a.len()-4410..].iter().all(|v|*v==0),"retired speech reached target audio");
+    let mut fresh_seq=1;
+    let capture=capture_after(m,450,|m|{
+        let applied=text_submit(m,&mut fresh_seq,new_session,0,"The word becomes music.");
+        assert_eq!(applied[26]&1,1,"fresh session failed to apply speech");
+    });
+    assert!(audible(&capture)>256,"fresh session did not restore target speech");
+    panic_silence(m,&mut fresh_seq,new_session);
+}
+
 fn capture_after<F:FnOnce(&mut Machine)>(m:&mut Machine,ms:u64,action:F)->Vec<i16>{
     let begin=m.soc.periph.audio.len();action(m);let until=m.soc.periph.ms()+ms;run_to(m,until);
     m.soc.periph.audio[begin..].to_vec()
@@ -321,6 +364,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
         wav(&out.join("glossolalia-trs-seed.wav"),&seed_pcm);
     }
     trs_panic(&mut m);
+    cable_reconnect(&mut m,43,&mut extra_seq,instrument_id);
 
     fs::create_dir_all(out).unwrap();
     wav(&out.join(format!("{instrument}-trs-unplugged.wav")),&trs_unplugged);
@@ -354,7 +398,7 @@ fn run(instrument:&str,image:&[u8],strict:bool,out:&Path,symbols:&Path)->(Vec<i1
     metrics.push_str(&format!("emulated_main_stack_used={main_stack}\nemulated_supervisor_stack_used={supervisor_stack}\n"));
     fs::write(out.join("target-metrics.txt"),&metrics).unwrap();
     let report=format!(
-        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"staging retired on lease loss\",\"callback deadline\",\"stack reserve\",\"TRS standalone and connected preset\",\"maximum 384-byte text and phonetic commit\",\"GLOSSOLALIA TRS seed (where applicable)\"]}}\n",
+        "{{\"status\":\"PASS\",\"instrument\":\"{}\",\"mode\":\"{}\",\"source\":\"actual pi32v2 target in pinned fm1-soc USB model\",\"elapsed_host_seconds\":{},\"emulated_ms\":{},\"i2s_samples\":{},\"usb_audio_samples\":{},\"checks\":[\"standalone queue pressure\",\"standalone panic/restart\",\"same-boundary MIDI panic/restart\",\"CY1 identity\",\"bounded text chunks\",\"actual applied-state readback\",\"three speech modes or vowel-space contrast\",\"target PCM\",\"panic silence\",\"lease loss\",\"standalone recovery\",\"new-session reconnect\",\"staging retired on lease loss\",\"callback deadline\",\"stack reserve\",\"TRS standalone and connected preset\",\"maximum 384-byte text and phonetic commit\",\"GLOSSOLALIA TRS seed (where applicable)\",\"pre-lease modeled USB cable re-enumeration and fresh speech\"]}}\n",
         instrument,if strict{"strict"}else{"instruction"},start.elapsed().as_secs_f64(),m.soc.periph.ms(),
         m.soc.periph.audio.len(),m.soc.usb.audio.len());
     fs::write(out.join("qualification.json"),&report).unwrap();
