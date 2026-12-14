@@ -130,6 +130,15 @@ static int fm1_win_discard(SpeechWav *s,HANDLE h) {
     fm1_win_error(restored?"delete failed; retained private stage":"delete and re-protect failed");
     CloseHandle(h); return 0;
 }
+static int fm1_win_private_matches(SpeechWav *s,HANDLE h) {
+    Fm1WinMeta m={0}; BOOL present=FALSE,def=FALSE; PACL expected=NULL;
+    void *p=NULL;
+    int ok=GetSecurityDescriptorDacl(s->private_sd,&present,&expected,&def)&&present&&expected&&
+        expected->AceCount==1&&GetAce(expected,0,&p)&&fm1_win_meta(h,&m)&&
+        (m.control&SE_DACL_PROTECTED)&&fm1_win_acl_equal(expected,m.acl)&&
+        EqualSid(m.owner,&((ACCESS_ALLOWED_ACE*)p)->SidStart);
+    fm1_win_meta_free(&m); return ok;
+}
 static HANDLE fm1_win_temp(SpeechWav *s,WCHAR *name,const WCHAR *kind,int privacy) {
     static volatile LONG serial=0;
     WCHAR *last=wcsrchr(s->dst,L'\\');
@@ -143,7 +152,11 @@ static HANDLE fm1_win_temp(SpeechWav *s,WCHAR *name,const WCHAR *kind,int privac
         if(n<0||(size_t)n>=MAX_PATH-prefix) break;
         HANDLE h=CreateFileW(name,GENERIC_READ|GENERIC_WRITE|DELETE|READ_CONTROL|WRITE_DAC,0,
                             privacy?&sa:NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
-        if(h!=INVALID_HANDLE_VALUE) return h;
+        if(h!=INVALID_HANDLE_VALUE) {
+            if(!privacy||fm1_win_private_matches(s,h)) return h;
+            fm1_win_error("private-at-creation descriptor mismatch");
+            fm1_win_discard(s,h); return INVALID_HANDLE_VALUE;
+        }
         if(GetLastError()!=ERROR_FILE_EXISTS&&GetLastError()!=ERROR_ALREADY_EXISTS) break;
     }
     return INVALID_HANDLE_VALUE;
@@ -224,32 +237,18 @@ static int speech_wav_finish(SpeechWav *s,FILE *f,int complete) {
         backup_ready=1;
     }
     if(existing&&!SetFileTime(s->stage,&desired.info.ftCreationTime,NULL,NULL)) { fm1_win_error("creation time"); goto done; }
-    /* Compare handle-based security transfer against exact supported metadata.
-     * If SetSecurityInfo changes descriptor flags, try the descriptor setter
-     * on the same still-exclusive handle, with the same comparison. */
-    {
-        DWORD e=SetSecurityInfo(s->stage,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,
-                                NULL,NULL,desired.acl,NULL);
-        int got=fm1_win_meta(s->stage,&prepared);
-        int exact=got&&fm1_win_same(&desired,&prepared,existing)&&fm1_win_streams(s->stage);
-        if(e!=ERROR_SUCCESS||!exact) {
-            fprintf(stderr,"WAV ACL transfer method1 error=%lu meta=%d controls=%x/%x attrs=%lu/%lu ace=%u/%u owner=%d group=%d creation=%d\n",
-                    (unsigned long)e,got,(unsigned)desired.control,(unsigned)prepared.control,
-                    (unsigned long)desired.info.dwFileAttributes,(unsigned long)prepared.info.dwFileAttributes,
-                    (unsigned)desired.acl->AceCount,got?(unsigned)prepared.acl->AceCount:0u,
-                    got&&EqualSid(desired.owner,prepared.owner),got&&EqualSid(desired.group,prepared.group),
-                    got&&CompareFileTime(&desired.info.ftCreationTime,&prepared.info.ftCreationTime)==0);
-            fm1_win_meta_free(&prepared);
-            BOOL e2=SetKernelObjectSecurity(s->stage,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,desired.sd);
-            DWORD error=e2?0:GetLastError();
-            got=fm1_win_meta(s->stage,&prepared);
-            exact=got&&fm1_win_same(&desired,&prepared,existing)&&fm1_win_streams(s->stage);
-            if(!e2||!exact) {
-                fprintf(stderr,"WAV ACL transfer method2 success=%d error=%lu exact=%d controls=%x/%x\n",
-                        (int)e2,(unsigned long)error,exact,(unsigned)desired.control,(unsigned)prepared.control);
-                goto done;
-            }
-        }
+    /* SetFileSecurityW is the documented file-specific descriptor setter.
+     * Keep the data handle exclusive through this pathname-based metadata
+     * operation; authenticate the resulting descriptor on that SAME handle.
+     * No adversarial parent-namespace race claim. */
+    if(!SetFileSecurityW(s->pending,DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,desired.sd)) {
+        fm1_win_error("file-specific ACL transfer"); goto done;
+    }
+    if(!fm1_win_meta(s->stage,&prepared)||!fm1_win_same(&desired,&prepared,existing)||!fm1_win_streams(s->stage)) {
+        fprintf(stderr,"WAV ACL preflight mismatch controls=%x/%x attrs=%lu/%lu\n",
+                (unsigned)desired.control,(unsigned)prepared.control,
+                (unsigned long)desired.info.dwFileAttributes,(unsigned long)prepared.info.dwFileAttributes);
+        goto done;
     }
     if(existing) {
         HANDLE check=CreateFileW(s->dst,GENERIC_READ|READ_CONTROL,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,
@@ -284,7 +283,7 @@ done:
     } else if(!fm1_win_discard(s,s->stage)) ok=0;
     if(backup!=INVALID_HANDLE_VALUE) {
         if(backup_ready&&!ok&&renamed) {
-            fwprintf(stderr,L"WAV original recovery retained: %ls\n",s->recovery);
+            fprintf(stderr,"WAV original recovery retained: %ls\n",s->recovery);
             CloseHandle(backup);
         } else if(!fm1_win_discard(s,backup)) ok=0;
     }
