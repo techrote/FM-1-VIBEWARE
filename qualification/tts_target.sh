@@ -23,6 +23,36 @@ verify_source(){
   if [[ -n "$status" ]]; then
     printf 'FAIL: target inputs differ from committed source:\n%s\n' "$status" >&2; return 1
   fi
+  # Git status can hide raw input changes via index flags, filemode or filters.
+  # Check actual regular-file bytes and executable modes against the pinned tree.
+  python3 - "$ROOT" "$CANDIDATE_TREE" <<'PY_SOURCE' || return 1
+import hashlib, os, stat, subprocess, sys
+root, tree = sys.argv[1:]
+roots = ['qualification', 'platform/companion', 'platform/emulator',
+         'instruments/voxform', 'instruments/glossolalia']
+def git(*args):
+    return subprocess.check_output(['git', '-C', root, *args])
+for record in git('ls-files', '-v', '-z', '--', *roots).split(b'\0'):
+    if record and record[:2] != b'H ':
+        sys.exit('FAIL: nonordinary target index entry: ' + repr(record))
+for record in git('ls-tree', '-r', '-z', tree, '--', *roots).split(b'\0'):
+    if not record:
+        continue
+    meta, name = record.split(b'\t', 1)
+    mode, kind, oid = meta.split()
+    path = os.path.join(os.fsencode(root), name)
+    # The target runner's scoped inputs must be regular source files.
+    if kind != b'blob' or mode not in (b'100644', b'100755'):
+        sys.exit('FAIL: unsupported target input type: ' + repr(name))
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or bool(st.st_mode & stat.S_IXUSR) != (mode == b'100755'):
+        sys.exit('FAIL: target input mode/type mismatch: ' + repr(name))
+    with open(path, 'rb') as f:
+        data = f.read()
+    got = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode()
+    if got != oid:
+        sys.exit('FAIL: target input raw blob mismatch: ' + repr(name))
+PY_SOURCE
 }
 verify_source
 TMP="$(mktemp -d)"
