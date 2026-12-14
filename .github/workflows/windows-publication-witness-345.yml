@@ -1,4 +1,4 @@
-name: Windows private publication prerequisite 348
+name: Windows actual renderer transaction candidate 349
 on:
   push:
     branches:
@@ -19,12 +19,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Execute private stage and metadata prerequisite
+      - name: Execute actual three-renderer Windows candidate
         shell: bash
-        run: python qualification/windows_publication_private_348.py
+        run: python qualification/windows_publication_renderers_349.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-publication-348
-          path: windows-publication-348.json
+          name: windows-publication-349
+          path: windows-publication-349.json
           if-no-files-found: error
