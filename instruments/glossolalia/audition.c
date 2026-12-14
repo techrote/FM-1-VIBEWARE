@@ -1,20 +1,38 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "gloss.h"
 
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
+#ifdef __linux__
+#include <signal.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "../voxform/audition_wav.h"
 
 static void le(FILE *f,uint32_t x,unsigned n){while(n--){fputc((int)(x&255u),f);x>>=8;}}
+static int wav_close(SpeechWav *out, FILE *f, uint32_t frames, int complete) {
+    int ok = complete && !ferror(f);
+    if (ok && fseek(f,4,SEEK_SET)) ok = 0;
+    if (ok) { le(f,36u+frames*2u,4); if (ferror(f)) ok = 0; }
+    if (ok && fseek(f,40,SEEK_SET)) ok = 0;
+    if (ok) { le(f,frames*2u,4); if (ferror(f)) ok = 0; }
+    if (ok && fflush(f)) ok = 0;
+    if (ferror(f)) ok = 0;
+    return speech_wav_finish(out,f,ok);
+}
 static int render(const char *path,vf_plan *plan,const gl_settings *g,unsigned whisper,unsigned morph){
-    FILE *f=fopen(path,"wb");vf_synth s;int16_t block[256];uint32_t frames=0;unsigned guard=0;
+    SpeechWav out; FILE *f=speech_wav_open(&out,path);vf_synth s;int16_t block[256];uint32_t frames=0;unsigned guard=0;
     if(!f) return 0;
     fwrite("RIFF",1,4,f);le(f,36,4);fwrite("WAVEfmt ",1,8,f);le(f,16,4);le(f,1,2);le(f,1,2);le(f,VF_RATE,4);le(f,VF_RATE*2,4);le(f,2,2);le(f,16,2);fwrite("data",1,4,f);le(f,0,4);
-    vf_init(&s,VF_RATE,g->seed);if(!vf_set_controls(&s,g->root_midi,100,whisper,morph,180,210)||!vf_start(&s,plan)){fclose(f);return 0;}
+    if(ferror(f)){speech_wav_finish(&out,f,0);return 0;}
+    vf_init(&s,VF_RATE,g->seed);if(!vf_set_controls(&s,g->root_midi,100,whisper,morph,180,210)||!vf_start(&s,plan)){speech_wav_finish(&out,f,0);return 0;}
     while(vf_busy(&s)&&guard++<20000u){vf_render(&s,block,256);for(unsigned i=0;i<256u;i++)le(f,(uint16_t)block[i],2);frames+=256u;}
-    if(vf_busy(&s)){fclose(f);return 0;} if(fseek(f,4,SEEK_SET))return 0;le(f,36u+frames*2u,4);if(fseek(f,40,SEEK_SET))return 0;le(f,frames*2u,4);return fclose(f)==0;
+    return wav_close(&out,f,frames,!vf_busy(&s));
 }
 static void test(void){
     gl_settings g={12345u,120u,12u,52u,0u,160u,160u,0u,0u};vf_plan a,b,c;vf_synth sa,sb;int16_t x[257],y[257];uint64_t diff=0;
@@ -59,7 +77,16 @@ int main(int argc,char**argv){
         for(unsigned i=0;i<7;i++) if(!number(argv[i+4],lo[i],hi[i],&a[i])) return 2;
         g.seed=(uint32_t)a[0];g.syllables=8;g.bpm=(uint16_t)a[1];g.root_midi=(uint8_t)a[2];g.mutation=(uint8_t)a[3];g.density=(uint8_t)a[4];g.complexity=g.density;g.scale=0;g.inventory=0;whisper=(unsigned)a[5];morph=(unsigned)a[6];ok=!strcmp(argv[1],"--text")?gl_from_text(&p,argv[3],&g):gl_from_phonemes(&p,argv[3],&g);
     }else return 2;
-    if(!ok||!render(argv[2],&p,&g,whisper,morph)) return 1;
+    if(!ok) return 1;
+#ifdef __linux__
+    /* Keep file-size-limit failures on the checked WAV cleanup path. */
+    struct sigaction action = {0};
+    action.sa_handler = SIG_IGN;
+    if (sigemptyset(&action.sa_mask) || sigaction(SIGXFSZ, &action, NULL)) {
+        perror("WAV SIGXFSZ setup"); return 1;
+    }
+#endif
+    if(!render(argv[2],&p,&g,whisper,morph)) return 1;
     printf("GLOSSOLALIA rendered %u segments -> %s\n",p.count,argv[2]);
     return 0;
 }
