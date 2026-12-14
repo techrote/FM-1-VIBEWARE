@@ -1,4 +1,4 @@
-name: Windows publication metadata prerequisite 346
+name: Windows publication rename prerequisite 347
 on:
   push:
     branches:
@@ -15,16 +15,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 6
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Execute Windows publication prerequisite
+      - name: Execute distinct Windows rename prerequisite
         shell: bash
-        run: python qualification/windows_publication_witness_345.py
+        run: python qualification/windows_publication_rename_347.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-publication-346
-          path: windows-publication-346.json
+          name: windows-publication-347
+          path: windows-publication-347.json
           if-no-files-found: error
