@@ -1,15 +1,15 @@
 """Author-only Windows publication kernel prerequisite. Not a production implementation."""
 import ctypes as C
 from ctypes import wintypes as W
-import hashlib, json, os, pathlib, subprocess, sys, tempfile
+import hashlib, json, os, pathlib, struct, subprocess, sys, tempfile
 
 BASE = "2389c616426952e4def9a1215df6a2d800c5e3b2"
 ADAPTER = "703bdda15dcf182c787b785f2a54637a9b2c4699"
 WF = ".github/workflows/windows-publication-witness-345.yml"
 TEST = "qualification/windows_publication_witness_345.py"
 root = pathlib.Path.cwd()
-receipt = root / "windows-publication-345.json"
-results = {"scope": "Windows author component and kernel witness, no production or independent acceptance", "base": BASE, "rows": []}
+receipt = root / "windows-publication-346.json"
+results = {"scope": "Windows author DACL and backup namespace witness, no production or independent acceptance", "base": BASE, "rows": []}
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 def record(name, ok, **details):
@@ -22,6 +22,46 @@ def read(p):
 def hx(data):
     return data.hex() if data is not None else None
 
+def structure(data):
+    # Ordinary self-relative allow/deny DACLs only. Reject unsupported layouts.
+    if len(data) < 20:
+        raise ValueError("short descriptor")
+    revision, _, control, _, _, _, offset = struct.unpack_from("<BBHIIII", data)
+    if revision != 1 or not control & 0x8000:
+        raise ValueError("unsupported descriptor")
+    flags = control & 0x150c
+    if not flags & 4 or not offset:
+        return {"control":flags,"acl": "null" if flags & 4 else "absent"}
+    if offset < 20 or offset % 4 or offset+8 > len(data):
+        raise ValueError("invalid ACL offset")
+    rev, _, size, count, _ = struct.unpack_from("<BBHHH",data,offset)
+    if rev not in (2,4) or size < 8 or offset+size > len(data):
+        raise ValueError("invalid ACL")
+    at = offset+8
+    aces=[]
+    for _ in range(count):
+        if at+8 > offset+size:
+            raise ValueError("truncated ACE")
+        typ, fl, n, mask = struct.unpack_from("<BBHI",data,at)
+        if typ not in (0,1) or n < 16 or n%4 or at+n > offset+size:
+            raise ValueError("unsupported ACE")
+        sid=data[at+8:at+n]
+        if sid[0] != 1 or len(sid) != 8+4*sid[1] or sid[1] > 15:
+            raise ValueError("unsupported SID")
+        aces.append({"type":typ,"flags":fl,"mask":mask,"sid":sid.hex()})
+        at+=n
+    return {"control":flags,"revision":rev,"aces":aces}
+def describe(data):
+    if data is None:
+        return None
+    item={"raw":data.hex(),"sha256":sha(data)}
+    try:
+        item["structure"]=structure(data)
+    except ValueError as e:
+        item["unsupported"]=str(e)
+    return item
+def equal(a,b):
+    return a is not None and b is not None and "structure" in a and "structure" in b and a["structure"] == b["structure"]
 def main():
     assert os.name == "nt", "Actual Windows host required"
     subprocess.run(["git", "merge-base", "--is-ancestor", BASE, "HEAD"], check=True)
@@ -54,71 +94,58 @@ def main():
             raise C.WinError(C.get_last_error())
         return bytes(b.raw[:n.value])
     original = b"original recording"
-    partial = b"partial"
     complete = b"complete new recording"
-    with tempfile.TemporaryDirectory(prefix="FM1 Windows publication ") as td:
+    with tempfile.TemporaryDirectory(prefix="FM1 Windows metadata ") as td:
         p = pathlib.Path(td)
-        probe = p / "probe.c"
-        probe.write_text('#include <stdio.h>\n#include "audition_wav.h"\nint main(int argc,char **argv){SpeechWav s;if(argc!=2)return 9;FILE*f=speech_wav_open(&s,argv[1]);if(!f)return 8;if(fwrite("partial",1,7,f)!=7){(void)speech_wav_finish(&s,f,0);return 7;}return speech_wav_finish(&s,f,0)?6:0;}\n', encoding="ascii")
-        exe = p / "probe.exe"
-        subprocess.run(["gcc","-std=c11","-O2","-Wall","-Wextra","-Werror","-I",str(header.parent),str(probe),"-o",str(exe)], check=True)
-        for existing in (False, True):
-            dst = p / ("baseline existing.wav" if existing else "baseline new.wav")
-            if existing: dst.write_bytes(original)
-            rc = subprocess.run([str(exe),str(dst)]).returncode
-            got = read(dst)
-            record("baseline cancellation " + str(existing), rc == 0 and got == partial,
-                   returncode=rc, destination=hx(got), protected=(got == original if existing else got is None),
-                   classification="known adverse direct-output observation, not a product pass")
-        # Prototype only: controlled trusted directory, same-volume staging;
-        # no concurrency, ACL privacy, crash or general metadata claims.
-        for mode in ("abort-new","abort-existing","publish-new","replace-existing",
-                     "replace-explicit-dacl","replace-share-denied","new-name-collision"):
+        for mode in ("inherited-backup", "explicit-backup", "share-denied-backup", "new-parent-semantics"):
             case = p / mode
             case.mkdir()
             dst = case / "destination.wav"
             stage_dir = case / "stage"
             stage_dir.mkdir()
             stage = stage_dir / "pending.wav"
-            existing = mode in ("abort-existing","replace-existing","replace-explicit-dacl","replace-share-denied")
-            if existing: dst.write_bytes(original)
-            if mode == "replace-explicit-dacl":
+            backup = stage_dir / "original-backup.wav"
+            existing = mode != "new-parent-semantics"
+            reference = case / "ordinary.wav"
+            if existing:
+                dst.write_bytes(original)
+            else:
+                reference.write_bytes(complete)
+            if mode == "explicit-backup":
                 subprocess.run(["icacls",str(dst),"/inheritance:d"],check=True,capture_output=True)
-            before = dacl(dst) if existing else None
+            before = describe(dacl(dst if existing else reference))
             with stage.open("xb") as f:
-                f.write(partial if mode.startswith("abort") else complete)
+                f.write(complete)
                 f.flush()
                 os.fsync(f.fileno())
-            if mode.startswith("abort"):
-                stage.unlink()
-                got = read(dst)
-                record(mode, got == (original if existing else None), destination=hx(got), stage_present=stage.exists())
-                continue
-            if mode == "new-name-collision": dst.write_bytes(original)
+            stage_before = describe(dacl(stage))
             handle = None
-            if mode == "replace-share-denied":
+            if mode == "share-denied-backup":
                 handle = k.CreateFileW(str(dst),0x80000000,3,None,3,0,None)
                 if handle == C.c_void_p(-1).value: raise C.WinError(C.get_last_error())
             try:
                 C.set_last_error(0)
                 if existing:
-                    ok = bool(k.ReplaceFileW(str(dst),str(stage),None,0,None,None))
+                    ok = bool(k.ReplaceFileW(str(dst),str(stage),str(backup),0,None,None))
                 else:
                     ok = bool(k.MoveFileExW(str(stage),str(dst),8))
                 error = C.get_last_error()
             finally:
                 if handle is not None: k.CloseHandle(handle)
             got = read(dst)
-            after = dacl(dst) if existing and dst.exists() else None
-            refused = mode in ("replace-share-denied","new-name-collision")
-            expected = (not ok and got == original) if refused else (ok and got == complete and not stage.exists())
-            if mode == "replace-explicit-dacl": expected = expected and before == after
-            record(mode, expected, api_success=ok, winerror=error, destination=hx(got), stage_present=stage.exists(),
-                   dacl_before=sha(before) if before else None,dacl_after=sha(after) if after else None,
-                   exact_dacl=before==after if existing else None)
-            if stage.exists(): stage.unlink()
-    assert len(results["rows"]) == 9
-    assert all(row["expected_observation"] for row in results["rows"]), "Unexpected or adverse prototype observations"
+            saved = read(backup)
+            after = describe(dacl(dst)) if dst.exists() else None
+            backup_acl = describe(dacl(backup)) if backup.exists() else None
+            refused = mode == "share-denied-backup"
+            expected = (not ok and got == original and saved in (None, original)) if refused else (ok and got == complete and not stage.exists() and (saved == original if existing else saved is None))
+            record(mode, expected, api_success=ok, winerror=error, destination=hx(got),
+                   backup=hx(saved), stage=hx(read(stage)), before=before,
+                   after=after, stage_before=stage_before, backup_acl=backup_acl,
+                   destination_dacl_structural_equal=equal(before,after),
+                   backup_dacl_structural_equal=equal(before,backup_acl) if existing else None,
+                   classification="namespace observation only; DACL mismatch is retained adverse evidence")
+    assert len(results["rows"]) == 4
+    assert all(row["expected_observation"] for row in results["rows"]), "Unexpected namespace observations; inspect retained evidence"
 
 if __name__ == "__main__":
     try:
