@@ -1,4 +1,4 @@
-name: Windows actual post-rename recovery witness 350
+name: Windows actual post-rename recovery witness 350b
 on:
   push:
     branches:

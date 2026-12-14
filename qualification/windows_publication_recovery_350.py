@@ -41,7 +41,13 @@ def main():
         S.run(["git","archive","--format=zip","-o",str(archive),HEAD,"instruments"],check=True)
         with zipfile.ZipFile(archive) as z: z.extractall(src)
         adapter=src/"instruments/voxform/audition_wav.h"
-        raw=adapter.read_bytes()
+        archived=adapter.read_bytes()
+        raw=S.check_output(["git","cat-file","blob",BLOB])
+        OUT["archive_adapter_sha256"]=digest(archived)
+        OUT["exact_adapter_sha256"]=digest(raw)
+        # git archive can apply checkout line-ending conversion on Windows.
+        # Compile the exact raw pinned Git blob rather than normalizing it.
+        adapter.write_bytes(raw)
         assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==BLOB
         needle=b"if(!fm1_win_meta_path(s->stage,s->dst,&after)||"
         assert raw.count(needle)==1
