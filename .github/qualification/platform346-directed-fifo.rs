@@ -65,11 +65,11 @@ fn panel_count(m:&mut Machine,count:usize,down:bool){
 // ELF and XIP bytes. All firmware and target memory remain untouched.
 fn phase_exchange(m:&mut Machine,o:&Observe,seq:u16,payload:&[u8],attempt:u64,instrument:&str)
     ->(Vec<u8>,bool,u32,u32,u32){
-    let (entry,plan_end,space_call,compare,ret,publish,serializer)=if instrument=="voxform"{
-        (0x02003dbau32,0x0200411a,0x02004124,0x02003e4a,0x02004128,0x02004130,0x02004258)
+    let (entry,plan_end,space_call,space_entry,compare,ret,publish,serializer)=if instrument=="voxform"{
+        (0x02003dbau32,0x0200411a,0x02004124,0x02003e38,0x02003e4a,0x02004128,0x02004130,0x02004258)
     }else{
         assert_eq!(instrument,"glossolalia");
-        (0x02003d98u32,0x020041c4,0x020041ce,0x020043dc,0x020041d2,0x020041e8,0x02004318)
+        (0x02003d98u32,0x020041c4,0x020041ce,0x020043ca,0x020043dc,0x020041d2,0x020041e8,0x02004318)
     };
     assert!(m.soc.usb.midi_take().is_empty());
     assert_eq!(m.soc.usb.midi_pending(),0);
@@ -94,6 +94,8 @@ fn phase_exchange(m:&mut Machine,o:&Observe,seq:u16,payload:&[u8],attempt:u64,in
     let mut sent=false;
     let mut stage=0u8;
     let mut effective=None;
+    let mut caller_sp=None;
+    let mut space_entered=false;
     let mut accepted=None;
     let mut peak=0u32;
     let mut pending_full=0u32;
@@ -127,13 +129,27 @@ fn phase_exchange(m:&mut Machine,o:&Observe,seq:u16,payload:&[u8],attempt:u64,in
             println!("handler-entry instrument={instrument} session={SESSION} seq={seq} pc={pc:#010x} r1={} ticks={elapsed}",regs[1]);
         }
         if stage==1 && pc==plan_end {stage=2;println!("handler-plan-end pc={pc:#010x} ticks={elapsed}");}
-        if stage==2 && pc==space_call {stage=3;println!("handler-space-call pc={pc:#010x} ticks={elapsed}");}
-        if stage==3 && pc==compare && rets==ret {
+        if stage==2 && pc==space_call {
+            stage=3;caller_sp=Some(m.cpu.sp);
+            println!("handler-space-call pc={pc:#010x} caller_sp={:#010x} ticks={elapsed}",m.cpu.sp);
+        }
+        if stage==3 && pc==space_entry {
+            assert!(!space_entered,"duplicate event_space entry before text-specific return");
+            // The link register is valid at entry, not necessarily after the
+            // nested event_base call. Match the caller here, not at compare.
+            assert_eq!(rets,ret,"event_space entry is not the authenticated text caller");
+            assert_eq!(Some(m.cpu.sp),caller_sp,"unexpected event_space entry stack");
+            space_entered=true;
+            println!("handler-space-entry pc={pc:#010x} rets={rets:#010x} sp={:#010x} ticks={elapsed}",m.cpu.sp);
+        }
+        if stage==3 && pc==compare {
+            assert!(space_entered,"compare before authenticated event_space entry");
             assert!(effective.is_none(),"duplicate correlated compare");
             effective=Some(regs[1]);stage=4;
             println!("handler-capacity instrument={instrument} session={SESSION} seq={seq} pc={pc:#010x} rets={rets:#010x} effective={} raw={} ticks={elapsed}",regs[1],o.occupancy(m));
         }
         if stage==4 && pc==ret {
+            assert_eq!(Some(m.cpu.sp),caller_sp,"event_space did not return to original caller stack");
             let ok=regs[0]!=0;
             assert_eq!(ok,effective.unwrap()<4,"capacity compare/return mismatch");
             accepted=Some(ok);stage=5;
@@ -173,6 +189,7 @@ fn phase_exchange(m:&mut Machine,o:&Observe,seq:u16,payload:&[u8],attempt:u64,in
             assert_eq!(v.len(),15+v[13] as usize);
             assert_eq!((0..4).fold(0u32,|x,i|x|((v[7+i] as u32)<<(7*i))),SESSION);
             assert_eq!(v[11] as u16|((v[12] as u16)<<7),seq);
+            println!("handler-wire-before-adjudication instrument={instrument} seq={seq} stage={stage} effective={effective:?} bytes={v:02x?}");
             assert_eq!(stage,5,"no correlated actual text admission decision");
             assert_eq!(publish_hits,if accepted==Some(true){1}else{0});
             if accepted==Some(true) {

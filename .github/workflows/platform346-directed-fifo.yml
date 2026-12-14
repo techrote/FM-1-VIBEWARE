@@ -80,6 +80,7 @@ jobs:
           cp directed/src/main.rs evidence/harness.rs
       - name: Execute directed pressure and retry only
         run: |
+          set +e
           set -uo pipefail
           failed=0
           for instrument in voxform glossolalia; do
